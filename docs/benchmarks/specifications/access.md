@@ -1,6 +1,6 @@
 # Access benchmarks
 
-Source: [`benchmarks/access-bench.ts`](../../../benchmarks/access-bench.ts)
+Source: [`benchmarks/access.bench.ts`](../../../benchmarks/access.bench.ts)
 
 Shared constants (`N`, the 5x world, `DT`) are defined in [parameters](parameters.md); the `sink`
 accumulator is explained in [rationale](../rationale.md#conventions).
@@ -19,10 +19,10 @@ overwrite fields without changing the population. Every benchmark ends with `des
 
 **Purpose:** Measure single-field read cost via `get(storage, id, field)`.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | One untimed pass         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -43,10 +43,10 @@ resolution or column resolution show up here.
 
 **Purpose:** Measure the cost of reading two fields of one component from the same entity.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | One untimed pass         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -70,10 +70,10 @@ the same component (Position), so the two calls resolve the same column map entr
 
 **Purpose:** Measure the cost of reading four fields spanning two components from the same entity.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | One untimed pass         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -99,10 +99,10 @@ per-call baseline — separate entries in the storage's column map, separate bac
 
 **Purpose:** Measure single-field write cost via `set(storage, id, field, value)`.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | One untimed pass         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -123,10 +123,10 @@ reference: no component write path clones them.
 
 **Purpose:** Measure component-record write cost via `set(storage, id, Component, { fields })`.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | One untimed pass         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 

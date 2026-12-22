@@ -1,6 +1,6 @@
 # Iteration benchmarks
 
-Source: [`benchmarks/iteration-bench.ts`](../../../benchmarks/iteration-bench.ts), with the
+Source: [`benchmarks/iteration.bench.ts`](../../../benchmarks/iteration.bench.ts), with the
 `throughput` and `frame` bodies in [`benchmarks/systems.ts`](../../../benchmarks/systems.ts)
 
 Shared constants (`N`, the 5x world, `DT`) are defined in [parameters](parameters.md); the `sink`
@@ -15,12 +15,15 @@ storage the benchmark iterates. [`frame`](#frame) iterates nine storages, one of
 storage.
 
 `each_with_despawn` and `deferred_despawn` consume the population they run against, so the suite's
-`manualBench` shim rebuilds their world before each iteration and destroys it after, both outside
-the clock. The rest are [net-neutral](../rationale.md#conventions) and reuse one world. Every
-benchmark here ends with `destroyWorld()`. The tracked archetype also declares the optional Alive
-tag, but no benchmark here enables it.
+`manualBench` helper gives them a fresh world for every call: repset builds it before the call and
+destroys it after, both outside the clock. The rest are [net-neutral](../rationale.md#conventions)
+and reuse one world, built once per process, timing their calls back to back. Warmup sizes each
+sample to span at least 200 timer steps; a fresh-world benchmark's timed samples can span fewer
+([timing lifecycle](../rationale.md#conventions)). Every benchmark here ends with `destroyWorld()`.
+The tracked archetype also declares the optional Alive tag, but no benchmark here enables it.
 
 - [throughput](#throughput)
+- [helper_call](#helper_call)
 - [post_churn_throughput](#post_churn_throughput)
 - [frame](#frame)
 - [each_chained](#each_chained)
@@ -35,10 +38,10 @@ tag, but no benchmark here enables it.
 
 **Purpose:** Measure raw per-entity `each()` throughput with a minimal workload.
 
-| Property | Value                                           |
-| -------- | ----------------------------------------------- |
-| Setup    | Bare world with N entities (Position, Velocity) |
-| Warmup   | One `each()` pass                               |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world with N entities (Position, Velocity)                                                         |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -55,14 +58,46 @@ rebinding. The inlined twin is [`inlined_throughput`](reference.md#inlined_throu
 
 ---
 
+## helper_call
+
+**Purpose:** Measure `each()` throughput when the callback calls a function, which makes the body
+hazard-bearing.
+
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world with N entities (Position, Velocity)                                                         |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
+
+**Operation:**
+
+```text
+function advance(x, dx) {
+    return x + dx * DT
+}
+
+each(storage, (e) => {
+    e.Position.x = advance(e.Position.x, e.Velocity.dx)
+})
+```
+
+**Rationale:** The call to `advance` is what makes this body hazard-bearing. A call in the body
+could spawn past the storage's capacity and reallocate its columns, so the optimizer compiles such a
+body in realloc-safe mode: it re-reads each column through the storage's component record on every
+access instead of holding it in a local. The call is the body's only hazard, so set beside
+[throughput](#throughput) this benchmark shows what realloc-safe mode costs a plain field update.
+`advance` is a module-level function so the call stays a call in the source; inlining it by hand
+would make the body hazard-free again.
+
+---
+
 ## post_churn_throughput
 
 **Purpose:** Measure `each()` iteration throughput on a world fragmented by sustained entity churn.
 
-| Property | Value                                           |
-| -------- | ----------------------------------------------- |
-| Setup    | Bare world with N entities (Position, Velocity) |
-| Warmup   | One `each()` pass, after the churn              |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world with N entities (Position, Velocity), churned                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Setup detail:** After the initial spawn, runs 5 churn rounds. Each round collects every 3rd entity
 via `each()`, despawns them, then respawns the same count. This scrambles dense array ordering via
@@ -88,10 +123,10 @@ churn. Inspired by the `IteratePathological` benchmark in EnTT, a C++ ECS librar
 
 **Purpose:** Measure a frame of nine `each()` systems, one per archetype, run back to back.
 
-| Property | Value                                                                    |
-| -------- | ------------------------------------------------------------------------ |
-| Setup    | Bare world, N default-valued entities in each of the nine storages below |
-| Warmup   | One frame                                                                |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N default-valued entities in each of the nine storages below                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Setup detail:** The nine archetypes and the system run over each, in frame order:
 
@@ -108,7 +143,7 @@ churn. Inspired by the `IteratePathological` benchmark in EnTT, a C++ ECS librar
 | `soa10Arch`   | F10                                           | `sweep`: `a += b * DT`, `c += d * DT`, ..., `i += j * DT`  |
 
 Every update adds `DT`, or a field the system never writes times `DT`, so no value shrinks toward
-the subnormal range, however many times mitata replays the frame.
+the subnormal range, however many times the frame runs.
 
 **Operation:**
 
@@ -131,10 +166,10 @@ The inlined twin is [`inlined_frame`](reference.md#inlined_frame).
 **Purpose:** Measure per-pass overhead when 4 sequential `each()` calls propagate values A → B → C →
 D → E.
 
-| Property | Value                                      |
-| -------- | ------------------------------------------ |
-| Setup    | Bare world, N entities with components A-E |
-| Warmup   | One full chain (A → B → C → D → E)         |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N entities with components A-E                                                              |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -156,10 +191,10 @@ the pair brackets how view width affects per-entity cost.
 
 **Purpose:** Measure `each()` iteration cost when every other entity is despawned mid-iteration.
 
-| Property | Value                                           |
-| -------- | ----------------------------------------------- |
-| Setup    | Bare world with N entities (Position, Velocity) |
-| Warmup   | One read-only `each()` pass                     |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Bare world with N entities (Position, Velocity), then one read-only `each()` pass                                                          |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -186,10 +221,10 @@ change. It measures only cost; the unit tests own the correctness of the travers
 **Purpose:** Measure the deferred-cleanup idiom — collect dead entities during `each()`, then flush
 them with one batch `despawnMany()` after the loop.
 
-| Property | Value                                               |
-| -------- | --------------------------------------------------- |
-| Setup    | Bare world with N entities (Position, Velocity)     |
-| Warmup   | One collect + flush cycle, then a respawn back to N |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Bare world with N entities (Position, Velocity), then one collect + flush cycle and a respawn back to N                                    |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -223,10 +258,10 @@ shape this idiom actually produces in a frame.
 
 **Purpose:** Measure field-read throughput for a 1-field component.
 
-| Property | Value                          |
-| -------- | ------------------------------ |
-| Setup    | Bare world, N entities with F1 |
-| Warmup   | One `each()` pass              |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N entities with F1                                                                          |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -246,10 +281,10 @@ than reading the gap between neighbors as a per-field price.
 
 **Purpose:** Measure field-read throughput for a 2-field component.
 
-| Property | Value                          |
-| -------- | ------------------------------ |
-| Setup    | Bare world, N entities with F2 |
-| Warmup   | One `each()` pass              |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N entities with F2                                                                          |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -265,10 +300,10 @@ each(storage, (e) => sink += e.F2.a + e.F2.b)
 
 **Purpose:** Measure field-read throughput for a 5-field component.
 
-| Property | Value                          |
-| -------- | ------------------------------ |
-| Setup    | Bare world, N entities with F5 |
-| Warmup   | One `each()` pass              |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N entities with F5                                                                          |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -278,16 +313,20 @@ each(storage, (e) => sink += e.F5.a + e.F5.b + e.F5.c + e.F5.d + e.F5.e)
 
 **Rationale:** Five array reads per entity.
 
+**Placement:** This body reads faster in its home module than alone in a module of its own: 0.75 %
+on Bun and 0.26 % on Node, over 20 alternating pairs of processes each. Compare readings of this
+benchmark with each other, not with a copy of its body measured elsewhere.
+
 ---
 
 ## soa_10field
 
 **Purpose:** Measure field-read throughput for a 10-field component.
 
-| Property | Value                           |
-| -------- | ------------------------------- |
-| Setup    | Bare world, N entities with F10 |
-| Warmup   | One `each()` pass               |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Bare world, N entities with F10                                                                         |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -296,3 +335,7 @@ each(storage, (e) => sink += e.F10.a + e.F10.b + ... + e.F10.j)
 ```
 
 **Rationale:** Ten array reads per entity, one from each of ten separate column arrays.
+
+**Placement:** On Bun, this body reads 1.1 % faster in its home module than alone in a module of its
+own (20 alternating pairs of processes). Compare Bun readings of this benchmark with each other, not
+with a copy of its body measured elsewhere.

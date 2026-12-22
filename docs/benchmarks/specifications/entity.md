@@ -1,15 +1,14 @@
 # Entity benchmarks
 
-Source: [`benchmarks/entity-bench.ts`](../../../benchmarks/entity-bench.ts)
+Source: [`benchmarks/entity.bench.ts`](../../../benchmarks/entity.bench.ts)
 
 Shared constants (`N`, the 5x world, `DT`) are defined in [parameters](parameters.md); the `sink`
 accumulator is explained in [rationale](../rationale.md#conventions).
 
 Single-entity lifecycle calls, one at a time. `spawn_recycle` and `alive_check` leave the population
-as they found it, so they reuse one world across samples and run their operation once untimed as a
-warmup. The rest change it, so the suite's `manualBench` shim rebuilds their world before each
-iteration and destroys it after, both outside the clock, with no warmup pass. Every benchmark here
-ends with `destroyWorld()`.
+as they found it, so they reuse one world, built once per process. The rest change it, so the
+suite's `manualBench` helper gives them a fresh world for every call: repset builds it before the
+call and destroys it after, both outside the clock. Every benchmark here ends with `destroyWorld()`.
 
 - [spawn_empty](#spawn_empty)
 - [spawn_with_data](#spawn_with_data)
@@ -22,10 +21,10 @@ ends with `destroyWorld()`.
 
 **Purpose:** Measure bare entity allocation cost, without components.
 
-| Property | Value                                              |
-| -------- | -------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register empty archetype |
-| Warmup   | None                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register empty archetype                                                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -44,10 +43,10 @@ cost. Regressions here indicate overhead in the sparse set or freelist path.
 
 **Purpose:** Measure entity creation cost with component data attached at birth.
 
-| Property | Value                                              |
-| -------- | -------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register spawn archetype |
-| Warmup   | None                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register spawn archetype                                                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -67,10 +66,10 @@ for (let i = 0; i < N; i++) {
 **Purpose:** Measure entity creation cost when the overrides object is allocated once and reused,
 rather than rebuilt per call.
 
-| Property | Value                                              |
-| -------- | -------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register spawn archetype |
-| Warmup   | None                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register spawn archetype                                                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -85,7 +84,7 @@ for (let i = 0; i < N; i++) {
 from. `spawn_with_data` builds a fresh nested literal on every call; this benchmark hoists it out of
 the loop. The delta is what constructing those objects costs — two allocations per spawn that the
 caller can avoid entirely. The hoist stays inside the timed body, so its two allocations, made once
-per sample, are still counted.
+per call, are still counted.
 
 ---
 
@@ -93,10 +92,10 @@ per sample, are still counted.
 
 **Purpose:** Measure entity removal cost via swap-and-pop deletion.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | None                     |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x)                                                                                                                   |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -116,10 +115,10 @@ sequential access patterns.
 
 **Purpose:** Measure entity ID recycling through despawn-then-respawn.
 
-| Property | Value                         |
-| -------- | ----------------------------- |
-| Setup    | Pre-populated world (5x)      |
-| Warmup   | One despawn and respawn cycle |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x)                                                                                |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -136,7 +135,7 @@ sink += tracked[N - 1]
 **Rationale:** Forces the freelist to fill and drain in sequence. The respawn phase reuses freed
 slots with incremented generations, exercising the last-in-first-out freelist pop path under
 pressure. The pair is net-neutral: it ends with the population it started with. So the tracked array
-is rewritten in place, and the next sample runs against the recycled IDs.
+is rewritten in place, and the next call runs against the recycled IDs.
 
 ---
 
@@ -144,10 +143,10 @@ is rewritten in place, and the next sample runs against the recycled IDs.
 
 **Purpose:** Measure generational alive-check cost on a mixed array of live and stale IDs.
 
-| Property | Value                                                          |
-| -------- | -------------------------------------------------------------- |
-| Setup    | Pre-populated world (5x), create N extra entities then despawn |
-| Warmup   | One pass over the mixed IDs                                    |
+| Property | Value                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Setup    | Pre-populated world (5x), create N extra entities then despawn                                          |
+| Warmup   | At least 250 ms and 16 samples; timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 

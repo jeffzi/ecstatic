@@ -9,9 +9,9 @@ states its teardown once in its intro.
 ## Overview
 
 This is a **regression-detection benchmark suite** for ecstatic, an entity component system (ECS).
-It runs on Node (V8) by default, and optionally under Bun (JavaScriptCore) via `--engine`, timed
-with [mitata](https://github.com/evanwashere/mitata). The goal is catching performance regressions
-between ecstatic releases, not comparing ecstatic against other ECS frameworks.
+The `repset` package runs it on Node (V8), Bun (JavaScriptCore) and Chromium; `--runtime` picks
+which. The goal is catching performance regressions between ecstatic releases, not comparing
+ecstatic against other ECS frameworks.
 
 Each benchmark targets a specific ecstatic code path. A regression rarely moves a single number (a
 slowdown in `each()` moves all ten iteration benchmarks), but the set that moves narrows where it
@@ -45,37 +45,75 @@ out the idle background population to isolate per-entity throughput from world-s
 entity in an iteration world belongs to a storage its benchmark iterates. The frame benchmark
 iterates the background storage as one of its nine storages.
 
-**Warmup.** Priming passes run during setup and are not timed, so the measured body reflects V8's
-steady state rather than one-time optimization and inline-cache warmup costs. mitata additionally
-runs its own warmup samples before it starts recording.
+**Warmup.** repset runs untimed warmup samples before it times any, so the measured body reflects
+the engine's steady state rather than one-time optimization and inline-cache warmup costs. Warmup
+also settles how many calls each timed sample spans. How long it runs depends on the benchmark's
+lifecycle; each specification's Warmup row gives it.
 
-**Sink pattern.** A module-level `sink` variable accumulates values from read-only benchmarks, and
-the entry point feeds the total to mitata's `do_not_optimize` once every suite has run. Without it,
-V8 may prove the loop body's results unobservable and delete it.
+**Sink pattern.** A module-level `sink` variable accumulates values from read-only benchmarks.
+Writing the results to module state keeps them observable; without it, V8 may prove the loop body's
+results unused and delete the work.
 
 **Shuffle.** A Fisher-Yates shuffle on tracked entity arrays defeats insertion-order bias. Real
 workloads access entities in unpredictable order; sequential access would give unrealistically
 favorable cache behavior. The shuffle is driven by a seeded generator, so a given entity layout is
 reproducible across runs.
 
-**Timing lifecycle.** Only the benchmark body is timed. How the world around it is managed depends
-on what the body does:
+**Timing lifecycle.** The `repset` package times the benchmark body and keeps its own code out of
+the timed loop. Each benchmark is a `bench()` call in a suite file, built through the suite's
+helpers in `benchmarks/helpers.ts`. Which helper depends on what the body does:
 
-- **Net-neutral bodies** — reads, overwrites, or a despawn-then-respawn pair that restores the
-  population — build one world during setup and reuse it for every sample. mitata batches these,
-  replaying the body thousands of times per sample for its best resolution.
-- **World-consuming bodies** — anything that leaves the population changed — run under mitata's
-  manual-timing mode. The suite's own `manualBench` helper rebuilds the world before each iteration
-  and destroys it after, both outside the clock, so each iteration starts from identical state.
-  Manual mode also disables batching, which would otherwise replay a consuming body against a world
-  that only survives the first replay.
+- **Net-neutral bodies** leave the population as they found it: reads, overwrites, or a
+  despawn-then-respawn pair. `warmedBench` gives the world builder to repset as shared state. repset
+  builds one world per process, outside the clock, and passes it to every call, warmup included.
+  Each sample times its calls back to back and reports the sample's span divided by its count. The
+  helper's teardown destroys the world after the last timed call.
+- **World-consuming bodies** change the population. `manualBench` sets `setupPerCall`, so every call
+  gets a fresh world: repset builds it before the call and destroys it after, both outside the
+  clock. Each call starts from identical state.
 
-Consuming benchmarks report no heap statistic: the per-iteration world construction would dominate
-the delta rather than reporting what the body itself allocated.
+repset runs its own warmup; the suite adds none and forces no garbage collection. The suite passes
+no body to an engine hook such as Bun's `noInline`. repset also times an empty body, and it fails a
+benchmark whose body reads too close to the empty one, since such a body does too little work to
+tell apart from the loop.
+
+**Placement rule.** A change to how bodies are timed must not make placement matter. Identical code
+timed in its home module and alone in a module of its own must not read further apart than
+process-to-process variation allows. Judge it over ten processes per placement, running each home
+process and its minimal counterpart back to back and testing the paired differences, on every
+runtime the suite runs. Reject a change that adds such a placement effect unless it removes more
+effects across the suite than it adds. A change may leave an existing effect in place. Record every
+remaining effect in its benchmark's specification.
+
+Batching a net-neutral body is sound only while the loop that repeats it times like a plain loop. If
+the optimizing compiler works on the batching loop itself, a batched reading depends on how that
+loop compiles around the body, not on the body alone.
+
+Batching is what buys resolution. `performance.now()` advances in steps, and in Chromium a step is
+about 5 µs. repset probes the step rather than assuming it. It then sizes every body's count of
+calls per sample during warmup so a sample spans at least 200 steps, which keeps one step at most
+0.5 % of the span. A body that already spans 200 steps runs once per sample. A world-consuming
+body's count is sized during warmup only, so its timed samples can span fewer steps.
+
+A batched reading is the median over samples of each sample's span divided by its count, and it need
+not match the median of one call per sample. A change in count can therefore move a benchmark's
+reading even when the body's cost is unchanged.
+[`benchmarks/README.md`](../../benchmarks/README.md#running) shows how to fix the count across runs.
+
+The timing run reports no heap statistic. For a world-consuming benchmark, the per-call world
+construction would dominate the delta rather than reporting what the body itself allocated; the
+[allocation gate](../../benchmarks/README.md#allocation-gate) measures memory instead.
 
 **Process isolation.** Every benchmark is measured in a process of its own, so its figure carries no
-residue from whatever ran before it and reading one benchmark against another is meaningful. See
-[`benchmarks/README.md`](../../benchmarks/README.md) for how the runner does this and what it costs.
+residue from whatever ran before it and reading one benchmark against another is meaningful. The
+suites run as compiled JavaScript, with no TypeScript loader in the process. Before it measures, the
+process loads repset's own code and the benchmark's whole suite file, with its imports and every
+other benchmark of that suite; it then times only the one benchmark. Code loaded in a process can
+move a reading even when none of it runs; the specifications record each benchmark where that reads.
+With every suite loaded in one file, `many/despawn` and `many/despawn_all` read no differently from
+their suite file on Node, Bun or Chromium, over 10 alternating pairs of processes each (20 for
+`many/despawn` on Bun). See [`benchmarks/README.md`](../../benchmarks/README.md) for how to run the
+suite.
 
 ---
 
@@ -84,12 +122,15 @@ residue from whatever ran before it and reading one benchmark against another is
 **Entity-by-id get/set vs iteration-view access.** Inside `each()` callbacks, field access goes
 through a view bound once per row, so a read or write costs a column lookup and an index — no entity
 resolution. The field-count scaling benchmarks
-([`soa_1field`](specifications/iteration.md#soa_1field)..[`soa_10field`](specifications/iteration.md#soa_10field))
-cover the only variable there: how many fields the callback touches per entity. The `get()`/`set()`
-functions are a different path: they unpack an entity ID to its index, validate liveness under debug
-builds, and resolve the component column with its error checks, on every call. The
-[access benchmarks](specifications/access.md) cover this resolve-and-read/write path with scaling
-from 1 to 4 fields and both the field-descriptor and component-record `set` overloads.
+([`soa_1field`][soa-1field]..[`soa_10field`][soa-10field]) cover the only variable there: how many
+fields the callback touches per entity. The `get()`/`set()` functions are a different path: they
+unpack an entity ID to its index, validate liveness under debug builds, and resolve the component
+column with its error checks, on every call. The [access benchmarks](specifications/access.md) cover
+this resolve-and-read/write path with scaling from 1 to 4 fields and both the field-descriptor and
+component-record `set` overloads.
+
+[soa-1field]: specifications/iteration.md#soa_1field
+[soa-10field]: specifications/iteration.md#soa_10field
 
 **No add/remove component benchmarks.** ecstatic archetypes are static — component lists are fixed
 at definition time. There are no archetype transitions and no runtime component mutation. This
@@ -118,9 +159,9 @@ what its form pays for.
 
 **The reference group is a ceiling, not a regression target.** Every other benchmark targets an
 ecstatic code path; the timed bodies of the [reference benchmarks](specifications/reference.md) call
-none. Each is a hand-inlined column loop, the shape a compile-time transform would emit for one
+none. Each is a hand-inlined column loop, the shape a build-time optimizer would emit for one
 `each()` call. It pairs with the iteration benchmark it mirrors and shares that benchmark's world
-builder, warmup, and timing. The gap within a pair is what such a transform would buy for that call
+builder, warmup, and timing. The gap within a pair is what such an optimizer would buy for that call
 site, measured on the same engine in the same suite run. A reference number says little about
 ecstatic by itself: read each one against its iteration twin. The
 [allocation gate](../../benchmarks/README.md#allocation-gate) measures ecstatic operations such as

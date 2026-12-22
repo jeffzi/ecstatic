@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { archetype } from "../../src/archetype.js";
-import { type ComponentDescriptor, components } from "../../src/component.js";
+import { Archetype, archetype } from "../../src/ecstatic/archetype.js";
+import { type ComponentDescriptor, component, components } from "../../src/ecstatic/component.js";
 import { asMutableDescriptor } from "./fixtures.js";
 
 describe("archetype", () => {
@@ -90,13 +90,15 @@ describe("archetype", () => {
       expect(arch.componentByName.get("ArchTestLookupOpt_B")).toBe(B);
     });
 
-    it("provides componentLookup for membership testing", () => {
-      const { ArchTestMember_A: A } = components({
+    it("provides componentLookup holding the required and the optional components", () => {
+      const { ArchTestMember_A: A, ArchTestMember_B: B } = components({
         ArchTestMember_A: { x: 0 },
+        ArchTestMember_B: { y: 0 },
       });
 
-      const arch = archetype([A]);
-      expect(arch.componentLookup.has(A)).toBe(true);
+      const arch = archetype([A], [B]);
+
+      expect(arch.componentLookup).toStrictEqual(new Set([A, B]));
     });
   });
 
@@ -169,28 +171,8 @@ describe("archetype", () => {
       }).toThrow(/component name sparse is reserved on archetypes/);
     });
 
-    it.each(["matchers", "matcherMatched", "hasOptionalData", "hasDespawnClear"])(
-      "rejects matcher/optional bookkeeping name '%s'",
-      (name) => {
-        const { [`Reserved_${name}`]: Comp } = components({
-          [`Reserved_${name}`]: { x: 0 },
-        });
-        assert(Comp != null);
-        asMutableDescriptor(Comp).__ecstatic_name = name;
-
-        expect(() => {
-          archetype([Comp]);
-        }).toThrow(`component name ${name} is reserved on archetypes`);
-      },
-    );
-
-    it.each([
-      "relationTargetColumns",
-      "relationDescriptors",
-      "relationOptionalBits",
-      "relationN",
-      "hasRelations",
-    ])("rejects relation bookkeeping name '%s'", (name) => {
+    /** Declares a required component renamed to `name` and asserts `archetype` rejects it. */
+    function expectReservedNameRejected(name: string): void {
       const { [`Reserved_${name}`]: Comp } = components({
         [`Reserved_${name}`]: { x: 0 },
       });
@@ -200,6 +182,67 @@ describe("archetype", () => {
       expect(() => {
         archetype([Comp]);
       }).toThrow(`component name ${name} is reserved on archetypes`);
+    }
+
+    it.each([
+      { group: "storage", name: "n" },
+      { group: "storage", name: "mask" },
+      { group: "storage", name: "columns" },
+      { group: "storage", name: "flatColumns" },
+      { group: "storage", name: "fieldColumns" },
+      { group: "storage", name: "world" },
+      { group: "descriptor", name: "id" },
+      { group: "descriptor", name: "components" },
+      { group: "descriptor", name: "optionals" },
+      { group: "descriptor", name: "componentByName" },
+      { group: "descriptor", name: "componentLookup" },
+      { group: "descriptor", name: "optionalBits" },
+      { group: "descriptor", name: "optionalNotBits" },
+      { group: "descriptor", name: "optionalBitLookup" },
+      { group: "descriptor", name: "optionalNotBitLookup" },
+      { group: "runtime", name: "generation" },
+      { group: "runtime", name: "despawnClear" },
+      { group: "matcher/optional", name: "matchers" },
+      { group: "matcher/optional", name: "matcherMatched" },
+      { group: "matcher/optional", name: "hasOptionalData" },
+      { group: "matcher/optional", name: "hasDespawnClear" },
+      { group: "relation", name: "relationTargetColumns" },
+      { group: "relation", name: "relationDescriptors" },
+      { group: "relation", name: "relationOptionalBits" },
+      { group: "relation", name: "relationN" },
+      { group: "relation", name: "hasRelations" },
+    ])("rejects $group bookkeeping name '$name'", ({ name }) => {
+      expectReservedNameRejected(name);
+    });
+
+    const declarationForms = [
+      { form: "archetype([C])", key: "Req", declare: (c: ComponentDescriptor) => archetype([c]) },
+      {
+        form: "archetype([], [C])",
+        key: "Opt",
+        declare: (c: ComponentDescriptor) => archetype([], [c]),
+      },
+      {
+        form: "class extends Archetype([C])",
+        key: "Class",
+        declare: (c: ComponentDescriptor) => class extends Archetype([c]) {},
+      },
+      {
+        form: "class extends Archetype([], [C])",
+        key: "ClassOpt",
+        declare: (c: ComponentDescriptor) => class extends Archetype([], [c]) {},
+      },
+    ];
+
+    it.each(
+      Object.getOwnPropertyNames(Object.prototype).flatMap((name) =>
+        declarationForms.map(({ form, key, declare }) => ({ name, form, key, declare })),
+      ),
+    )("rejects the Object.prototype name $name in $form", ({ name, key, declare }) => {
+      const Comp = component(`ReservedProto_${key}_${name}`, { x: 0 });
+      asMutableDescriptor(Comp).__ecstatic_name = name;
+
+      expect(() => declare(Comp)).toThrow(`component name ${name} is reserved on archetypes`);
     });
 
     it("rejects reserved name 'archetype'", () => {
@@ -215,37 +258,46 @@ describe("archetype", () => {
   });
 
   describe("duplicate component detection", () => {
-    it("errors when same component appears in both required and optional", () => {
-      const { ArchTestDupBoth: A } = components({
-        ArchTestDupBoth: { x: 0 },
-      });
+    const listPositions = [
+      {
+        position: "twice in the required list",
+        key: "Req",
+        declare: (a: ComponentDescriptor, b: ComponentDescriptor) => archetype([a, b]),
+      },
+      {
+        position: "twice in the optional list",
+        key: "Opt",
+        declare: (a: ComponentDescriptor, b: ComponentDescriptor) => archetype([], [a, b]),
+      },
+      {
+        position: "in both the required and optional lists",
+        key: "Both",
+        declare: (a: ComponentDescriptor, b: ComponentDescriptor) => archetype([a], [b]),
+      },
+    ];
 
-      expect(() => {
-        archetype([A], [A]);
-      }).toThrow(/duplicate component/);
+    it.each(listPositions)("rejects the same descriptor listed $position", ({ key, declare }) => {
+      const name = `ArchTestDupSame_${key}`;
+      const A = component(name, { x: 0 });
+
+      expect(() => declare(A, A)).toThrow(`duplicate component ${name} in archetype`);
     });
 
-    it("errors when same component appears twice in required list", () => {
-      const { ArchTestDupReq: A } = components({
-        ArchTestDupReq: { x: 0 },
-      });
+    it.each([
+      ...listPositions,
+      {
+        position: "twice in the class form",
+        key: "Class",
+        declare: (a: ComponentDescriptor, b: ComponentDescriptor) =>
+          class extends Archetype([a, b]) {},
+      },
+    ])("rejects two distinct descriptors sharing a name $position", ({ key, declare }) => {
+      const name = `ArchTestDupName_${key}`;
+      const first = component(name, { x: 0 });
+      const second = component(`${name}_Twin`, { x: 0 });
+      asMutableDescriptor(second).__ecstatic_name = name;
 
-      expect(() => {
-        archetype([A, A]);
-      }).toThrow(/duplicate component/);
-    });
-
-    it("errors when same component appears twice in optional list", () => {
-      const { ArchTestDupOpt: A } = components({
-        ArchTestDupOpt: { x: 0 },
-      });
-      const { ArchTestDupOptReq: Req } = components({
-        ArchTestDupOptReq: { y: 0 },
-      });
-
-      expect(() => {
-        archetype([Req], [A, A]);
-      }).toThrow(/duplicate component/);
+      expect(() => declare(first, second)).toThrow(`duplicate component ${name} in archetype`);
     });
   });
 
@@ -302,6 +354,23 @@ describe("archetype", () => {
       const arch1 = archetype([A]);
       const arch2 = archetype([B]);
       expect(arch2.id).toBe(arch1.id + 1);
+    });
+
+    it("keeps its component lists when the caller mutates the arrays it passed", () => {
+      const {
+        ArchTestOwn_Req: Req,
+        ArchTestOwn_Opt: Opt,
+        ArchTestOwn_Late: Late,
+      } = components({ ArchTestOwn_Req: { x: 0 }, ArchTestOwn_Opt: {}, ArchTestOwn_Late: {} });
+      const required: ComponentDescriptor[] = [Req];
+      const optionals: ComponentDescriptor[] = [Opt];
+      const arch = archetype(required, optionals);
+
+      required.push(Late);
+      optionals.push(Late);
+
+      expect(arch.components).toStrictEqual([Req]);
+      expect(arch.optionals).toStrictEqual([Opt]);
     });
   });
 });

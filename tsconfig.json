@@ -20,5 +20,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "scripts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "scripts",
+    "repset.config.ts",
+    "repset.optimized.config.ts",
+    "stryker.config.ts",
+    "vitest.config.ts"
+  ]
 }

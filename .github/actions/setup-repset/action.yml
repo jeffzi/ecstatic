@@ -1,0 +1,16 @@
+name: Set up repset
+description: >-
+  Clone repset's main branch beside the checkout and build it, where package.json's `file:../repset`
+  dependency points, until repset is on npm.
+
+runs:
+  using: composite
+  steps:
+    - name: Clone and build repset
+      shell: bash
+      run: |
+        set -euo pipefail
+        git clone --depth 1 https://github.com/jeffzi/repset.git ../repset
+        cd ../repset
+        npm ci
+        npx tsc -p tsconfig.build.json

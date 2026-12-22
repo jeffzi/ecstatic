@@ -27,7 +27,9 @@ shuffle draws from a generator seeded at `SEED`, so the layout is identical on e
 By default every ID is at generation 1 and the freelist is empty. Setting `BENCH_GENERATION=<n>`
 recycles the tracked slots until every tracked ID is at generation `n`. It also leaves `DEFAULT_N`
 free slots on the world freelist, so every benchmark that spawns draws recycled slots. Background
-entities stay at generation 1. See [`benchmarks/README.md`](../../../benchmarks/README.md).
+entities stay at generation 1. The compile reads the variable and writes the generation into the
+compiled suites, so it applies to every runtime. A value that is not an integer from 1 to 1023 fails
+the compile, and no benchmark runs. See [`benchmarks/README.md`](../../../benchmarks/README.md).
 
 ## Constants
 

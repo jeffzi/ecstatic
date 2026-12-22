@@ -41,15 +41,33 @@ jobs:
           node-version: "lts/*"
           cache: "npm"
 
+      # The benchmark tests run benchmarks under real Bun and in Chromium.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.0"
+
+      - uses: ./.github/actions/setup-repset # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ form
+
       - name: Install dependencies
         run: npm ci
+
+      # The headless shell of the Chromium build repset's playwright-core
+      # pins; keep the version in step with `npm ls playwright-core`.
+      - name: Install Chromium headless shell
+        run: npx playwright-core@1.66.0 install chromium-headless-shell
 
       - name: Install workflow linters
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c -
+          mkdir -p actionlint-bin
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz -C actionlint-bin actionlint
+          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
           pipx install zizmor==1.29.0
           echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
 

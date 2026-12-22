@@ -1,97 +1,142 @@
 # Benchmarks
 
-Regression-detection benchmarks for ecstatic, timed with
-[mitata](https://github.com/evanwashere/mitata). The
-[reference group](../docs/benchmarks/specifications/reference.md) holds hand-inlined twins of two
-iteration benchmarks, `throughput` and `frame`. Each twin runs the column loop a compile-time
-transform would emit for its `each()` call, which sets a speed ceiling for that benchmark. The
+Regression-detection benchmarks for ecstatic, run by the `repset` package. repset times every
+benchmark in a process of its own and prints a table, and it can write a JSON report. This directory
+holds what is ecstatic's: the suites (`*.bench.ts`), the world builders in `helpers.ts`, the
+compiles in `compile.ts`, the `BENCH_GENERATION` switch, and the allocation gate in `alloc/`.
+
+repset is not on npm yet, so `package.json` takes it from a repset checkout beside this repository
+(`../repset`): clone it there and build it with `task build` before `npm install`. A change in that
+checkout reaches the benchmarks after the next build. CI clones repset's `main` branch there.
+
+The [reference group](../docs/benchmarks/specifications/reference.md) holds hand-inlined twins of
+two iteration benchmarks, `throughput` and `frame`. Each twin runs the column loop a build-time
+optimizer would emit for its `each()` call, which sets a speed ceiling for that benchmark. The
 reference group is not a regression target.
 
 For what each benchmark measures and why, see [`docs/benchmarks/`](../docs/benchmarks/README.md).
-This file covers running the suite, choosing an engine, and passing the allocation gate.
+This file covers running the suite, choosing a runtime, and passing the allocation gate.
 
 ## Running
 
-The runner is `npx tsx --expose-gc benchmarks/main.ts`. It prints one JSON report covering every
-selected benchmark, and takes an optional pattern to measure a subset and `--engine` to pick the
-engine:
+Build the package, then run the suite:
 
 ```bash
 npm run -s build
-npx tsx --expose-gc benchmarks/main.ts '^iteration/'              # one group, node only
-npx tsx --expose-gc benchmarks/main.ts --engine node,bun 'soa'     # both engines
-npx tsx --expose-gc benchmarks/main.ts --engine bun                # bun only
+npm run bench                                          # every benchmark, Node, Bun and Chromium
+npm run bench -- --runtime node --filter '^iteration/'  # one group, Node only
+npm run bench -- --runtime bun,chromium --filter soa   # two runtimes
+npm run bench -- --once                                # run each benchmark once, untimed
+npm run bench -- -o report.json                        # also write the JSON report
 ```
 
-`--engine` accepts a comma-separated list of engines; the default is `node`. Aliases in the report
-are always prefixed with the engine (`node/access/get_1field`, `bun/access/get_1field`). The filter
-matches the plain benchmark name (without the engine prefix), so `'^iteration/'` selects the
-iteration group under every requested engine.
+`npm run bench` compiles the suites into `.bench/plain/` (gitignored), then runs repset over the
+compiled files with `repset.config.ts`. Flags after `--` go to repset:
 
-Bare `"ecstatic"` imports resolve through the package's own `exports` map to `dist/`, so both the
-suite and the allocation gate measure the last compiled output; build before running the suite by
-hand.
+- `--runtime <list>` picks the runtimes, comma-separated, from `node`, `bun` and `chromium`. The
+  config names all three.
+- `--filter <regex>` runs the benchmarks whose id matches the regular expression. An id is
+  `<group>/<benchmark>`, such as `iteration/throughput`.
+- `--once` runs each selected benchmark once on each runtime, without timing, to check that it
+  works.
+- `-o <file>` writes the JSON report to `<file>`. `-o -` writes it to stdout and the table to
+  stderr.
 
-Set `BENCH_GENERATION=<n>` to measure worlds whose tracked entity ids sit at generation `n`: the
-world builder recycles the tracked slots until every tracked id is at that generation and leaves
+Each figure is a time per call. repset settles how many calls each sample spans while it warms a
+benchmark up, so a change in that count can move a reading even when the body's cost is unchanged.
+Set `REPSET_CALLS_PER_SAMPLE=<n>` to fix one count for every benchmark of a run.
+[Timing lifecycle](../docs/benchmarks/rationale.md#conventions) states what repset times and which
+lifecycle each kind of benchmark uses.
+
+The compiled suites import `"ecstatic"`, which resolves through the package's own `exports` map to
+`dist/`. Both the suite and the allocation gate measure the last build, so build before a run.
+
+### Optimized run
+
+`npm run bench:optimized` times the suite as the build-time optimizer compiles it. It takes the same
+flags:
+
+```bash
+npm run -s build
+npm run bench:optimized -- --runtime node --filter '^iteration/'
+```
+
+The optimized compile rewrites every benchmark source through the optimizer in strict mode and
+writes the JavaScript into `.bench/optimized/`. repset then runs those files with
+`repset.optimized.config.ts`. The ids are the plain run's ids, so keep plain and optimized reports
+apart by file name.
+
+Strict mode means a benchmark site the optimizer cannot rewrite fails the compile, rather than
+quietly timing the runtime call. A TypeScript error, an optimizer diagnostic, or an output file that
+cannot be written fails the compile. It then exits 1 with the cause on stderr, and no repset run
+starts.
+
+Both compiles write each file at its path from the repository root, inside the package and outside
+`node_modules`. That keeps the compiled `import "ecstatic"` resolving to `dist/`. No timed process
+loads TypeScript.
+
+### World generation
+
+Set `BENCH_GENERATION=<n>` to measure worlds whose tracked entity ids sit at generation `n`. The
+world builder recycles the tracked slots until every tracked id is at that generation, and it leaves
 `DEFAULT_N` free slots on the freelist, so benchmarks that spawn draw recycled slots too. Background
-entities stay at generation 1. Unset, every id is at generation 1 and the freelist is empty. The
-accepted range is 1 to 1023: a slot has 1,023 generations, so a larger value would wrap and measure
-a lower generation than the one asked for. A value that is not an integer in that range is a usage
-error.
+entities stay at generation 1. Unset, every id is at generation 1 and the freelist is empty.
 
-The pattern is an unanchored regular expression matched against benchmark names. A pattern that
-matches nothing is an error, not an empty report. A pattern cannot begin with `-`, which would parse
-as a flag.
-
-The suite requires an exposed garbage collector and exits non-zero without one, because mitata would
-otherwise substitute a fallback that allocates a 1 GiB buffer per benchmark to force collection —
-perturbing the timings rather than merely omitting a statistic. The guard lives in the child process
-that measures, and every child is spawned with `--expose-gc`, so it fires only when a child is
-invoked by hand without the flag.
+The accepted range is 1 to 1023. A slot has 1,023 generations, so a larger value would wrap and
+measure a lower generation than the one asked for. The compile reads the variable and writes the
+generation into the compiled suites, so it applies to every runtime; set it on the `npm run bench`
+command. A value that is not an integer in that range fails the compile with exit status 1 before it
+writes anything, and no repset run starts.
 
 ### One process per benchmark
 
-The runner measures nothing itself. It spawns a fresh child process per selected benchmark, one at a
-time, and concatenates the children's reports into the single JSON document it prints.
+repset times each benchmark in a fresh process, one at a time. Sharing one process makes a
+benchmark's numbers depend on what ran before it: heap shape, JIT state, and accumulated garbage
+collection pressure all carry over. Isolation makes one benchmark's number comparable to another's.
 
-Sharing one process makes a benchmark's numbers depend on what ran before it — heap shape, JIT
-state, and accumulated GC pressure all carry over. Measured in one process, `post_churn_throughput`
-reads around 240 µs; measured first in its own process, around 9 µs. Isolation is what makes one
-benchmark's number comparable to another's.
+A benchmark's process loads its whole suite file, every other benchmark of the suite included, and
+times only that benchmark. Code loaded in a process can move a reading even when none of it runs.
+The [rationale](../docs/benchmarks/rationale.md#conventions) gives the measured cases.
 
-The cost is roughly 150–300 ms of startup per child. The runner prints nothing but the report on
-success; the first child failure aborts the run with the child's diagnostics on stderr.
+### Choosing a runtime
 
-### Choosing an engine
+ecstatic targets browsers and Android WebViews (Chromium) and iOS (WebKit, through JavaScriptCore).
+Node, Bun and Chromium are the runtimes the suite runs on:
 
-ecstatic targets browsers (V8) and Capacitor, which runs on JavaScriptCore (JSC), so the runner
-takes `--engine node|bun` (or `--engine node,bun` for both), defaulting to `node`. Bun is the JSC
-proxy: it needs a separate install ([bun.sh](https://bun.sh)), and a missing `bun` aborts the run
-with `bun not found`.
+- **Node** runs repset itself; no install beyond the package's.
+- **Bun** stands in for JavaScriptCore. Install it separately ([bun.sh](https://bun.sh)); repset
+  runs the first `bun` on `PATH`.
+- **Chromium** runs each benchmark in a headless Chromium page. Install the headless shell of the
+  Chromium build that repset's `playwright-core` pins, with the version `npm ls playwright-core`
+  prints:
 
-Treat Bun numbers as indicative rather than exact for the Capacitor target. Bun embeds JSC, but
-WKWebView's JSC differs in version, JIT tiering policy, and memory limits. The pairing is sound for
-tracking regressions on the JSC side; it is not a measurement of the shipping runtime.
+  ```bash
+  npx playwright-core@<version> install chromium-headless-shell
+  ```
+
+Treat Bun numbers as indicative rather than exact for iOS. Bun embeds JavaScriptCore, but
+WKWebView's JavaScriptCore differs in version, JIT tiering policy, and memory limits. Node and Bun
+are proxies; Chromium is a target.
 
 ## Allocation gate
 
-The timing suite reports time only. Memory is owned by `alloc/gate.ts`, a pass/fail script that
-`npm run check:alloc` runs (and `npm run check` includes):
+The timing suite reports time only. The allocation gate, `alloc/gate.ts`, checks memory. It is a
+pass/fail script that `npm run check:alloc` runs, and `npm run check` includes it:
 
 ```bash
 npm run check:alloc
 ```
 
-For every gated operation the gate builds a warm world in its own child process — setup runs the
-operation 200 times so capacity growth, archetype-cache fills, and V8 tier-up allocations happen
-before measurement — then repeatedly forces a collection, reads `process.memoryUsage().heapUsed`,
-runs the operation over `DEFAULT_N` entities, reads again, and reports the median delta per entity
-as bytes/op. Every body is steady-state (spawn then despawn, enable then disable, link then unlink,
-set back to the same value), so rounds do not drift.
+`check:alloc` builds the package, compiles the plain suites, then runs the gate. The gate runs
+repset on Node with `--measure memory` over `alloc/ops.bench.ts`, whose cases are named
+`alloc/<op>`. repset reports the heap bytes one call allocates. Each call runs its operation
+`DEFAULT_N` times, or once over `DEFAULT_N` entities, so the gate divides by `DEFAULT_N` and reports
+bytes per operation. Every body leaves its world in the state its next call starts from: it despawns
+what it spawns, disables what it enables, unlinks what it links, and writes the same values on every
+call.
 
-`alloc/budgets.ts` holds the budget table (`ALLOC_BUDGETS`, bytes/op) and the tolerance
-(`EPSILON_BYTES`). The comparison is two-sided: an operation over its budget is a regression, and
-one measurably under its budget is slack — the gate fails on both, and the fix for slack is to lower
-the budget in the same commit. Budgets ratchet down only; never raise one to silence a failure. The
-gate needs `--expose-gc` and refuses to run without it.
+`alloc/budgets.ts` holds the budget table (`ALLOC_BUDGETS`, bytes per operation) and the tolerance
+(`EPSILON_BYTES`). The comparison is two-sided. An operation over its budget is a regression, and
+one measurably under its budget is slack. The gate fails on both; the fix for slack is to lower the
+budget in the same commit. Budgets ratchet down only: never raise one to silence a failure. An
+operation repset failed to measure, or one with no budget, also fails the gate.

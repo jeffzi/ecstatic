@@ -11,23 +11,25 @@ a regression target.
 For design rationale and omission justifications, see [rationale](rationale.md). Constants and the
 component palette shared by every group are in [parameters](specifications/parameters.md).
 
-Run the suite with `npx tsx --expose-gc benchmarks/main.ts` after a build; pass a pattern to run a
-subset, for example `npx tsx --expose-gc benchmarks/main.ts '^iteration/'`. The runner requires an
-exposed garbage collector and can measure under a second engine;
-[`benchmarks/README.md`](../../benchmarks/README.md) covers both, along with the measurement and
-optimization workflows.
+Run the suite with `npm run bench` after `npm run -s build`, and the optimized suite with
+`npm run bench:optimized`. Both compile the suites to JavaScript first. The `repset` package runs
+them, each benchmark in a process of its own, on Node, Bun and Chromium. Flags after `--` go to
+repset: `--runtime node` picks the runtimes, `--filter '^iteration/'` runs a subset, `--once` runs
+each benchmark once untimed, and `-o report.json` writes the JSON report. Chromium needs its
+headless shell installed first: `npx playwright-core@<version> install chromium-headless-shell`,
+with the version `npm ls playwright-core` prints.
+[`benchmarks/README.md`](../../benchmarks/README.md) covers running, the compiles, the runtimes, and
+the allocation gate.
 
 ## Benchmark groups
 
-Benchmark names are `<prefix><benchmark>`, so the prefix column doubles as the filter to run just
-that group. The runner prefixes every reported name with the engine (`node/`, `bun/`), so the full
-reported name is `<engine>/<prefix><benchmark>`. The filter matches the plain name (without the
-engine prefix).
+Benchmark ids are `<prefix><benchmark>`, so the prefix column doubles as the filter to run just that
+group. repset reports each reading under its id and its runtime.
 
 | Group     | Prefix       | Specification                               | Source                                                                 |
 | --------- | ------------ | ------------------------------------------- | ---------------------------------------------------------------------- |
-| Entity    | `entity/`    | [entity.md](specifications/entity.md)       | [`benchmarks/entity-bench.ts`](../../benchmarks/entity-bench.ts)       |
-| Access    | `access/`    | [access.md](specifications/access.md)       | [`benchmarks/access-bench.ts`](../../benchmarks/access-bench.ts)       |
-| Iteration | `iteration/` | [iteration.md](specifications/iteration.md) | [`benchmarks/iteration-bench.ts`](../../benchmarks/iteration-bench.ts) |
-| Batch     | `many/`      | [batch.md](specifications/batch.md)         | [`benchmarks/many-bench.ts`](../../benchmarks/many-bench.ts)           |
-| Reference | `reference/` | [reference.md](specifications/reference.md) | [`benchmarks/reference-bench.ts`](../../benchmarks/reference-bench.ts) |
+| Entity    | `entity/`    | [entity.md](specifications/entity.md)       | [`benchmarks/entity.bench.ts`](../../benchmarks/entity.bench.ts)       |
+| Access    | `access/`    | [access.md](specifications/access.md)       | [`benchmarks/access.bench.ts`](../../benchmarks/access.bench.ts)       |
+| Iteration | `iteration/` | [iteration.md](specifications/iteration.md) | [`benchmarks/iteration.bench.ts`](../../benchmarks/iteration.bench.ts) |
+| Batch     | `many/`      | [batch.md](specifications/batch.md)         | [`benchmarks/many.bench.ts`](../../benchmarks/many.bench.ts)           |
+| Reference | `reference/` | [reference.md](specifications/reference.md) | [`benchmarks/reference.bench.ts`](../../benchmarks/reference.bench.ts) |

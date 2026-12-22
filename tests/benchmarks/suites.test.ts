@@ -1,68 +1,39 @@
-import { createWorld, getStorage, type World } from "ecstatic";
-import { describe, expect, it } from "vitest";
+import { getStorage } from "ecstatic";
+import { describe, expect, it, vi } from "vitest";
 
 import { bgArch, Position } from "../../benchmarks/archetypes.js";
-import { DEFAULT_N, makeThroughputWorld, warmedBench } from "../../benchmarks/helpers.js";
-import { firstTimedBody, liveValues } from "./fixtures.js";
+import {
+  DEFAULT_N,
+  GenerationError,
+  makeThroughputWorld,
+  manualBench,
+  parseGeneration,
+  warmedBench,
+} from "../../benchmarks/helpers.js";
+import { entityGen } from "../../src/ecstatic/entity-id.js";
+import { type BareWorldCtx, buildBareWorld, liveValues } from "./fixtures.js";
 
-/** The context a recorded benchmark builds: a bare world and nothing else. */
-interface Ctx {
-  world: World;
-}
+describe.each([
+  { kind: "warmed", helper: warmedBench },
+  { kind: "manual", helper: manualBench },
+])("$kind benchmark", ({ helper }) => {
+  it("hands repset the build as setup and the body as fn without calling either", () => {
+    const calls: string[] = [];
+    const build = (): BareWorldCtx => {
+      calls.push("build");
+      return buildBareWorld();
+    };
+    const body = (): void => {
+      calls.push("body");
+    };
 
-/** A `warmedBench` generator started over a recording body, with what it has built and received. */
-interface Started {
-  gen: Generator<unknown, unknown, unknown>;
-  built: Ctx[];
-  received: Ctx[];
-}
+    const benchmark = helper(build, body);
 
-/** Starts a `warmedBench` whose build records each context it makes and whose body records each one it gets. */
-function startRecorded(): Started {
-  const built: Ctx[] = [];
-  const received: Ctx[] = [];
-  const gen = warmedBench(
-    () => {
-      const ctx = { world: createWorld() };
-      built.push(ctx);
-      return ctx;
-    },
-    (ctx) => {
-      received.push(ctx);
-    },
-  )();
-  return { gen, built, received };
-}
-
-describe("warmedBench", () => {
-  it("runs the body once, untimed, before yielding it to mitata's batched timing", () => {
-    const started = startRecorded();
-
-    const first = started.gen.next();
-
-    expect(started.received).toHaveLength(1);
-    expect(first.value).toStrictEqual({ heap: false, bench: expect.any(Function) });
-  });
-
-  it("times the body over the context the warmup ran over", () => {
-    const started = startRecorded();
-    const body = firstTimedBody(started.gen);
-
-    body();
-
-    expect(started.built).toHaveLength(1);
-    expect(started.received[0]).toBe(started.built[0]);
-    expect(started.received[1]).toBe(started.built[0]);
-  });
-
-  it("destroys the world once mitata resumes it after timing", () => {
-    const started = startRecorded();
-    started.gen.next();
-
-    const last = started.gen.next();
-
-    expect(last.done).toBe(true);
-    expect(started.built[0]?.world.destroyed).toBe(true);
+    expect({ setup: benchmark.setup, fn: benchmark.fn, calls }).toStrictEqual({
+      setup: build,
+      fn: body,
+      calls: [],
+    });
   });
 });
 
@@ -74,5 +45,57 @@ describe("makeThroughputWorld", () => {
       Array.from({ length: DEFAULT_N }, (_, row) => row + 1),
     );
     expect(getStorage(world, bgArch).n).toBe(0);
+  });
+
+  it("builds every tracked id at generation 1 whatever BENCH_GENERATION holds", () => {
+    vi.stubEnv("BENCH_GENERATION", "131");
+
+    const { tracked } = makeThroughputWorld();
+
+    expect(new Set(tracked.map((id) => entityGen(id)))).toStrictEqual(new Set([1]));
+  });
+});
+
+describe("parseGeneration", () => {
+  it("returns generation 1 when the variable is unset", () => {
+    const generation = parseGeneration(undefined);
+
+    expect(generation).toBe(1);
+  });
+
+  const validCases: { raw: string; expected: number }[] = [
+    { raw: "1", expected: 1 },
+    { raw: "2", expected: 2 },
+    { raw: "131", expected: 131 },
+    { raw: "1023", expected: 1023 },
+  ];
+
+  it.each(validCases)("reads $raw as generation $expected", ({ raw, expected }) => {
+    const generation = parseGeneration(raw);
+
+    expect(generation).toBe(expected);
+  });
+
+  describe("when the value is not an integer from 1 to 1023", () => {
+    const invalidCases: { label: string; raw: string }[] = [
+      { label: "an empty string", raw: "" },
+      { label: "zero", raw: "0" },
+      { label: "a negative integer", raw: "-3" },
+      { label: "an integer above 1023", raw: "1024" },
+      { label: "a non-integer", raw: "1.5" },
+      { label: "non-numeric text", raw: "banana" },
+      { label: "digits with trailing junk", raw: "131x" },
+    ];
+
+    it.each(invalidCases)("throws GenerationError for $label", ({ raw }) => {
+      expect(() => parseGeneration(raw)).toThrow(GenerationError);
+    });
+
+    it.each(invalidCases)("names the variable and the value for $label", ({ raw }) => {
+      const parse = (): number => parseGeneration(raw);
+
+      expect(parse).toThrow("BENCH_GENERATION");
+      expect(parse).toThrow(`"${raw}"`);
+    });
   });
 });

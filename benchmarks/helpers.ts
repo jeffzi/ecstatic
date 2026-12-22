@@ -1,7 +1,3 @@
-/**
- * World builders and timing shims shared by the benchmark suites.
- */
-
 import {
   createWorld,
   despawnMany,
@@ -13,6 +9,7 @@ import {
   spawnMany,
   type World,
 } from "ecstatic";
+import type { Benchmark } from "repset";
 
 import {
   bgArch,
@@ -25,8 +22,8 @@ import {
   tagArch,
   trackedArch,
 } from "./archetypes.js";
+import { GENERATION } from "./generation.js";
 import { mulberry32, shuffle } from "./random.js";
-import { parseGeneration } from "./runner.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -38,13 +35,53 @@ const WORLD_MULTIPLIER = 5;
 /** Fixed timestep, so movement integration matches a 60 Hz frame. */
 export const DT = 1 / 60;
 
-/** Tracked-entity count every bench builds its world with. */
 export const DEFAULT_N = 1000;
 
 /** Seed for every world build — benchmarks must lay entities out identically on every run. */
 const SEED = 42;
 
-const NS_PER_MS = 1e6;
+const GENERATION_PATTERN = /^[1-9]\d*$/;
+
+// An entity id carries 10 generation bits, so a slot has generations 1 to 1023 and then wraps
+// back to 1. Keep this in step with the id layout: the compiled package does not export its own
+// bound.
+const MAX_GENERATION = 1023;
+
+// ---------------------------------------------------------------------------
+// Generation switch
+// ---------------------------------------------------------------------------
+
+/** A `BENCH_GENERATION` value the suite cannot build worlds at. */
+export class GenerationError extends Error {
+  override name = "GenerationError";
+}
+
+/**
+ * Parse the `BENCH_GENERATION` environment switch.
+ *
+ * The switch selects the generation every tracked entity id of a benchmark
+ * world sits at, so the suite can time ids whose generation bits are set
+ * rather than only freshly allocated ones.
+ *
+ * @param raw - Value of `BENCH_GENERATION` as the environment holds it; `undefined` when unset.
+ * @returns The requested generation, or `1` — a world of never-recycled slots — when `raw` is
+ * `undefined`.
+ * @throws GenerationError when `raw` is anything but a base-10 integer from 1 to 1023, the highest
+ * generation a slot reaches before it wraps; the empty string, a sign, a fraction, and trailing
+ * characters are all rejected.
+ */
+export function parseGeneration(raw: string | undefined): number {
+  if (raw === undefined) {
+    return 1;
+  }
+  const generation = Number(raw);
+  if (!GENERATION_PATTERN.test(raw) || generation > MAX_GENERATION) {
+    throw new GenerationError(
+      `BENCH_GENERATION must be an integer from 1 to ${MAX_GENERATION}, got "${raw}"`,
+    );
+  }
+  return generation;
+}
 
 // ---------------------------------------------------------------------------
 // World creation
@@ -87,15 +124,13 @@ interface CreateOpts {
  * entity-count sweeps, and taking the count as a parameter would let one
  * benchmark quietly measure a different world than the rest.
  *
- * The `BENCH_GENERATION` environment variable selects the generation of the
- * tracked ids. Unset or `1`, every slot is fresh and the freelist is empty.
- * Above `1`, the tracked slots are recycled until every tracked id sits at
- * that generation, and `DEFAULT_N` free slots at the same generation stay on
- * the freelist, so a benchmark that spawns into the tracked storage draws
- * recycled slots too. Background entities stay at generation 1 either way.
- *
- * The accepted range is 1 to 1023. A slot has 1,023 generations, so a larger
- * value would wrap and measure a lower generation than the one asked for.
+ * `GENERATION` (`generation.ts`) selects the generation of the tracked ids:
+ * 1 in the sources, the `BENCH_GENERATION` value in a compiled suite. At `1`,
+ * every slot is fresh and the freelist is empty. Above `1`, the tracked slots
+ * are recycled until every tracked id sits at that generation, and
+ * `DEFAULT_N` free slots at the same generation stay on the freelist, so a
+ * benchmark that spawns into the tracked storage draws recycled slots too.
+ * Background entities stay at generation 1 either way.
  *
  * @param opts - `noBackground: true` skips the 4N background entities, isolating the tracked
  * archetype; the default builds them.
@@ -103,11 +138,9 @@ interface CreateOpts {
  * world and nothing here releases it. `tracked` holds the N ids shuffled so index order does not
  * match row order — random-access benchmarks would otherwise walk the storage front to back and
  * measure a prefetch-friendly pattern no real workload has.
- * @throws UsageError when `BENCH_GENERATION` is set to anything but an integer from 1 to 1023.
  */
 export function benchCreateWorld(opts: CreateOpts = {}): BenchCtx<typeof trackedArch> {
   const n = DEFAULT_N;
-  const generation = parseGeneration(process.env["BENCH_GENERATION"]);
   const rand = benchRandom();
 
   const world = createWorld();
@@ -121,7 +154,7 @@ export function benchCreateWorld(opts: CreateOpts = {}): BenchCtx<typeof tracked
     }
   }
 
-  ageTrackedSlots(trackedStorage, generation);
+  ageTrackedSlots(trackedStorage, GENERATION);
 
   const tracked: EntityId[] = [];
   for (let i = 1; i <= n; i++) {
@@ -161,12 +194,12 @@ function ageTrackedSlots(storage: Storage<typeof trackedArch>, generation: numbe
  * Build the world the throughput benchmarks run over: `benchCreateWorld` with no background
  * population.
  *
- * `iteration/throughput`, `iteration/post_churn_throughput` and their inlined twin all take their
- * world from here, so they cannot drift onto different worlds.
+ * `iteration/throughput`, `iteration/post_churn_throughput`, `iteration/helper_call` and the
+ * inlined twin of `iteration/throughput` all take their world from here, so they cannot drift
+ * onto different worlds.
  *
  * @returns The world, its tracked storage, the shuffled tracked ids, and `n` (always
  * `DEFAULT_N`); the caller owns the world and nothing here releases it.
- * @throws UsageError when `BENCH_GENERATION` is set to anything but an integer from 1 to 1023.
  */
 export function makeThroughputWorld(): BenchCtx<typeof trackedArch> {
   return benchCreateWorld({ noBackground: true });
@@ -246,108 +279,53 @@ function registerDefaults<A extends AnyArchetype>(world: World, arch: A): Storag
 }
 
 // ---------------------------------------------------------------------------
-// Timing shims
+// Benchmark descriptions
 // ---------------------------------------------------------------------------
 
-/** The generator yield shape that keeps mitata's batching but drops its heap statistic. */
-export interface TimedYield {
-  heap: false;
-  bench: () => void;
-}
-
 /**
- * Time a body under mitata's default batching, reporting time only.
+ * Release a benchmark context by destroying its world.
  *
- * `heap: false` because the suite owns time and nothing else: memory is gated
- * separately by the allocation gate, and mitata's per-iteration heap delta is
- * GC-timing noise that would otherwise gate optimization verdicts.
- *
- * @param body - Work to time; mitata calls it many times per sample against whatever the
- * enclosing generator set up, so it must leave that state as it found it.
- * @returns The object to `yield` from a mitata generator benchmark; `bench` is `body` itself,
- * not a wrapper.
+ * @param ctx - The context to release; its world is unusable afterwards.
  */
-function timedBench(body: () => void): TimedYield {
-  return { heap: false, bench: body };
+function destroyCtxWorld(ctx: { world: World }): void {
+  destroyWorld(ctx.world);
 }
 
-/** A mitata generator benchmark that times one body under `timedBench` batching. */
-export type TimedBenchmark = () => Generator<TimedYield, void, unknown>;
-
 /**
- * The lifecycle every net-neutral benchmark shares: build, one untimed pass, time, release.
+ * Describe a benchmark whose body leaves its world as it found it: one build, then every warmup
+ * and timed call over the same context.
  *
- * Any benchmark whose body leaves its world as it found it goes through here. Benchmarks that
- * must match, such as an `each()` benchmark and its inlined twin, pass the same `build`, so they
- * can differ only in the body they time.
+ * Benchmarks that must match, such as an `each()` benchmark and its inlined twin, pass the same
+ * `build`, so they can differ only in the body they time.
  *
- * @param build - Builds the context the body runs over; called once per run, outside the clock.
- * @param body - The pass to time; it receives the same context for the warmup and every timed
- * call, so it must leave that context as it found it.
- * @returns A generator benchmark that runs the body once, yields it to `timedBench`, and destroys
- * the context's world when mitata resumes it after timing.
+ * @param build - Builds the context the body runs over; repset calls it once per process, outside
+ * the clock.
+ * @param body - The pass to time; every call repset times receives the same context, so it must
+ * leave that context as it found it.
+ * @returns A repset benchmark with `build` as its shared setup and `body` as its function, whose
+ * teardown destroys the context's world after the last timed call; nothing runs until it is
+ * measured.
  */
 export function warmedBench<C extends { world: World }>(
   build: () => C,
   body: (ctx: C) => void,
-): TimedBenchmark {
-  return function* () {
-    const ctx = build();
-    const pass = (): void => {
-      body(ctx);
-    };
-    pass();
-
-    yield timedBench(pass);
-
-    destroyWorld(ctx.world);
-  };
-}
-
-/** The generator yield shape that puts mitata into manual-timing mode. */
-interface ManualYield {
-  heap: false;
-  manual: () => number;
+): Benchmark<C> {
+  return { setup: build, fn: body, teardown: destroyCtxWorld };
 }
 
 /**
- * Time a body against a world built fresh for every iteration.
+ * Describe a benchmark whose body consumes the world it runs against — spawning, despawning,
+ * anything that leaves the population changed — so every timed call gets a freshly built world.
  *
- * Benches whose body consumes the world it runs against — spawning, despawning,
- * anything that leaves the population changed — cannot reuse one world across
- * samples, and mitata's default batching would replay the body thousands of
- * times per sample against a world that only survives the first. Manual mode
- * disables batching.
- *
- * `heap: false` because the heap delta would otherwise be swamped by the
- * per-iteration world construction rather than reporting what `body` allocated.
- *
- * @param build - Produces a fresh context per iteration; its cost falls outside the clock.
- * @param body - Work to time, run once per iteration against the context `build` just made; it
- * may consume the world freely.
- * @returns The object to `yield` from a mitata generator benchmark; its `manual` reports the
- * elapsed nanoseconds of `body` alone, and destroys the context's world after every call,
- * whether or not `body` threw.
+ * @param build - Produces a fresh context; repset calls it before every timed call, outside the
+ * clock.
+ * @param body - Work to time, run exactly once on each context; it may consume the world freely.
+ * @returns A repset benchmark that runs `build` before every call of `body`, whose teardown
+ * destroys each context's world after its call; nothing runs until it is measured.
  */
 export function manualBench<C extends { world: World }>(
   build: () => C,
   body: (ctx: C) => void,
-): ManualYield {
-  return {
-    heap: false,
-    manual(): number {
-      const ctx = build();
-
-      // The world is released in a `finally` so a throwing body does not leak
-      // it: mitata surfaces the exception, and every later iteration builds a
-      // fresh world regardless.
-      const started = performance.now();
-      try {
-        body(ctx);
-        return (performance.now() - started) * NS_PER_MS;
-      } finally {
-        destroyWorld(ctx.world);
-      }
-    },
-  };
+): Benchmark<C> {
+  return { setup: build, fn: body, teardown: destroyCtxWorld, setupPerCall: true };
 }

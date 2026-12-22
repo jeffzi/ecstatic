@@ -1,6 +1,6 @@
 # Batch (`Many`) benchmarks
 
-Source: [`benchmarks/many-bench.ts`](../../../benchmarks/many-bench.ts)
+Source: [`benchmarks/many.bench.ts`](../../../benchmarks/many.bench.ts)
 
 Shared constants (`N`, the 5x world, `DT`) are defined in [parameters](parameters.md); the `sink`
 accumulator is explained in [rationale](../rationale.md#conventions).
@@ -11,9 +11,9 @@ numbers side by side gives the loop-versus-batch comparison directly. The rest c
 singular equivalent: clearing a whole archetype, removing a subset, spawning into a caller-owned
 buffer, and despawning across archetypes.
 
-Every body here changes the population, so the suite's `manualBench` shim rebuilds the world before
-each iteration and destroys it after, both outside the clock. Every benchmark ends with
-`destroyWorld()`.
+Every body here changes the population, so the suite's `manualBench` helper gives each one a fresh
+world for every call: repset builds it before the call and destroys it after, both outside the
+clock. Every benchmark ends with `destroyWorld()`.
 
 - [spawn_empty](#spawn_empty)
 - [spawn_with_data](#spawn_with_data)
@@ -27,10 +27,10 @@ each iteration and destroys it after, both outside the clock. Every benchmark en
 
 **Purpose:** Measure batch entity allocation via `spawnMany`, without components.
 
-| Property | Value                                              |
-| -------- | -------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register empty archetype |
-| Warmup   | None                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register empty archetype                                                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -49,10 +49,10 @@ amortizes.
 
 **Purpose:** Measure batch entity creation with component data attached at birth.
 
-| Property | Value                                              |
-| -------- | -------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register spawn archetype |
-| Warmup   | None                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register spawn archetype                                                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -72,10 +72,10 @@ write cost.
 **Purpose:** Measure batch entity creation into a caller-provided out array — the streaming form for
 callers holding a reusable buffer.
 
-| Property | Value                                                                   |
-| -------- | ----------------------------------------------------------------------- |
-| Setup    | Pre-populated world (5x), register spawn archetype, pre-sized out array |
-| Warmup   | One `spawnMany(..., out)` + `despawnMany()` cycle to size the array     |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), register spawn archetype, pre-sized out array                                                                    |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -95,7 +95,7 @@ Should the out path ever go back to building its own array and copying, the extr
 N-element copy would show up here as a slowdown against its own history.
 
 One comparison to avoid: the raw delta from [`many/spawn_with_data`](#spawn_with_data) is not an
-allocation measurement. The warmup cycle leaves this benchmark's freelist full, so its spawns take
+allocation measurement. The setup cycle leaves this benchmark's freelist full, so its spawns take
 the recycling path. With [`BENCH_GENERATION`](parameters.md#world-population) unset,
 [`many/spawn_with_data`](#spawn_with_data)'s spawns take the growth path, and that difference
 dominates.
@@ -106,10 +106,10 @@ dominates.
 
 **Purpose:** Measure batch removal of a list of entities.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | None                     |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x)                                                                                                                   |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -130,10 +130,10 @@ The world builder shuffles the ID order to defeat sequential access. The delta f
 **Purpose:** Measure batch removal of a subset of entities, exercising the freed-slot fill's swap
 path that full-batch despawn skips.
 
-| Property | Value                                                   |
-| -------- | ------------------------------------------------------- |
-| Setup    | Pre-populated world (5x), first N/2 of shuffled tracked |
-| Warmup   | None                                                    |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), first N/2 of shuffled tracked                                                                                    |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -156,10 +156,10 @@ swap-and-pops, it shows the batch form's amortization under realistic partial ch
 
 **Purpose:** Measure clearing an entire archetype through the no-IDs overload.
 
-| Property | Value                    |
-| -------- | ------------------------ |
-| Setup    | Pre-populated world (5x) |
-| Warmup   | None                     |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x)                                                                                                                   |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
@@ -178,10 +178,10 @@ everything.
 
 **Purpose:** Measure world-scoped batch removal of IDs spanning multiple archetypes.
 
-| Property | Value                                                                              |
-| -------- | ---------------------------------------------------------------------------------- |
-| Setup    | Pre-populated world (5x), 2 archetypes; N/2 IDs taken from each, shuffled together |
-| Warmup   | None                                                                               |
+| Property | Value                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Setup    | Pre-populated world (5x), 2 archetypes; N/2 IDs taken from each, shuffled together                                                         |
+| Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
 **Operation:**
 
