@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -37,7 +37,8 @@ function writeFileWithMtime(path: string, content: string, mtime: number): void 
 
 /**
  * Builds a throwaway project with the given files (relative path → mtime in seconds) and an
- * optional coverage report. Directories default to OLDER; `directories` creates and overrides them.
+ * optional coverage report. Directories default to OLDER; `directories`, keyed by slash-separated
+ * path, creates and overrides them.
  */
 function createProject(
   files: Record<string, number>,
@@ -59,7 +60,7 @@ function createProject(
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory()) {
       const path = join(entry.parentPath, entry.name);
-      const mtime = directories[relative(dir, path)] ?? OLDER;
+      const mtime = directories[relative(dir, path).split(sep).join("/")] ?? OLDER;
       utimesSync(path, mtime, mtime);
     }
   }
