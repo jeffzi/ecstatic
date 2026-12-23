@@ -43,9 +43,10 @@ never here.
 `Taskfile.yml` is the only entry point (`task --list`); the git hooks only call tasks.
 
 - `task install` — install the pinned tools, the npm dependencies and the git hooks
-- `task update-mise-lock` — write the exact version and checksum of every tool in `mise.toml` to
-  `mise.lock`, for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
-  Arguments after `--` go to `mise lock`; `--bump` raises the versions within their ranges.
+- `task update-mise-lock` — write the exact version of every tool in `mise.toml` to `mise.lock`,
+  with a checksum for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
+  `gymrat`, built from its GitHub tag, gets a version but no checksum. Arguments after `--` go to
+  `mise lock`; `--bump` raises the versions within their ranges.
 - `task test` — run the tests with coverage; coverage thresholds fail the run. Arguments after `--`
   go to Vitest, which then runs without coverage.
 - `task check` — every check; run before committing. Fixing steps rewrite files in place. The
