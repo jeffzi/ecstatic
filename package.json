@@ -35,9 +35,6 @@
       "default": "./dist/plugin/vite.js"
     }
   },
-  "scripts": {
-    "version": "tsx scripts/sync-version.ts && git add src/ecstatic/version.ts"
-  },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.0",
     "@commitlint/cli": "^21.3.0",

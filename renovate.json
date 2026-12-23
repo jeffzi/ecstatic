@@ -31,7 +31,7 @@
       "matchPackageNames": ["@types/node"],
       "matchUpdateTypes": ["major"],
       "prBodyNotes": [
-        "Before merging, set `node` in `mise.toml` to the same major and run `task lock-tools`."
+        "Before merging, set `node` in `mise.toml` to the same major and run `task update-mise-lock`."
       ]
     }
   ]
