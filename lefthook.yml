@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://json.schemastore.org/lefthook.json
 glob_matcher: doublestar
 # UV_NO_BUILD is set before mise starts, so its auto-install builds no Python package from source.
-lefthook: UV_NO_BUILD=1 mise exec -- lefthook
+lefthook: UV_NO_BUILD=1 UV_NO_BINARY_PACKAGE=gymrat mise exec -- lefthook
 
 pre-commit:
   commands:

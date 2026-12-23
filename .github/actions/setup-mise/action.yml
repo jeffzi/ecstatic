@@ -16,6 +16,7 @@ runs:
       run: |
         echo "MISE_EXEC_AUTO_INSTALL=false" >>"$GITHUB_ENV"
         echo "UV_NO_BUILD=1" >>"$GITHUB_ENV"
+        echo "UV_NO_BINARY_PACKAGE=gymrat" >>"$GITHUB_ENV"
     - name: Read mise.toml's min_version
       id: min-version
       shell: bash

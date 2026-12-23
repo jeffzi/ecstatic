@@ -12,6 +12,8 @@ env:
   # auto-install of the `mise exec` that starts Task: bootstrap.sh, lefthook.yml and CI's setup
   # action set it before that one.
   UV_NO_BUILD: "1"
+  # Exempts gymrat, which has no wheel, from UV_NO_BUILD.
+  UV_NO_BINARY_PACKAGE: gymrat
 
 tasks:
   default:
