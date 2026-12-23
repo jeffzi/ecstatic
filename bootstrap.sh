@@ -92,7 +92,8 @@ main() {
   fi
 
   add_shims "$mise_bin"
-  "$mise_bin" exec -- task install
+  # Set before mise starts: its auto-install runs before the task sets its own environment.
+  UV_NO_BUILD=1 "$mise_bin" exec -- task install
   printf '\nDone. Open a new terminal, then run task test to check the setup.\n'
 }
 

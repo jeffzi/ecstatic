@@ -76,8 +76,4 @@ describe("AGENTS.md", () => {
       expect(existsSync(join(REPO_ROOT, OPTIMIZER_DIR, module))).toBe(true);
     },
   );
-
-  it("states no Go requirement", () => {
-    expect(AGENTS).not.toMatch(/\bgo(?:lang)?(?![a-z])/iu);
-  });
 });

@@ -8,7 +8,9 @@ vars:
 
 env:
   # uv installs mise's pypi tools from wheels only, never building an sdist: a build runs the
-  # package's own code and needs a compiler. Covers `mise install` and mise exec's auto-install.
+  # package's own code and needs a compiler. Covers the mise commands a task runs, never the
+  # auto-install of the `mise exec` that starts Task: bootstrap.sh, lefthook.yml and CI's setup
+  # action set it before that one.
   UV_NO_BUILD: "1"
 
 tasks:

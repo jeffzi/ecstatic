@@ -45,9 +45,9 @@ never here.
 - `task install` — install the pinned tools, the npm dependencies and the git hooks
 - `task lock-tools` — write the exact version and checksum of every tool in `mise.toml` to
   `mise.lock`, for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
-  `mise lock` takes the arguments after `--`; `--bump` raises the versions within their ranges.
-- `task test` — run the tests with coverage; coverage thresholds fail the run. Vitest takes the
-  arguments after `--`, which then runs without coverage.
+  Arguments after `--` go to `mise lock`; `--bump` raises the versions within their ranges.
+- `task test` — run the tests with coverage; coverage thresholds fail the run. Arguments after `--`
+  go to Vitest, which then runs without coverage.
 - `task check` — every check; run before committing. Fixing steps rewrite files in place. The
   quality step reruns the tests with coverage when the report is missing or older than its inputs,
   so `task check` right after `task test` skips that run. `ONLY=<names>` runs some steps; files
