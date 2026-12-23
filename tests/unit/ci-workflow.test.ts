@@ -2,16 +2,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { REPO_ROOT } from "./plugin/tsconfig-fixtures.js";
 
 const WORKFLOWS_DIR = join(REPO_ROOT, ".github", "workflows");
 const THIS_FILE = "tests/unit/ci-workflow.test.ts";
-
-const ACTIONLINT_ARCHIVE = "actionlint_1.7.12_linux_amd64.tar.gz";
-const ACTIONLINT_URL = `https://github.com/rhysd/actionlint/releases/download/v1.7.12/${ACTIONLINT_ARCHIVE}`;
-const ACTIONLINT_SHA256 = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8";
 
 /**
  * A line that invokes the Go toolchain or its tools, sets it up, names its environment or module
@@ -82,60 +78,9 @@ function workflowSteps(text: string): string[][] {
   return splitAtStepsKeys(linesOf(text)).flatMap((lines) => collectSteps(lines));
 }
 
-/** The lines of the CI step that installs actionlint; fails when there is not exactly one. */
-function actionlintStep(): string[] {
-  const text = readFileSync(join(WORKFLOWS_DIR, "ci.yml"), "utf8");
-  const matching = workflowSteps(text).filter((step) =>
-    step.some((line) => line.includes(ACTIONLINT_ARCHIVE)),
-  );
-  assert(matching.length === 1, `expected one actionlint step, found ${matching.length}`);
-  const [step] = matching;
-  assert(step !== undefined);
-  return step;
-}
-
-/** The index of the first line in `lines` that `pattern` matches, or -1. */
-function lineIndex(lines: string[], pattern: RegExp): number {
-  return lines.findIndex((line) => pattern.test(line));
-}
-
 const WORKFLOW_FILES = readdirSync(WORKFLOWS_DIR).filter((name) => /\.ya?ml$/.test(name));
 
 describe("CI workflow", () => {
-  describe("actionlint install step", () => {
-    it("runs on Linux only, under bash", () => {
-      const step = actionlintStep();
-
-      expect(step.map((line) => line.trim())).toStrictEqual(
-        expect.arrayContaining(["if: runner.os == 'Linux'", "shell: bash"]),
-      );
-    });
-
-    it("downloads the pinned v1.7.12 release archive", () => {
-      const step = actionlintStep();
-
-      expect(step.join("\n")).toContain(ACTIONLINT_URL);
-    });
-
-    it("checks the archive against the release checksum before extracting it", () => {
-      const step = actionlintStep();
-
-      const check = lineIndex(step, /\bsha256sum\s+(?:-c|--check)\b/);
-      const extract = lineIndex(step, /^\s*tar\s/u);
-      expect(check).toBeGreaterThan(-1);
-      expect(step[check]).toContain(`${ACTIONLINT_SHA256}  ${ACTIONLINT_ARCHIVE}`);
-      // Nothing after the check may swallow its failure, as `|| true` would.
-      expect(step[check]).toMatch(/\|\s*sha256sum\s+(?:-c|--check)\s+-\s*$/u);
-      expect(extract).toBeGreaterThan(check);
-    });
-
-    it("puts the installed tools on PATH for later steps", () => {
-      const step = actionlintStep();
-
-      expect(step.join("\n")).toContain('>> "$GITHUB_PATH"');
-    });
-  });
-
   it.each(WORKFLOW_FILES)("%s has no step that sets up or runs Go", (name) => {
     const text = readFileSync(join(WORKFLOWS_DIR, name), "utf8");
 

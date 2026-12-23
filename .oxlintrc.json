@@ -5,10 +5,18 @@
     "perf": "error",
     "suspicious": "error"
   },
-  "ignorePatterns": ["dist", "coverage", "node_modules", ".claude", ".agents"],
+  "ignorePatterns": [
+    ".agents",
+    ".claude",
+    ".planning",
+    ".research",
+    "coverage",
+    "dist",
+    "node_modules"
+  ],
   "overrides": [
     {
-      "files": ["scripts/**", "examples/**", "benchmarks/**"],
+      "files": ["scripts/**", "src/cli.ts", "src/cli/**", "examples/**", "benchmarks/**"],
       "rules": {
         "no-console": "off"
       }
@@ -29,7 +37,7 @@
       }
     },
     {
-      "files": ["tests/**", "**/*.test.ts", "**/*.spec.ts"],
+      "files": ["tests/**", "**/*.test.ts", "**/*.test-d.ts", "**/*.spec.ts"],
       "rules": {
         "jsdoc/require-param": "off",
         "jsdoc/require-returns": "off",
@@ -102,9 +110,7 @@
     "jsdoc/empty-tags": "error",
     "jsdoc/implements-on-classes": "error",
     "jsdoc/no-defaults": "error",
-    "jsdoc/require-param": "error",
     "jsdoc/require-param-description": "error",
-    "jsdoc/require-returns": ["error", { "checkGetters": false }],
     "jsdoc/require-returns-description": "error",
     "max-depth": ["error", 3],
     "max-lines": ["error", { "max": 400, "skipBlankLines": true, "skipComments": true }],

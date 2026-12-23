@@ -16,7 +16,7 @@ import { benchCreateWorld, benchRandom, manualBench } from "./helpers.js";
 import { shuffle } from "./random.js";
 
 // Accumulated batch sizes, kept in a module-level sink so V8 cannot elide the calls.
-let sink = 0;
+let _sink = 0;
 
 bench(
   "many/spawn_empty",
@@ -26,7 +26,7 @@ bench(
       return { ...ctx, emptyStorage: register(ctx.world, emptyArch) };
     },
     ({ n, emptyStorage }) => {
-      sink += spawnMany(emptyStorage, n).length;
+      _sink += spawnMany(emptyStorage, n).length;
     },
   ),
 );
@@ -39,7 +39,7 @@ bench(
       return { ...ctx, spawnStorage: register(ctx.world, spawnArch) };
     },
     ({ n, spawnStorage }) => {
-      sink += spawnMany(spawnStorage, n, { Position: { x: 0, y: 0 } }).length;
+      _sink += spawnMany(spawnStorage, n, { Position: { x: 0, y: 0 } }).length;
     },
   ),
 );

@@ -13,7 +13,19 @@ This project is a ground-up TypeScript port of **ecstatic**, a TypeScript→Lua 
 lineage, different runtime premises — V8 instead of Lua interpreters). `docs/` is standalone by
 design — never add references to Lua, TSTL, or "the port" there.
 
-## Layout
+## Module layout
+
+A line-count check caps a file's code lines and a function's: `max-lines` and
+`max-lines-per-function` in `.oxlintrc.json`, with a higher file cap for tests. Blank lines and
+comments, TSDoc included, are not code lines. The cap marks a file that holds more than one concern;
+it is not a budget.
+
+Before adding, moving, splitting or folding a module, or creating, removing or renaming a directory,
+load `Skill(organize-code)`: its rules decide where code lives. This project's own layout facts (its
+entry files, what each top-level directory holds and may import) belong under `## Project layout`,
+never here.
+
+## Project layout
 
 - `src/ecstatic/` — the runtime, the package's main entry.
 - `src/plugin/` — the Vite plugin, which runs the build-time optimizer.
@@ -28,45 +40,52 @@ design — never add references to Lua, TSTL, or "the port" there.
 
 ## Commands
 
+`Taskfile.yml` is the only entry point (`task --list`); the git hooks only call tasks.
+
+- `task install` — install the pinned tools, the npm dependencies and the git hooks
+- `task lock-tools` — write the exact version and checksum of every tool in `mise.toml` to
+  `mise.lock`, for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
+  Arguments after `--` go to `mise lock`; `--bump` raises the versions within their ranges.
+- `task test` — run the tests with coverage; coverage thresholds fail the run. Arguments after `--`
+  go to Vitest, which then runs without coverage.
+- `task check` — every check; run before committing. Fixing steps rewrite files in place. The
+  quality step reruns the tests with coverage when the report is missing or older than its inputs,
+  so `task check` right after `task test` skips that run. `ONLY=<names>` runs some steps; files
+  after `--` narrow them. Security candidates never fail the run: verify each before reporting it.
+- `task fix` — auto-fix, then delete unused exports, dependencies and enum members. Review the diff.
+- `task build` — compile `src/` to `dist/`
+- `task check-package` — pack the package, install it in an empty app and import every entry. CI
+  runs it.
+
+## Project commands
+
 Package manager is **npm** (`package-lock.json`).
 
-- `npm run build` — compile the runtime (`src/ecstatic/`) to `dist/` with `tsconfig.build.json`,
-  then the plugin (`src/plugin/`) to `dist/plugin/` with `tsconfig.build-plugin.json`
-- `npm test` — `vitest run --coverage` over the `types`, `unit`, `unit-optimized`, `unit-ndebug`,
-  `integration`, and `integration-ndebug` projects; coverage thresholds fail the run, and untested
-  `src/` files count against them
-- `npx vitest run --project integration -u` — regenerate the fixture golden files after an intended
+- `task test` covers the `types`, `unit`, `unit-optimized`, `unit-ndebug`, `integration`, and
+  `integration-ndebug` projects. Untested `src/` files count against the thresholds.
+- `task test -- --project integration -u` — regenerate the fixture golden files after an intended
   change to the optimizer's output
-- `npm run test:types` — type-only tests (`tests/types/*.test-d.ts`)
-- `npm run examples` — build, then run each `examples/*.ts` with tsx
-- `npm run check` — every pre-commit hook over all tracked and untracked files (lint, markdown,
-  formatting, workflow lint/audit, type-aware lint, spelling, types), plus dead code and publish
-  hygiene (`publint` + `@arethetypeswrong/cli`); then the build, examples, and benchmarks type
-  checks, the version sync check, and the allocation gate. The lint, markdown, and formatting hooks
-  rewrite files in place. The dead-code hook scores complexity against the coverage `npm test`
-  writes and refuses to run when a `src/` file is newer than that report, so run `npm test` first
-  after editing `src/`. It runs in `check` and `pre-push` (right after `npm test`), never at
-  pre-commit. Run before committing.
-- `npm run check:type` — type-check the build, examples, and benchmarks tsconfigs
-- `npm run check:version` — fail when `src/ecstatic/version.ts` is out of sync with `package.json`
-- `npm run bench` — compile the benchmark suites into `.bench/plain/`, then time them with repset
-  on Node, Bun and Chromium; flags after `--` pass through to repset (`--runtime node`,
-  `--filter <regex>`)
-- `npm run bench:optimized` — the same over the optimizer's compile in `.bench/optimized/`
-- `npm run check:alloc` — build, compile the plain suites, then run the allocation gate
-  (`benchmarks/alloc/gate.ts`), which checks repset's memory measurement on Node against
-  `benchmarks/alloc/budgets.ts`
-- `npm run fix` — auto-fix lint, markdown, and formatting, then remove unused exports, dependencies,
-  and enum members (`fallow fix`). Deletes code — review the diff before committing.
-- `npm run check:security` — surface security candidates (`fallow security`). Candidates need
-  verification; they are not confirmed vulnerabilities. Not part of `check`.
-- `npm run check:package` — publish hygiene alone (`publint` + `@arethetypeswrong/cli`).
-- `npm run check:mutation` — mutation-test the optimizer's hazard analysis
-  (`src/plugin/optimizer/analysis/hazard.ts`, the only file it mutates) with StrykerJS against every
-  test, in any project, whose imports reach that file; prints the score and every surviving mutant,
-  and exits non-zero when the score falls below the `break` threshold in `stryker.config.ts`. Slow:
-  each mutant reruns tests that start the TypeScript compiler. Not part of `check`, `npm test`, the
-  hooks, or CI.
+- `task test -- --project types` — type-only tests (`tests/types/*.test-d.ts`)
+- `task build` compiles the runtime (`src/ecstatic/`) to `dist/` with `tsconfig.build.json`, then
+  the plugin (`src/plugin/`) to `dist/plugin/` with `tsconfig.build-plugin.json`
+- `task examples` — build, then run each `examples/*.ts`
+- `task check` also type-checks the tests, examples and benchmarks, fails when
+  `src/ecstatic/version.ts` is out of sync with `package.json` (`task sync-version` fixes it), and
+  runs the allocation gate (`benchmarks/alloc/gate.ts` against `benchmarks/alloc/budgets.ts`)
+- `task bench` — compile the benchmark suites into `.bench/plain/`, then time them with repset on
+  Node, Bun and Chromium; flags after `--` pass through (`--runtime node`, `--filter <regex>`)
+- `task bench-optimized` — the same over the optimizer's compile in `.bench/optimized/`
+- `task check-mutation` — mutation-test `src/plugin/optimizer/analysis/hazard.ts` with StrykerJS; it
+  exits non-zero below the `break` threshold in `stryker.config.ts`. Slow, and not part of
+  `task check`, the hooks or CI.
+
+## Tools (mise)
+
+`mise.toml` holds tool ranges; `mise.lock` pins exact versions and checksums. To change a range,
+edit `mise.toml`, run `task lock-tools`, and commit both.
+
+When `mise` is missing, ask the person to run `./bootstrap.sh` and never run it yourself: it
+installs or upgrades mise, edits their shell profile, then runs `task install`.
 
 ## Git hygiene
 
@@ -89,15 +108,16 @@ user and wait for explicit approval; never promote a suppression into config on 
 
 ## Doc comments
 
-TSDoc. None is required on private functions, parameterless void functions, or non-function symbols.
-A one-line doc comment is complete on its own — no `@param`, `@returns`, or `@throws` tags — when
-the signature says the rest. When a function needs more than one line (a side effect, an invariant,
-a precondition, what `undefined` means, or behavior the name does not convey), use a multi-line doc
-comment with tags: `@param` for every parameter, however obvious its name, `@returns`, and `@throws`
-for every error thrown or propagated. Parameters, return values, and errors are described only in
-their tags, never in prose. A function you edit gets its doc comment brought to this shape even if
-you did not write it; deadlines and reviewer preference do not change that. Tests: no doc comments
-on test cases, the title carries the intent; shared helpers get a one-line summary.
+TSDoc. None is required on private functions, void functions with no parameters, or non-function
+symbols. A one-line doc comment is complete on its own — no `@param`, `@returns`, or `@throws` tags
+— when the signature says the rest. When a function needs more than one line (a side effect, an
+invariant, a precondition, what `undefined` means, or behavior the name does not convey), use a
+multi-line doc comment with tags: `@param` for every parameter, however obvious its name,
+`@returns`, and `@throws` for every error thrown or propagated. Parameters, return values, and
+errors are described only in their tags, never in prose. A function you edit gets its doc comment
+brought to this shape even if you did not write it; deadlines and reviewer preference do not change
+that. Tests: no doc comments on test cases, the title carries the intent; shared helpers get a
+one-line summary.
 
 ## Spelling (cspell)
 

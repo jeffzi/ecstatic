@@ -4,6 +4,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- 3 days everywhere, as .npmrc and mise
     commit-message:
       prefix: "build(deps)"
     ignore:
@@ -13,11 +15,11 @@ updates:
           - "version-update:semver-patch"
 
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories: [/, /.github/actions/*]
     schedule:
       interval: "weekly"
       day: monday
     cooldown:
-      default-days: 7
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- 3 days everywhere, as .npmrc and mise
     commit-message:
       prefix: "build(deps)"

@@ -10,5 +10,5 @@
     "sourceMap": true
   },
   "include": ["src/ecstatic"],
-  "exclude": ["**/*.test.ts"]
+  "exclude": ["tests", "**/*.test.ts"]
 }

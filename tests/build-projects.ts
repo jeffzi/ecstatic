@@ -3,44 +3,57 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** Narrows a parsed JSON value to a plain object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * The commands of a Taskfile task that run through mise, in order, without the `mise exec` prefix.
+ *
+ * @param taskfile - Contents of a Taskfile.
+ * @param task - The task's name.
+ * @returns The commands, or an empty list when the task is absent or runs none.
+ */
+export function taskCommands(taskfile: string, task: string): string[] {
+  const lines = taskfile.split(/\r?\n/u);
+  const start = lines.indexOf(`  ${task}:`);
+  if (start === -1) {
+    return [];
+  }
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^ {0,2}[^ #]/u.test(line));
+  return rest
+    .slice(0, end === -1 ? rest.length : end)
+    .flatMap((line) => /^ +- "\{\{\.MISE\}\} (.+)"$/u.exec(line)?.[1] ?? []);
 }
 
 /**
- * The tsconfig each command of a `build` script compiles, in script order.
+ * The tsconfig each command of a build compiles, in command order.
  *
- * @param script - The script, its commands separated by `&&`.
- * @returns Each project's path as the script names it.
- * @throws Error when a command is not `tsc -p <project>`, naming the command.
+ * @param commands - The commands the build runs.
+ * @returns Each project's path as its command names it.
+ * @throws Error when a command is not `npx tsc -p <project>`, naming the command.
  */
-export function projectsOf(script: string): string[] {
-  return script.split("&&").map((part) => {
-    const command = part.trim();
-    const project = /^tsc -p (\S+)$/u.exec(command)?.[1];
+export function projectsOf(commands: readonly string[]): string[] {
+  return commands.map((command) => {
+    const project = /^npx tsc -p (\S+)$/u.exec(command)?.[1];
     if (project === undefined) {
-      throw new Error(`the build script runs ${command}, not a tsc project`);
+      throw new Error(`the build task runs ${command}, not a tsc project`);
     }
     return project;
   });
 }
 
 /**
- * The tsconfig each command of the package's `build` script compiles, in script order, so a test
- * that builds a copy of the package builds what `npm run build` builds.
+ * The tsconfig each command of the Taskfile's `build` task compiles, in task order, so a test that
+ * builds a copy of the package builds what `task build` builds.
  *
- * @param root - The directory holding the `package.json` read; the repository root by default.
+ * @param root - The directory holding the `Taskfile.yml` read; the repository root by default.
  * @returns Each project's path relative to `root`.
- * @throws Error when the manifest has no `build` script, or a command of it is not
- *   `tsc -p <project>`.
- * @throws SyntaxError when the manifest is not valid JSON.
- * @throws Error when the manifest cannot be read; the `readFileSync` system error passes through.
+ * @throws Error when the `build` task compiles nothing, or a command of it is not
+ *   `npx tsc -p <project>`.
+ * @throws Error when the Taskfile cannot be read; the `readFileSync` system error passes through.
  */
 export function buildProjects(root = ROOT): string[] {
-  const manifest: unknown = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const scripts = isRecord(manifest) ? manifest["scripts"] : undefined;
-  const build = isRecord(scripts) ? scripts["build"] : undefined;
-  if (typeof build !== "string") throw new Error("package.json has no build script");
-  return projectsOf(build);
+  const taskfile = readFileSync(join(root, "Taskfile.yml"), "utf8");
+  // The first command removes dist/ with node, not a compile.
+  const commands = taskCommands(taskfile, "build").filter((line) => !line.startsWith("node "));
+  if (commands.length === 0) throw new Error("Taskfile.yml has no build task");
+  return projectsOf(commands);
 }

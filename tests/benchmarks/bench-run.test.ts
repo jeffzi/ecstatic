@@ -38,7 +38,7 @@ const CONFIGS: Record<Mode, string> = {
 };
 
 /** The npm script that compiles each mode's suites, then runs repset on them. */
-const SCRIPTS: Record<Mode, string> = { plain: "bench", optimized: "bench:optimized" };
+const SCRIPTS: Record<Mode, string> = { plain: "bench", optimized: "bench-optimized" };
 
 /** The generation the compiles below build their worlds at, set through `BENCH_GENERATION`. */
 const GENERATION = 131;
@@ -199,12 +199,12 @@ function runRepsetOnce(mode: Mode, runtime: "node" | "bun" | "chromium"): Proces
  *
  * @param mode - The compile whose script runs.
  * @returns The script's exit status and output.
- * @throws Error when npm cannot start.
+ * @throws Error when mise cannot start.
  */
 function runScriptOnce(mode: Mode): ProcessRun {
   const result = spawnSync(
-    "npm",
-    ["run", SCRIPTS[mode], "--", "--once", "--runtime", "node", "--filter", BENCH],
+    "mise",
+    ["exec", "--", "task", SCRIPTS[mode], "--", "--once", "--runtime", "node", "--filter", BENCH],
     { cwd: REPO_ROOT, encoding: "utf8", shell: process.platform === "win32" },
   );
   if (result.error !== undefined) {
@@ -297,6 +297,11 @@ function buildRuntime(): void {
   }
 }
 
+// Every compile entry loads the runtime from `dist/`, and a fresh checkout holds none.
+beforeAll(() => {
+  buildRuntime();
+}, COMPILE_TIMEOUT_MS);
+
 describe("scripts/compile-bench.ts", () => {
   const runs = new Map<Mode, CompileRun>();
 
@@ -308,7 +313,6 @@ describe("scripts/compile-bench.ts", () => {
   }
 
   beforeAll(() => {
-    buildRuntime();
     for (const mode of MODES) {
       runs.set(mode, runCompile([mode], { generation: String(GENERATION) }));
     }
@@ -413,17 +417,13 @@ describe("scripts/compile-bench.ts", () => {
   });
 });
 
-describe("npm run bench", () => {
-  beforeAll(() => {
-    buildRuntime();
-  }, COMPILE_TIMEOUT_MS);
-
+describe("task bench", () => {
   it.each(MODES)(
     "runs a benchmark of the %s compile to completion on Node",
     (mode) => {
       const run = runScriptOnce(mode);
 
-      // npm echoes the filter, so the benchmark's name alone does not show that repset ran it.
+      // task echoes the filter, so the benchmark's name alone does not show that repset ran it.
       expect(
         {
           status: run.status,

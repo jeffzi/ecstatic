@@ -13,6 +13,8 @@
     "MD060": false,
   },
   "ignores": [
+    ".agents/**",
+    ".claude/**",
     "LICENSE",
     ".planning/**",
     ".research/**",

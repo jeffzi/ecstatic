@@ -31,7 +31,7 @@ import { frameEach, throughputEach } from "./systems.js";
 
 // Accumulated field reads and entity counts, kept in a module-level sink so V8 cannot elide the
 // passes.
-let sink = 0;
+let _sink = 0;
 
 bench(
   "iteration/throughput",
@@ -79,7 +79,7 @@ function churnRows(storage: Storage<typeof trackedArch>): void {
       despawn(storage, victims[k]!);
     }
     for (let k = 0; k < victims.length; k++) {
-      sink += spawn(storage);
+      _sink += spawn(storage);
     }
   }
 }
@@ -140,7 +140,7 @@ bench(
           despawn(storage, e.id);
         }
       });
-      sink += count;
+      _sink += count;
     },
   ),
 );
@@ -155,7 +155,7 @@ bench(
     () => makeBareWorld(soa1Arch),
     ({ storage }) => {
       each(storage, (e) => {
-        sink += e.F1.a;
+        _sink += e.F1.a;
       });
     },
   ),
@@ -167,7 +167,7 @@ bench(
     () => makeBareWorld(soa2Arch),
     ({ storage }) => {
       each(storage, (e) => {
-        sink += e.F2.a + e.F2.b;
+        _sink += e.F2.a + e.F2.b;
       });
     },
   ),
@@ -179,7 +179,7 @@ bench(
     () => makeBareWorld(soa5Arch),
     ({ storage }) => {
       each(storage, (e) => {
-        sink += e.F5.a + e.F5.b + e.F5.c + e.F5.d + e.F5.e;
+        _sink += e.F5.a + e.F5.b + e.F5.c + e.F5.d + e.F5.e;
       });
     },
   ),
@@ -191,7 +191,7 @@ bench(
     () => makeBareWorld(soa10Arch),
     ({ storage }) => {
       each(storage, (e) => {
-        sink +=
+        _sink +=
           e.F10.a +
           e.F10.b +
           e.F10.c +

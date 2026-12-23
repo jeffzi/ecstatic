@@ -201,7 +201,7 @@ export class Transplant {
       const statements = this.statements(node.statements, visit);
       return isCaseClause(node)
         ? updateCaseClause(node, visitNode(node.expression, visit, isExpression), statements)
-        : updateDefaultClause(node, node.expression, statements);
+        : updateDefaultClause(node, statements);
     }
     if (isVariableStatement(node) && this.#varLists.has(node.declarationList)) {
       const assignments = this.#assignments(node.declarationList, visit);
@@ -574,7 +574,6 @@ function shorthandAssignment(
   fallback: Expression | undefined,
 ): ObjectLiteralElementLike {
   const equals = fallback === undefined ? undefined : createToken(SyntaxKind.EqualsToken);
-  // @ts-expect-error -- the generated factory types the type annotation as required, though a property assignment never has one
   return createShorthandPropertyAssignment(undefined, name, undefined, undefined, equals, fallback);
 }
 

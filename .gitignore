@@ -70,6 +70,11 @@ web_modules/
 .env.*
 !.env.example
 
+# Private keys
+*.pem
+*.key
+*.p12
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache
@@ -179,5 +184,10 @@ benchmarks/tmp/
 .mcp.json
 AGENTS.local.md
 
-# Compiled benchmark suites (npm run bench, npm run bench:optimized)
+# Compiled benchmark suites (task bench, task bench-optimized)
 /.bench/
+
+# Tooling
+.task/
+.planning/
+.research/

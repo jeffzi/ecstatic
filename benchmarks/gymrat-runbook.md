@@ -18,7 +18,7 @@ preserved.
 
 `gymrat supervise` starts a supervised session; `gymrat start` runs the same loop by hand. gymrat
 owns everything mechanical: it builds through the `prepare` step in `gymrat.toml`, samples the
-suite, draws progress, prints verdicts, records the log, and runs `npm test`, then `npm run check`,
+suite, draws progress, prints verdicts, records the log, and runs `task test`, then `task check`,
 before a `keep` lands. This runbook adds only the domain rules.
 
 Edit in the experiment worktree that `start` printed, then `gymrat iterate`, then `gymrat keep -m`
@@ -37,8 +37,8 @@ confirmation rerun. Launch it, then wait for the completion notification and not
 polling the process, no tailing its output, no other commands. Every poll spends context for zero
 information. Launch a benchmark command only when none is running.
 
-`gymrat.toml` defines two envs. `plain` runs `npm run bench`, the suite with no optimizer rewrite;
-`optimized` runs `npm run bench:optimized`, the suite as the build-time optimizer rewrites it. Only
+`gymrat.toml` defines two envs. `plain` runs `task bench`, the suite with no optimizer rewrite;
+`optimized` runs `task bench-optimized`, the suite as the build-time optimizer rewrites it. Only
 `gymrat compare` takes `--env`. Every other command runs the plain suite unless `BENCH_SCRIPT` is
 set: when the change targets the optimizer's loops, put `BENCH_SCRIPT=bench:optimized` in front of
 each `gymrat iterate`, `gymrat measure` and `gymrat supervise` of the session. A change to the
@@ -58,8 +58,8 @@ until the session ends: a rebuild changes the harness under both sides.
 names metrics with their runtime, and repset's `--filter` takes one regular expression over case
 ids, so all 31 gate a `keep`. The primary metric is the geomean of all of them (gymrat's default).
 
-`npm run bench` compiles the suite to JavaScript under `.bench/plain/`, then runs repset on it;
-`npm run bench:optimized` does the same under `.bench/optimized/`, with every `each()` call the
+`task bench` compiles the suite to JavaScript under `.bench/plain/`, then runs repset on it;
+`task bench-optimized` does the same under `.bench/optimized/`, with every `each()` call the
 optimizer can rewrite turned into a row loop. repset's parent process measures nothing itself. It
 starts one process per benchmark, one at a time, so heap shape, JIT state, and GC pressure from one
 benchmark never reach the next. Measured in a shared process, `iteration/post_churn_throughput`
@@ -68,11 +68,11 @@ so every optimization lives in `src/` and the harness stays as it is.
 
 Bare `"ecstatic"` imports in the compiled suite resolve through the package's `exports` map to
 `dist/`, so the suite measures compiled output. gymrat builds before every measurement; a hand-run
-suite needs `npm run build` first.
+suite needs `task build` first.
 
 ## Allocation gate
 
-`npm run check:alloc` (part of `npm run check`, so `keep` enforces it) measures bytes allocated per
+`task check ONLY=alloc` (part of `task check`, so `keep` enforces it) measures bytes allocated per
 operation for 28 hot operations — iteration, access, tags, spawn/despawn, resources, relations. Each
 op is a repset case `alloc/<op>` in `benchmarks/alloc/ops.bench.ts`; the gate runs repset with
 `--measure memory` on Node, divides each case's median bytes per call by `DEFAULT_N`, and compares
@@ -147,16 +147,16 @@ Use only these tools — repset, the suite's driver, already does calibration, G
 
 - repset for A/B comparison of candidate implementations: give the candidates to one `bench()` call
   as contenders (`bench("name", { fn: { a, b } })`) in a scratch `benchmarks/tmp/*.bench.ts` file.
-  `npm run bench` compiles it to `.bench/plain/benchmarks/tmp/` without running it, since the
-  suite's config lists only the suite files; run repset on that compiled file. Each contender then
-  runs in processes of its own, and repset ranks them.
+  `task bench` compiles it to `.bench/plain/benchmarks/tmp/` without running it, since the suite's
+  config lists only the suite files; run repset on that compiled file. Each contender then runs in
+  processes of its own, and repset ranks them.
 - Optional, not dependencies: `0x` or `clinic flame` for flame graphs (node only). Neither goes into
   `package.json`.
 
 Workflow:
 
 1. Write a standalone script under `benchmarks/tmp/` (gitignored — profiling scripts are never
-   committed) that imports from `dist/` (`import … from "ecstatic"` after `npm run build`), so it
+   committed) that imports from `dist/` (`import … from "ecstatic"` after `task build`), so it
    measures what ships. Isolate the hot operation with the same entity count and archetype layout as
    the benchmark that measures it (`benchmarks/archetypes.ts`, `benchmarks/helpers.ts`).
 2. Put every candidate implementation in the same script so they run under identical conditions.
@@ -190,7 +190,7 @@ Every optimization is an edit under `src/`. These stay untouched for the whole s
 
 ## Non-negotiables
 
-- `npm test` passes; no existing test is edited, skipped, or weakened.
+- `task test` passes; no existing test is edited, skipped, or weakened.
 - No new dependencies.
 - Behavior is preserved; only speed changes.
 - No gating metric regresses (`iterate` reports it; `keep` refuses it).
@@ -203,8 +203,8 @@ Every optimization is an edit under `src/`. These stay untouched for the whole s
 A change must hold on V8, JSC, and Chromium's V8. Bun is the JSC proxy: WKWebView's JSC differs in
 version and JIT tiering policy, so relative deltas transfer but absolute numbers do not. gymrat
 gates Node; before `keep`, time the benchmarks the change targets on the other two runtimes, on the
-baseline and on the candidate, with `npm run bench -- --runtime bun --filter '<regex>'` and
-`npm run bench -- --runtime chromium --filter '<regex>'` (or `bench:optimized` when the session
+baseline and on the candidate, with `task bench -- --runtime bun --filter '<regex>'` and
+`task bench -- --runtime chromium --filter '<regex>'` (or `bench-optimized` when the session
 measures the optimized suite). A benchmark that reads slower on either is a regression.
 
 **V8 (node):**
@@ -261,22 +261,22 @@ measures the optimized suite). A benchmark that reads slower on either is a regr
 
 ## Quick reference
 
-| Action                   | Command                                                       |
-| ------------------------ | ------------------------------------------------------------- |
-| Start a session          | `gymrat start`                                                |
-| Supervised session       | `gymrat supervise`                                            |
-| Measure + verdict        | `gymrat iterate`                                              |
-| Same, optimized suite    | `BENCH_SCRIPT=bench:optimized gymrat iterate`                 |
-| Plain against optimized  | `gymrat compare HEAD --env plain --env optimized`             |
-| Keep iteration           | `gymrat keep -m "describe the change"`                        |
-| Discard iteration        | `gymrat discard`                                              |
-| Session status           | `gymrat status`                                               |
-| Finalize                 | `gymrat finalize -m "squash message"`                         |
-| Working-tree noise floor | `gymrat measure`                                              |
-| Allocation gate only     | `npm run check:alloc`                                         |
-| Suite on Node            | `npm run bench -- --runtime node`                             |
-| Optimized suite on Node  | `npm run bench:optimized -- --runtime node`                   |
-| One benchmark on Bun     | `npm run bench -- --runtime bun --filter '^iteration/frame$'` |
-| What `keep` runs         | `npm test`, then `npm run check`                              |
-| Tests only               | `npm test`                                                    |
-| Build only               | `npm run build`                                               |
+| Action                   | Command                                                    |
+| ------------------------ | ---------------------------------------------------------- |
+| Start a session          | `gymrat start`                                             |
+| Supervised session       | `gymrat supervise`                                         |
+| Measure + verdict        | `gymrat iterate`                                           |
+| Same, optimized suite    | `BENCH_SCRIPT=bench:optimized gymrat iterate`              |
+| Plain against optimized  | `gymrat compare HEAD --env plain --env optimized`          |
+| Keep iteration           | `gymrat keep -m "describe the change"`                     |
+| Discard iteration        | `gymrat discard`                                           |
+| Session status           | `gymrat status`                                            |
+| Finalize                 | `gymrat finalize -m "squash message"`                      |
+| Working-tree noise floor | `gymrat measure`                                           |
+| Allocation gate only     | `task check ONLY=alloc`                                    |
+| Suite on Node            | `task bench -- --runtime node`                             |
+| Optimized suite on Node  | `task bench-optimized -- --runtime node`                   |
+| One benchmark on Bun     | `task bench -- --runtime bun --filter '^iteration/frame$'` |
+| What `keep` runs         | `task test`, then `task check`                             |
+| Tests only               | `task test`                                                |
+| Build only               | `task build`                                               |

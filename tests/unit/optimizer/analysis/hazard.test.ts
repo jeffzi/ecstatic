@@ -273,6 +273,7 @@ const HAZARD_FREE_CASES: readonly HazardFreeCase[] = [
 	if (e.Shield != null && e.Shield !== undefined) total += 2;
 	if (e.Shield === undefined || e.Position == undefined) total += 3;
 	if (!e.Shield || e.Shield === null || e.Position !== null) total += 4;
+	if (null == e.Shield) total += 5;
 	total += e.Shield ?? total > 0 ? 1 : 0;
 	while (e.Shield) disable(enemies, e.id, Shield);
 });`,
@@ -283,6 +284,13 @@ const HAZARD_FREE_CASES: readonly HazardFreeCase[] = [
 	total += visited[0] ?? 0;
 	const keyed = { ["size"]: visited[total] };
 	total += keyed.size ?? 0;
+});`,
+  },
+  {
+    name: "a string key naming a data property beside an accessor",
+    source: `const mixed = { flat: 1, get size(): number { return 1; } };
+each(enemies, () => {
+	total += mixed["flat"];
 });`,
   },
   {
@@ -309,6 +317,23 @@ each(enemies, () => {
 	const label = \`\${e.Position.x as number}\${1 as const}\`;
 	const keyed = { [e.id as number]: 1 };
 	if ((e.Position.x as number) < (1 as const)) total += 1;
+});`,
+  },
+  {
+    name: "ops that read the fields of a class instance without cloning it",
+    source: `class Spot {
+	x = 1;
+}
+class Rank {
+	order = 1;
+}
+const spot = new Spot();
+const rank = new Rank();
+each(enemies, (e) => {
+	set(enemies, e.id, Position, spot);
+	link(world, e.id, ChildOf, e.id, rank);
+	spawn(ships, { Position: spot });
+	spawnMany(ships, 2, { Position: spot });
 });`,
   },
   {
@@ -358,6 +383,20 @@ each(enemies, () => {
 	spawn(wide);
 });`,
     marks: ["spawn(hulls)", "spawnMany(ships, 2)", "spawn(wide)"],
+  },
+  {
+    name: "spawn into one of several iterated shapes",
+    source: `each([enemies, ships], () => {
+	spawn(ships);
+});`,
+    marks: ["spawn(ships)"],
+  },
+  {
+    name: "spawn when the iterated shape is unresolved",
+    source: `each(loose, () => {
+	spawn(ships);
+});`,
+    marks: ["spawn(ships)"],
   },
   {
     name: "ecstatic ops outside the allowlist",
@@ -441,7 +480,8 @@ each(enemies, () => {
   },
   {
     name: "accessors and object operands",
-    source: `each(enemies, () => {
+    source: `declare const sizeKey: "size";
+each(enemies, () => {
 	total = box.size;
 	box.size = 2;
 	const { size } = box;
@@ -449,6 +489,8 @@ each(enemies, () => {
 	const label = \`\${plain}\`;
 	total += visited[loose] ?? 0;
 	const keyed = { [loose]: 1 };
+	total = box[sizeKey];
+	const same = loose == 1;
 });`,
     marks: [
       "box.size;",
@@ -458,6 +500,8 @@ each(enemies, () => {
       "plain}`",
       "visited[loose]",
       "loose]: 1",
+      "box[sizeKey]",
+      "loose == 1",
     ],
   },
   {

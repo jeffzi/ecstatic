@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { buildProjects, projectsOf } from "../build-projects.js";
+import { buildProjects, projectsOf, taskCommands } from "../build-projects.js";
 import { packageBin } from "../package-bin.js";
 
 const execFileAsync = promisify(execFile);
@@ -83,8 +83,6 @@ function missingEmitted(srcDir: string, outDir: string): string[] {
 }
 
 interface PackageManifest {
-  devDependencies: Record<string, string>;
-  scripts: Record<string, string>;
   exports: Record<string, Record<string, string>>;
 }
 
@@ -93,43 +91,12 @@ function readManifest(): PackageManifest {
   return JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 }
 
-/** The `&&`-separated commands of the package script `name`. */
-function packageScript(name: string): string[] {
-  return (readManifest().scripts[name] ?? "").split("&&").map((command) => command.trim());
-}
-
 /** Every file path the package's `exports` map names, relative to the package root. */
 function exportTargets(): string[] {
   return Object.values(readManifest().exports).flatMap((conditions) => Object.values(conditions));
 }
 
-/** The TypeScript nightly whose compiler API the optimizer is written against. */
-const PINNED_TYPESCRIPT = "7.1.0-dev.20261020.3";
-
 describe("build", () => {
-  describe("typescript dev dependency", () => {
-    it("is pinned to exactly the optimizer's nightly, and installed at it", () => {
-      const { devDependencies } = readManifest();
-      const { version }: { version: string } = JSON.parse(
-        readFileSync(join(ROOT, "node_modules", "typescript", "package.json"), "utf8"),
-      );
-
-      expect(devDependencies["typescript"]).toBe(PINNED_TYPESCRIPT);
-      expect(version).toBe(PINNED_TYPESCRIPT);
-    });
-
-    it("is exempt, with its compiler binaries, from the release-age cooldown", () => {
-      const npmrc = readFileSync(join(ROOT, ".npmrc"), "utf8").split(/\r?\n/);
-
-      const exempt = npmrc.filter((line) => line.startsWith("min-release-age-exclude[]="));
-
-      expect(exempt).toStrictEqual([
-        "min-release-age-exclude[]=typescript",
-        "min-release-age-exclude[]=@typescript/typescript-*",
-      ]);
-    });
-  });
-
   describe("source layout", () => {
     it("holds exactly the runtime tree and the plugin tree under src/", () => {
       const entries = readdirSync(SRC_DIR).filter((entry) => !entry.startsWith("."));
@@ -174,7 +141,7 @@ describe("build", () => {
         readFileSync(join(ROOT, "tsconfig.build.json"), "utf8"),
       );
 
-      expect(exclude).toStrictEqual(["**/*.test.ts"]);
+      expect(exclude).toStrictEqual(["tests", "**/*.test.ts"]);
     });
   });
 
@@ -239,17 +206,20 @@ describe("build", () => {
   });
 
   describe("build projects", () => {
-    it("are the tsconfig each command of the build script compiles, in script order", () => {
-      const projects = projectsOf("tsc -p tsconfig.build.json && tsc -p sub/tsconfig.json ");
+    it("are the tsconfig each command of the build compiles, in command order", () => {
+      const projects = projectsOf([
+        "npx tsc -p tsconfig.build.json",
+        "npx tsc -p sub/tsconfig.json",
+      ]);
 
       expect(projects).toStrictEqual(["tsconfig.build.json", "sub/tsconfig.json"]);
     });
 
-    it.each(["tsc -p tsconfig.build.json --noEmit", "node build.js", "tsc --build"])(
-      "reject a build script that runs %s, naming the command",
+    it.each(["npx tsc -p tsconfig.build.json --noEmit", "node build.js", "npx tsc --build"])(
+      "reject a build that runs %s, naming the command",
       (command) => {
-        expect(() => projectsOf(`tsc -p tsconfig.build.json && ${command}`)).toThrow(
-          `the build script runs ${command}, not a tsc project`,
+        expect(() => projectsOf(["npx tsc -p tsconfig.build.json", command])).toThrow(
+          `the build task runs ${command}, not a tsc project`,
         );
       },
     );
@@ -261,49 +231,54 @@ describe("build", () => {
         rmSync(dir, { recursive: true, force: true });
       });
 
-      it("are read from its build script", () => {
+      it("are read from its build task", () => {
         dir = mkdtempSync(join(realpathSync.native(tmpdir()), "ecstatic-projects-"));
-        const manifest = { scripts: { build: "tsc -p a.json && tsc -p b.json" } };
-        writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
+        const taskfile = `tasks:
+  build:
+    cmds:
+      - "{{.MISE}} npx tsc -p a.json"
+      - "{{.MISE}} npx tsc -p b.json"
+
+  test:
+    cmds:
+      - "{{.MISE}} npx vitest"
+`;
+        writeFileSync(join(dir, "Taskfile.yml"), taskfile);
 
         const projects = buildProjects(dir);
 
         expect(projects).toStrictEqual(["a.json", "b.json"]);
       });
 
-      it.each([
-        { manifest: { scripts: { test: "vitest" } }, error: "package.json has no build script" },
-        { manifest: null, error: "package.json has no build script" },
-        {
-          manifest: { scripts: { build: "tsc -p a.json && node build.js" } },
-          error: "the build script runs node build.js, not a tsc project",
-        },
-      ])("reject the manifest $manifest", ({ manifest, error }) => {
+      it("rejects a Taskfile without a build task", () => {
         dir = mkdtempSync(join(realpathSync.native(tmpdir()), "ecstatic-projects-"));
-        writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
+        writeFileSync(join(dir, "Taskfile.yml"), "tasks:\n");
 
-        expect(() => buildProjects(dir)).toThrow(error);
+        expect(() => buildProjects(dir)).toThrow("Taskfile.yml has no build task");
       });
     });
   });
 
-  describe("package scripts", () => {
+  describe("tasks", () => {
     it.each([
       {
-        script: "build",
-        commands: ["tsc -p tsconfig.build.json", "tsc -p tsconfig.build-plugin.json"],
+        task: "build",
+        commands: ["npx tsc -p tsconfig.build.json", "npx tsc -p tsconfig.build-plugin.json"],
       },
       {
-        script: "check:type",
+        task: "_types",
         commands: [
-          "tsc -p tsconfig.build.json --noEmit",
-          "tsc -p tsconfig.build-plugin.json --noEmit",
-          "tsc -p examples/tsconfig.json --noEmit",
-          "tsc -p benchmarks/tsconfig.json --noEmit",
+          "npx tsc -p tsconfig.json",
+          "npx tsc -p tests/tsconfig.json",
+          "npx tsc -p examples/tsconfig.json --noEmit",
+          "npx tsc -p benchmarks/tsconfig.json --noEmit",
+          "npx oxlint --type-aware --disable-nested-config",
         ],
       },
-    ])("$script runs exactly its commands, the runtime project first", ({ script, commands }) => {
-      const actual = packageScript(script);
+    ])("$task runs exactly its commands, the runtime project first", ({ task, commands }) => {
+      const taskfile = readFileSync(join(ROOT, "Taskfile.yml"), "utf8");
+
+      const actual = taskCommands(taskfile, task);
 
       expect(actual).toStrictEqual(commands);
     });

@@ -51,7 +51,6 @@ const UNIT_TESTS = "tests/unit/";
 /** Modules outside the runtime unit tests that the optimized unit projects still transform. */
 const TRANSFORMED_HELPERS = [
   "scripts/caught.ts",
-  "scripts/check-coverage-fresh.ts",
   "scripts/sync-version.ts",
   "tests/package-bin.ts",
   "tests/skip-checked.ts",

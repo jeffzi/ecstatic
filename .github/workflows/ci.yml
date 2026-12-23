@@ -13,33 +13,50 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
 jobs:
   ci:
-    name: CI
+    name: Build, test and check
     permissions:
       contents: read
+      pull-requests: read # the filter lists the pull request's changed files
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS: its runners are scarce, and the pre-push hook runs the same tests on a Mac.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The secret scan reads every commit of the pull request.
+          fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      # On a push or a workflow_call `non_markdown` is empty, so every `!= 'false'` step runs.
+      - name: Find whether the pull request changes more than Markdown
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
-          node-version: "lts/*"
-          cache: "npm"
+          predicate-quantifier: every # with `some`, every file matches `**`
+          filters: |
+            non_markdown:
+              - "**"
+              - "!**/*.md"
+
+      - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ form
+        with:
+          install_args: >-
+            --locked node aqua:go-task/task ${{ runner.os == 'Linux' && 'aqua:rhysd/actionlint
+            aqua:zizmorcore/zizmor aqua:koalaman/shellcheck aqua:mvdan/sh aqua:gitleaks/gitleaks
+            aqua:lycheeverse/lychee' || '' }}
 
       # The benchmark tests run benchmarks under real Bun and in Chromium.
       - name: Setup Bun
@@ -50,38 +67,28 @@ jobs:
       - uses: ./.github/actions/setup-repset # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ form
 
       - name: Install dependencies
-        run: npm ci
+        run: mise exec -- npm ci
 
       # Runs in repset's checkout, whose playwright-core pins the Chromium build
-      # the benchmarks launch. From this repository, npx finds that package
-      # through the `repset` link, skips the download, and then has no command
-      # to run.
+      # the benchmarks launch.
       - name: Install Chromium headless shell
         working-directory: ../repset
-        run: npx playwright-core install chromium-headless-shell
+        run: mise exec -- npx playwright-core install chromium-headless-shell
 
-      - name: Install workflow linters
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSLO https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c -
-          mkdir -p actionlint-bin
-          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz -C actionlint-bin actionlint
-          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
-          pipx install zizmor==1.29.0
-          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
-
-      - name: Build
-        run: npm run build
-
-      # Tests first: check's fallow health step reads coverage/, which only
-      # a test run produces.
       - name: Test
-        run: npm test
+        if: steps.changes.outputs.non_markdown != 'false'
+        run: task test
 
+      # After the tests, so check's quality step finds fresh coverage and skips its own Vitest run.
       - name: Check
-        if: runner.os == 'Linux'
-        run: npm run check && git diff --exit-code
+        if: runner.os == 'Linux' && steps.changes.outputs.non_markdown != 'false'
+        run: task check && git diff --exit-code
+
+      # `secrets` scans every commit, and a Markdown file can hold a secret.
+      - name: Check the docs
+        if: runner.os == 'Linux' && steps.changes.outputs.non_markdown == 'false'
+        run: task check ONLY="md fmt links spelling secrets" && git diff --exit-code
+
+      - name: Package
+        if: runner.os == 'Linux' && steps.changes.outputs.non_markdown != 'false'
+        run: task check-package

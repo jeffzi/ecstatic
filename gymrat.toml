@@ -1,24 +1,24 @@
 # Only `gymrat compare` takes an env. The other commands run the plain suite unless the shell sets
 # BENCH_SCRIPT.
-bench = "npm run -s ${BENCH_SCRIPT:-bench} -- --runtime node --output -"
+bench = "mise exec -- task -s ${BENCH_SCRIPT:-bench} -- --runtime node --output -"
 # `file:../repset` names no directory from a gymrat worktree, so npm leaves a dangling link and no
 # bin there. Link both to the repset beside the main checkout until repset is on npm.
 prepare = '''
 npm ci &&
 ln -sfn "$(git rev-parse --path-format=absolute --git-common-dir)/../../repset" node_modules/repset &&
 ln -sfn ../repset/dist/cli.js node_modules/.bin/repset &&
-npm run -s build
+mise exec -- task -s build
 '''
 adapter = "repset"
 samples = 6
-checks = "npm test && npm run check"
+checks = "mise exec -- task test && mise exec -- task check"
 runbook = "benchmarks/gymrat-runbook.md"
 
 [env.plain]
 vars = { BENCH_SCRIPT = "bench" }
 
 [env.optimized]
-vars = { BENCH_SCRIPT = "bench:optimized" }
+vars = { BENCH_SCRIPT = "bench-optimized" }
 
 [stop]
 max_iterations = 10

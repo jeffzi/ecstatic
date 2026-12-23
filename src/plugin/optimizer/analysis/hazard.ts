@@ -28,13 +28,7 @@ import {
 
 import { type Checker, type CheckerSymbol, isGlobalValue, typeAtLocation } from "../compiler.js";
 import { type ArchShape, type Op, shapeKey } from "../facts.js";
-import {
-  declarationKind,
-  type InlineCallback,
-  isThisParameter,
-  skipErased,
-  skipWrappers,
-} from "../syntax.js";
+import { declarationKind, type InlineCallback, skipErased, skipWrappers } from "../syntax.js";
 import { forEachEvaluated } from "./evaluated.js";
 import {
   isDestructuringAssignment,
@@ -102,7 +96,7 @@ export interface Hazards {
  */
 export async function hazardPoints(scope: HazardScope, fn: InlineCallback): Promise<Hazards> {
   const walker = new HazardWalker(scope);
-  const walked = [...fn.parameters.filter((param) => !isThisParameter(param)), fn.body];
+  const walked = [...fn.parameters, fn.body];
   const found = await Promise.all(walked.map(async (node) => await walker.walk(node)));
   const points = found.flatMap((part) => part.points);
   const spawns = found
@@ -186,12 +180,6 @@ const NON_CONVERTING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
-/** Binary operators that probe their right operand: `instanceof` and `in`. */
-const PROBING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
-  SyntaxKind.InstanceOfKeyword,
-  SyntaxKind.InKeyword,
-]);
-
 /** Loose equality operators, which compare against `null` or `undefined` without converting. */
 const LOOSE_EQUALITY_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.EqualsEqualsToken,
@@ -243,9 +231,6 @@ const ARGUMENT_READS: ReadonlyMap<Op, Reads> = new Map<Op, Reads>([
 /** The ops whose first argument is the storage they add entities to. */
 const SPAWNS: ReadonlySet<Op> = new Set<Op>(["spawn", "spawnMany"]);
 
-/** A node read as a view use, whose operands are not classified. */
-const VIEW_PART = "view-part";
-
 /** What a walk found under a node, each list in source order. */
 interface Found {
   readonly points: readonly Node[];
@@ -284,7 +269,7 @@ class HazardWalker {
       children.push(this.walk(child));
     });
     const [own, nested] = await Promise.all([this.#classify(node), Promise.all(children)]);
-    if (own === VIEW_PART) return NOTHING;
+    if (own === undefined) return NOTHING;
     const spawn = this.#spawns.get(node);
     return {
       points: [...own, ...nested.flatMap((part) => part.points)],
@@ -298,13 +283,13 @@ class HazardWalker {
    * property reads.
    *
    * @param node - The node to classify; not a token.
-   * @returns The points, or {@link VIEW_PART} when the node is part of a view use.
+   * @returns The points, or undefined when the node is part of a view use.
    * @throws When a consulted declaration's source file is no longer available.
    */
-  async #classify(node: Node): Promise<Node[] | typeof VIEW_PART> {
+  async #classify(node: Node): Promise<Node[] | undefined> {
     if (isPropertyAccessExpression(node) || isElementAccessExpression(node)) {
       const [viewPart, runs] = await Promise.all([this.#isViewPart(node), this.#accessRuns(node)]);
-      if (viewPart) return VIEW_PART;
+      if (viewPart) return undefined;
       return runs ? [node] : [];
     }
     const point = await this.#point(node);
@@ -408,9 +393,10 @@ class HazardWalker {
   }
 
   /**
-   * The hazard points of a binary expression: `in` and `instanceof` (a proxy trap,
-   * `Symbol.hasInstance`), an array or object destructuring assignment (the iterator protocol, or
-   * reads through getters), and an operator that converts an object operand to a primitive. Loose
+   * The hazard points of a binary expression: an array or object destructuring assignment (the
+   * iterator protocol, or reads through getters), and an operator with an object operand, which it
+   * converts to a primitive or, for the right operand of `in` and `instanceof`, always an object,
+   * probes through a proxy trap or `Symbol.hasInstance`. Loose
    * equality with `null` or `undefined` compares without converting the other operand, so a
    * presence test of an optional slot, `e.C == null`, stays hazard-free.
    *
@@ -420,7 +406,6 @@ class HazardWalker {
    */
   async #binaryPoint(node: BinaryExpression): Promise<Node | undefined> {
     const operator = node.operatorToken.kind;
-    if (PROBING_OPERATORS.has(operator)) return node;
     if (operator === SyntaxKind.EqualsToken) {
       return isDestructuringAssignment(node) ? node.left : undefined;
     }
@@ -429,12 +414,12 @@ class HazardWalker {
   }
 
   /**
-   * The hazard point of an operator that converts its operands.
+   * The hazard point of an operator that converts or probes its operands.
    *
    * @param node - The binary expression.
    * @param loose - Whether the operator is `==` or `!=`, which compares a nullish operand without
    *   converting the other.
-   * @returns `node`, or undefined when no operand converts through user code.
+   * @returns `node`, or undefined when no operand is converted or probed through user code.
    */
   async #conversionPoint(node: BinaryExpression, loose: boolean): Promise<Node | undefined> {
     const [leftNullish, rightNullish, leftPrimitive, rightPrimitive] = await Promise.all([
@@ -481,8 +466,9 @@ class HazardWalker {
       recognize(this.#checker, this.#scope.roots, call),
     ]);
     if (math) return await this.#primitiveArguments(call);
-    const reads = recognized === undefined ? undefined : ARGUMENT_READS.get(recognized.op);
-    if (recognized === undefined || reads === undefined) return false;
+    if (recognized === undefined) return false;
+    const reads = ARGUMENT_READS.get(recognized.op);
+    if (reads === undefined) return false;
     return await this.#safeOp(call, reads, SPAWNS.has(recognized.op));
   }
 

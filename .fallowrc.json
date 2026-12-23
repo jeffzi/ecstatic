@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "entry": ["tests/types/*.test-d.ts", "tests/types/_fixtures.ts"],
+  "supportEntry": ["scripts/*.ts"],
   "framework": [
     {
       "name": "bench-suite",
@@ -11,12 +12,15 @@
         "benchmarks/alloc/repset.config.ts",
         "repset.config.ts",
         "repset.optimized.config.ts",
-        "scripts/compile-bench.ts"
+        "scripts/compile-bench.ts",
+        "benchmarks/alloc/gate.ts",
+        "examples/*.ts"
       ],
       "entryPointRole": "support"
     }
   ],
   "ignoreExportsUsedInFile": true,
+  "ignoreBinaries": ["mise"],
   "ignoreDependencies": [
     "cspell",
     "fallow",
@@ -24,7 +28,9 @@
     "markdownlint-cli2",
     "oxfmt",
     "oxlint",
-    "oxlint-tsgolint"
+    "oxlint-tsgolint",
+    "@arethetypeswrong/cli",
+    "publint"
   ],
   "duplicates": { "ignore": ["tests/**", "examples/**", "benchmarks/**"] },
   "rules": { "duplicate-exports": "off" },
