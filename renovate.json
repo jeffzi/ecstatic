@@ -27,9 +27,12 @@
       "groupName": "GitHub Actions"
     },
     {
-      "matchPackageNames": ["node", "@types/node"],
+      "description": "Renovate never raises the major of a tool in mise.toml.",
+      "matchPackageNames": ["@types/node"],
       "matchUpdateTypes": ["major"],
-      "groupName": "Node.js"
+      "prBodyNotes": [
+        "Before merging, set `node` in `mise.toml` to the same major and run `task lock-tools`."
+      ]
     }
   ]
 }
