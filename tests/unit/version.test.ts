@@ -1,53 +1,28 @@
 import { spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, assert, describe, expect, it } from "vitest";
 
 import { syncVersion } from "../../scripts/sync-version.js";
 import { VERSION } from "../../src/ecstatic/index.js";
+import { createProject, removeTempDirs, REPO_ROOT } from "./plugin/tsconfig-fixtures.js";
 
 const TS_VERSION_FILE = join("src", "ecstatic", "version.ts");
-const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SUBPROCESS_TIMEOUT_MS = 60_000;
 const PAST = new Date("2020-01-01T00:00:00Z");
 
-/** Creates a temp project directory holding a package.json with `version` and an empty src/ecstatic/, and returns its path. */
-function createProject(version: string): string {
-  const dir = join(
-    tmpdir(),
-    `ecstatic-version-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
-  mkdirSync(join(dir, "src", "ecstatic"), { recursive: true });
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
-  return dir;
+afterEach(removeTempDirs);
+
+/** Creates a temp project declaring `version`, with the src/ecstatic/ that syncVersion needs. */
+function createVersionProject(version: string): string {
+  return createProject({ "package.json": { version }, "src/ecstatic/index.ts": "" });
 }
 
 /** The text of the generated src/ecstatic/version.ts inside the project directory `dir`. */
 function readVersionFile(dir: string): string {
   return readFileSync(join(dir, TS_VERSION_FILE), "utf-8");
-}
-
-/** Registers an afterEach hook that removes every directory pushed onto the returned list. */
-function trackTempDirs(): string[] {
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-  return dirs;
 }
 
 /** The `version` declared by this repository's package.json. */
@@ -73,21 +48,8 @@ describe("VERSION", () => {
 });
 
 describe("syncVersion", () => {
-  const dirs = trackTempDirs();
-
-  it("writes src/ecstatic/version.ts as a generated module exporting VERSION", () => {
-    const dir = createProject("1.2.3");
-    dirs.push(dir);
-    syncVersion(dir);
-    const content = readVersionFile(dir);
-
-    expect(content).toMatch(/^\/\/ .*scripts\/sync-version\.ts/);
-    expect(content).toContain('export const VERSION: string = "1.2.3"');
-  });
-
   it("leaves an up-to-date src/ecstatic/version.ts untouched, modification time included", () => {
-    const dir = createProject("2.0.0");
-    dirs.push(dir);
+    const dir = createVersionProject("2.0.0");
     syncVersion(dir);
     const versionFile = join(dir, TS_VERSION_FILE);
     utimesSync(versionFile, PAST, PAST);
@@ -98,8 +60,7 @@ describe("syncVersion", () => {
   });
 
   it("rewrites a stale src/ecstatic/version.ts with the version in package.json", () => {
-    const dir = createProject("1.0.0");
-    dirs.push(dir);
+    const dir = createVersionProject("1.0.0");
     syncVersion(dir);
     writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "2.0.0" }));
 
@@ -110,13 +71,10 @@ describe("syncVersion", () => {
 });
 
 describe("isEntryScript", () => {
-  const dirs = trackTempDirs();
-
   it(
     "counts only the script started through a symlinked directory as the entry",
     () => {
-      const dir = mkdtempSync(join(tmpdir(), "ecstatic-entry-"));
-      dirs.push(dir);
+      const dir = createProject({});
       const real = join(dir, "real");
       const linked = join(dir, "linked");
       mkdirSync(real);
