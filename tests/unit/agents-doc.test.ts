@@ -19,7 +19,7 @@ const QUOTED_PATHS = [
 let vitest: Vitest;
 
 beforeAll(async () => {
-  vitest = await createVitest("test", {
+  vitest = await createVitest({
     watch: false,
     config: join(REPO_ROOT, "vitest.config.ts"),
   });
@@ -45,7 +45,7 @@ describe("AGENTS.md", () => {
   });
 
   it("gives the golden regeneration command", () => {
-    expect(AGENTS).toContain("`npx vitest run --project integration -u`");
+    expect(AGENTS).toContain("`task test -- --project integration -u`");
   });
 
   it.each([

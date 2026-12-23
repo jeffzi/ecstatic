@@ -21,6 +21,7 @@ import { VERSION } from "../../src/ecstatic/index.js";
 const TS_VERSION_FILE = join("src", "ecstatic", "version.ts");
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SUBPROCESS_TIMEOUT_MS = 60_000;
+const TSX = join(REPO_ROOT, "node_modules", ".bin", "tsx");
 
 /** The files the `version` lifecycle script reads or rewrites, relative to the repository root. */
 const VERSION_SCRIPT_FILES = [
@@ -219,7 +220,7 @@ describe("npm version", () => {
   );
 });
 
-describe("npm run check:version", () => {
+describe("sync-version --check", () => {
   const repos = trackTempDirs();
 
   it(
@@ -232,7 +233,7 @@ describe("npm run check:version", () => {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ ...manifest, version: "9.9.9" }));
       const before = readVersionFile(dir);
 
-      const result = spawnSync("npm", ["run", "--silent", "check:version"], {
+      const result = spawnSync(TSX, [join("scripts", "sync-version.ts"), "--check"], {
         cwd: dir,
         encoding: "utf8",
         shell: process.platform === "win32",

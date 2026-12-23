@@ -11,15 +11,14 @@ a regression target.
 For design rationale and omission justifications, see [rationale](rationale.md). Constants and the
 component palette shared by every group are in [parameters](specifications/parameters.md).
 
-Run the suite with `npm run bench` after `npm run -s build`, and the optimized suite with
-`npm run bench:optimized`. Both compile the suites to JavaScript first. The `repset` package runs
-them, each benchmark in a process of its own, on Node, Bun and Chromium. Flags after `--` go to
-repset: `--runtime node` picks the runtimes, `--filter '^iteration/'` runs a subset, `--once` runs
-each benchmark once untimed, and `-o report.json` writes the JSON report. Chromium needs its
-headless shell installed first: `npx playwright-core@<version> install chromium-headless-shell`,
-with the version `npm ls playwright-core` prints.
-[`benchmarks/README.md`](../../benchmarks/README.md) covers running, the compiles, the runtimes, and
-the allocation gate.
+Run the suite with `task bench` after `task build`, and the optimized suite with
+`task bench-optimized`. Both compile the suites to JavaScript first. The `repset` package runs them,
+each benchmark in a process of its own, on Node, Bun and Chromium. Flags after `--` go to repset:
+`--runtime node` picks the runtimes, `--filter '^iteration/'` runs a subset, `--once` runs each
+benchmark once untimed, and `-o report.json` writes the JSON report. Chromium needs its headless
+shell installed first: `npx playwright-core@<version> install chromium-headless-shell`, with the
+version `npm ls playwright-core` prints. [`benchmarks/README.md`](../../benchmarks/README.md) covers
+running, the compiles, the runtimes, and the allocation gate.
 
 ## Benchmark groups
 

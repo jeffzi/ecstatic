@@ -16,6 +16,9 @@
     "package-lock.json"
   ],
   "words": [
+    "pypi",
+    "smol",
+    "Taskfile",
     "arities",
     "codegen",
     "cooldown",

@@ -109,7 +109,7 @@ async function consultReads(walk: ReadWalk, root: Node): Promise<void> {
     readNames(root).map(async (name) => {
       const [foreign, declarations] = await Promise.all([
         foreignValueFileName(checker, name),
-        declarationsOf(await resolveSymbol(checker, name)),
+        (async () => declarationsOf(await resolveSymbol(checker, name)))(),
       ]);
       if (foreign !== undefined) files.add(foreign);
       const file = nodeFileName(name);

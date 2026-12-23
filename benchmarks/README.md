@@ -22,15 +22,15 @@ This file covers running the suite, choosing a runtime, and passing the allocati
 Build the package, then run the suite:
 
 ```bash
-npm run -s build
-npm run bench                                          # every benchmark, Node, Bun and Chromium
-npm run bench -- --runtime node --filter '^iteration/'  # one group, Node only
-npm run bench -- --runtime bun,chromium --filter soa   # two runtimes
-npm run bench -- --once                                # run each benchmark once, untimed
-npm run bench -- -o report.json                        # also write the JSON report
+task build
+task bench                                          # every benchmark, Node, Bun and Chromium
+task bench -- --runtime node --filter '^iteration/'  # one group, Node only
+task bench -- --runtime bun,chromium --filter soa   # two runtimes
+task bench -- --once                                # run each benchmark once, untimed
+task bench -- -o report.json                        # also write the JSON report
 ```
 
-`npm run bench` compiles the suites into `.bench/plain/` (gitignored), then runs repset over the
+`task bench` compiles the suites into `.bench/plain/` (gitignored), then runs repset over the
 compiled files with `repset.config.ts`. Flags after `--` go to repset:
 
 - `--runtime <list>` picks the runtimes, comma-separated, from `node`, `bun` and `chromium`. The
@@ -53,12 +53,12 @@ The compiled suites import `"ecstatic"`, which resolves through the package's ow
 
 ### Optimized run
 
-`npm run bench:optimized` times the suite as the build-time optimizer compiles it. It takes the same
+`task bench-optimized` times the suite as the build-time optimizer compiles it. It takes the same
 flags:
 
 ```bash
-npm run -s build
-npm run bench:optimized -- --runtime node --filter '^iteration/'
+task build
+task bench-optimized -- --runtime node --filter '^iteration/'
 ```
 
 The optimized compile rewrites every benchmark source through the optimizer in strict mode and
@@ -84,7 +84,7 @@ entities stay at generation 1. Unset, every id is at generation 1 and the freeli
 
 The accepted range is 1 to 1023. A slot has 1,023 generations, so a larger value would wrap and
 measure a lower generation than the one asked for. The compile reads the variable and writes the
-generation into the compiled suites, so it applies to every runtime; set it on the `npm run bench`
+generation into the compiled suites, so it applies to every runtime; set it on the `task bench`
 command. A value that is not an integer in that range fails the compile with exit status 1 before it
 writes anything, and no repset run starts.
 
@@ -121,10 +121,10 @@ are proxies; Chromium is a target.
 ## Allocation gate
 
 The timing suite reports time only. The allocation gate, `alloc/gate.ts`, checks memory. It is a
-pass/fail script that `npm run check:alloc` runs, and `npm run check` includes it:
+pass/fail script that `task check ONLY=alloc` runs, and `task check` includes it:
 
 ```bash
-npm run check:alloc
+task check ONLY=alloc
 ```
 
 `check:alloc` builds the package, compiles the plain suites, then runs the gate. The gate runs

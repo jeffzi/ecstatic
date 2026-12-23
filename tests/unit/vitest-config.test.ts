@@ -74,7 +74,7 @@ const SHARED_OPTIONS = {
 let vitest: Vitest;
 
 function openVitest(): Promise<Vitest> {
-  return createVitest("test", { watch: false, config: VITEST_CONFIG });
+  return createVitest({ watch: false, config: VITEST_CONFIG });
 }
 
 beforeAll(async () => {

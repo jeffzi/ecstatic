@@ -55,7 +55,7 @@ describe("enable/disable typing", () => {
     enable(relStorage, relId, { EnDisTd_RecRel: true });
     // @ts-expect-error relations are toggled via link()/unlink()
     disable(relStorage, relId, { EnDisTd_RecRel: true });
-    void relId;
+    relId;
   });
 
   it("rejects a relation in the array disable form", () => {
@@ -64,7 +64,7 @@ describe("enable/disable typing", () => {
     const relId = spawn(relStorage);
     // @ts-expect-error relations are toggled via link()/unlink()
     disable(relStorage, relId, [Rel]);
-    void relId;
+    relId;
   });
 
   it("rejects required and off-archetype components with sentence errors", () => {

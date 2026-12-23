@@ -1,4 +1,7 @@
-name: Audit
+name: Security audit
+
+# Pushes and pull requests audit only what ships, so an advisory in a dev tool never blocks a merge;
+# the daily run audits everything.
 
 on:
   push:
@@ -6,30 +9,31 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   audit:
-    name: Audit
+    name: Known vulnerabilities
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ form
         with:
-          node-version: "lts/*"
-          cache: "npm"
-      # Dev dependencies are left out: the audit gates what a consumer installs.
+          install_args: --locked node
       - name: Audit runtime dependencies for known vulnerabilities
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
         run: npm audit --omit=dev
+      - name: Audit all dependencies for known vulnerabilities
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: npm audit

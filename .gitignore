@@ -179,5 +179,10 @@ benchmarks/tmp/
 .mcp.json
 AGENTS.local.md
 
-# Compiled benchmark suites (npm run bench, npm run bench:optimized)
+# Compiled benchmark suites (task bench, task bench-optimized)
 /.bench/
+
+# Tooling
+.task/
+.planning/
+.research/

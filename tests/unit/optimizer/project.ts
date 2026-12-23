@@ -26,7 +26,6 @@ export const SPAWN_TIMEOUT_MS = 30_000;
 /** The repository's compiler options, so the runtime sources type-check in a project as they do here. */
 export const RUNTIME_TSCONFIG = `{
   "compilerOptions": {
-    "strict": true,
     "target": "es2024",
     "lib": ["es2024"],
     "module": "nodenext",
@@ -40,7 +39,6 @@ export const RUNTIME_TSCONFIG = `{
     "noPropertyAccessFromIndexSignature": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
-    "esModuleInterop": true,
     "noEmit": true,
     "skipLibCheck": true,
     "types": []

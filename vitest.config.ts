@@ -67,7 +67,7 @@ export default defineConfig({
         resolve: SOURCE_RESOLVE,
         test: {
           name: "unit",
-          include: [...UNIT_TESTS, "tests/benchmarks/**/*.test.ts"],
+          include: [...UNIT_TESTS, "tests/benchmarks/**/*.test.ts", "tests/*.test.ts"],
         },
       },
       {

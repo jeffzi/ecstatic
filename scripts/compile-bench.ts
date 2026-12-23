@@ -3,8 +3,8 @@
  * `.bench/plain/`, `tsx scripts/compile-bench.ts optimized` writes `.bench/optimized/`.
  *
  * Exits 0 once every output is written, 1 when the compile fails, and 2 when the argument names no
- * compile; a failure's cause goes to stderr and nothing goes to stdout, so `npm run bench` and
- * `npm run bench:optimized` start no repset run after it.
+ * compile; a failure's cause goes to stderr and nothing goes to stdout, so `task bench` and
+ * `task bench-optimized` start no repset run after it.
  */
 
 import { type CompileMode, prepareBench } from "../benchmarks/compile.js";

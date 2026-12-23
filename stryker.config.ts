@@ -1,6 +1,6 @@
 import type { PartialStrykerOptions } from "@stryker-mutator/api/core";
 
-// Mutation testing for the optimizer's hazard analysis, run by `npm run check:mutation`. The Vitest
+// Mutation testing for the optimizer's hazard analysis, run by `task check-mutation`. The Vitest
 // runner's related mode runs every test, in any project of `vitest.config.ts`, whose imports reach
 // `hazard.ts`; the runner turns coverage off, so the coverage thresholds never fail a mutant's run.
 export default {

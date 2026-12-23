@@ -35,7 +35,7 @@ describe("querySources view typing", () => {
   it("does not expose the target through the view", () => {
     querySources(world, DataRel, target, (view) => {
       // @ts-expect-error the target column is not part of the view — use getTarget()
-      void view.QSTd_Data.target;
+      view.QSTd_Data.target;
     });
   });
 

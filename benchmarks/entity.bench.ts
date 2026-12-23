@@ -15,7 +15,7 @@ import { benchCreateWorld, benchRandom, manualBench, warmedBench } from "./helpe
 import { shuffle } from "./random.js";
 
 // Accumulated spawn IDs and alive hits, kept in a module-level sink so V8 cannot elide the calls.
-let sink = 0;
+let _sink = 0;
 
 bench(
   "entity/spawn_empty",
@@ -26,7 +26,7 @@ bench(
     },
     ({ n, emptyStorage }) => {
       for (let i = 0; i < n; i++) {
-        sink += spawn(emptyStorage);
+        _sink += spawn(emptyStorage);
       }
     },
   ),
@@ -41,7 +41,7 @@ bench(
     },
     ({ n, spawnStorage }) => {
       for (let i = 0; i < n; i++) {
-        sink += spawn(spawnStorage, { Position: { x: 0, y: 0 } });
+        _sink += spawn(spawnStorage, { Position: { x: 0, y: 0 } });
       }
     },
   ),
@@ -60,7 +60,7 @@ bench(
     ({ n, spawnStorage }) => {
       const overrides = { Position: { x: 0, y: 0 } };
       for (let i = 0; i < n; i++) {
-        sink += spawn(spawnStorage, overrides);
+        _sink += spawn(spawnStorage, overrides);
       }
     },
   ),
@@ -90,7 +90,7 @@ bench(
       tracked[i] = spawn(storage);
     }
     // oxlint-disable-next-line typescript/no-non-null-assertion -- n ≥ 1 and tracked has n elements after the refill
-    sink += tracked[n - 1]!;
+    _sink += tracked[n - 1]!;
   }),
 );
 
@@ -119,7 +119,7 @@ bench(
       for (let i = 0; i < mixed.length; i++) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- i < mixed.length
         if (alive(storage, mixed[i]!)) {
-          sink += 1;
+          _sink += 1;
         }
       }
     },

@@ -1,0 +1,311 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+vars:
+  MISE: mise exec --
+  # The platforms mise.lock pins every tool for.
+  PLATFORMS: macos-arm64,linux-x64,windows-x64
+
+env:
+  # uv installs mise's pypi tools from wheels only, never building an sdist: a build runs the
+  # package's own code and needs a compiler. Covers `mise install` and mise exec's auto-install.
+  UV_NO_BUILD: "1"
+
+tasks:
+  default:
+    cmds:
+      - task --list --sort none
+    silent: true
+
+  install:
+    desc: Install the pinned tools, the npm dependencies and the git hooks
+    deps: [_require-mise]
+    cmds:
+      - mise install --locked
+      - task: _deps
+      - "{{.MISE}} lefthook install"
+
+  lock-tools:
+    desc: Lock the tools in mise.toml for every platform; arguments after -- go to mise lock
+    deps: [_require-mise]
+    cmds:
+      - mise lock --minimum-release-age 3d --platform {{.PLATFORMS}} {{.CLI_ARGS}}
+
+  test:
+    desc: Run the tests with coverage; arguments after -- run only those, without coverage
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/vitest-coverage.ts run {{.CLI_ARGS}}"
+
+  build:
+    desc: Compile the runtime and the Vite plugin to dist/
+    deps: [_deps]
+    cmds:
+      # tsc keeps the output of deleted sources.
+      - '{{.MISE}} node -e "fs.rmSync(''dist'', { recursive: true, force: true })"'
+      - "{{.MISE}} npx tsc -p tsconfig.build.json"
+      - "{{.MISE}} npx tsc -p tsconfig.build-plugin.json"
+
+  check:
+    desc: Run the checks, fixing what they can; ONLY=<names> runs some, files after -- narrow them
+    vars:
+      STEPS:
+        '{{.ONLY | default "mise-lock lint md fmt links shell types spelling actions quality
+        security secrets version alloc"}}'
+    cmds:
+      - for:
+          var: STEPS
+        task: "_{{.ITEM}}"
+
+  fix:
+    desc: Fix what the checks can, then delete unused code
+    deps: [_deps]
+    cmds:
+      - for: [lint, md, fmt, shell]
+        task: "_{{.ITEM}}"
+      - "{{.MISE}} npx fallow fix --yes --no-create-config"
+
+  check-package:
+    desc: Build, lint the published surface, then install the packed package in an empty app
+    deps: [_deps]
+    cmds:
+      - task: build
+      - "{{.MISE}} npx publint --strict"
+      - "{{.MISE}} npx attw --pack . --profile esm-only"
+      # Outside the repository, a nested install fails on any undeclared dependency.
+      - |
+        {{.MISE}} sh -c '
+          set -eu
+          name=$(node -p "require(\"./package.json\").name")
+          app=$(mktemp -d)
+          trap "rm -rf \"$app\"" EXIT
+          npm pack --silent --pack-destination "$app"
+          cp .npmrc scripts/import-exports.ts "$app/"
+          echo "{ \"name\": \"package-check\", \"private\": true, \"type\": \"module\" }" > "$app/package.json"
+          cd "$app"
+          npm install --no-audit --no-fund --install-strategy=nested ./*.tgz
+          node import-exports.ts "$name"
+        '
+
+  bench:
+    desc: Time the benchmark suites; flags after -- go to repset
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/compile-bench.ts plain"
+      - "{{.MISE}} npx repset --config repset.config.ts {{.CLI_ARGS}}"
+
+  bench-optimized:
+    desc: Time the optimizer's compile of the benchmark suites; flags after -- go to repset
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/compile-bench.ts optimized"
+      - "{{.MISE}} npx repset --config repset.optimized.config.ts {{.CLI_ARGS}}"
+
+  examples:
+    desc: Build, then run every example
+    deps: [_deps]
+    cmds:
+      - task: build
+      - for: [basics, iteration, component-sets, relationships, resources, game-loop, optionals]
+        cmd: "{{.MISE}} npx tsx examples/{{.ITEM}}.ts"
+
+  check-mutation:
+    desc: Mutation-test the optimizer's hazard analysis
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx stryker run stryker.config.ts"
+
+  sync-version:
+    desc: Write package.json's version to src/ecstatic/version.ts
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/sync-version.ts"
+
+  _version:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/sync-version.ts --check"
+
+  _alloc:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: build
+      - "{{.MISE}} npx tsx scripts/compile-bench.ts plain"
+      - "{{.MISE}} npx tsx benchmarks/alloc/gate.ts"
+
+  # Runs CMD on existing, non-ignored files matching PATTERN (narrowed by the files after --), and
+  # skips it when none match.
+  #
+  # xargs runs CMD on batches of at most 64 KiB of paths. `npx` joins its arguments into the single
+  # string it hands `sh -c`, and Linux refuses any one argument over 128 KiB, so one command line
+  # holding every path fails there once the matching paths pass that size.
+  _on-files:
+    internal: true
+    vars:
+      PATHS: "{{range .CLI_ARGS_LIST}}{{. | shellQuote}} {{end}}"
+      FILES:
+        sh: >-
+          listed=$(git ls-files --cached --others --exclude-standard -- {{.PATHS}}) && deleted=$(git
+          ls-files --deleted -- {{.PATHS}}) && { printf '%s\n' "$listed" | grep -E '{{.PATTERN}}' |
+          grep -vxF -e "$deleted" || true; }
+    cmds:
+      - cmd: >-
+          printf '%s\0' {{range .FILES | splitLines}}{{if .}}{{. | shellQuote}} {{end}}{{end}} |
+          xargs -0 -s 65536 {{.CMD}}
+        if: "{{if .FILES}}true{{else}}false{{end}}"
+
+  _mise-lock:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx tsx scripts/check-mise-lock.ts {{.PLATFORMS}}"
+
+  _lint:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '\.(ts|tsx|mts|cts|js)$'
+          CMD: "{{.MISE}} npx oxlint --fix"
+
+  _md:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '\.md$'
+          CMD: "{{.MISE}} npx markdownlint-cli2 --fix"
+
+  _fmt:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '\.(ts|tsx|mts|cts|js|json|jsonc|md|yml|yaml)$'
+          CMD: "{{.MISE}} npx oxfmt --no-error-on-unmatched-pattern"
+
+  _links:
+    internal: true
+    deps: [_require-mise]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '^([^.]|\.github/).*\.md$'
+          CMD: "{{.MISE}} lychee --offline --include-fragments --no-progress"
+
+  # Only the Links workflow runs this.
+  _urls:
+    internal: true
+    deps: [_require-mise]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '^([^.]|\.github/).*\.md$'
+          CMD: "{{.MISE}} lychee --scheme https --scheme http --include-fragments --no-progress"
+
+  _shell:
+    internal: true
+    deps: [_require-mise]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '\.(sh|bash)$'
+          CMD: "{{.MISE}} shfmt --write"
+      - task: _on-files
+        vars:
+          PATTERN: '\.(sh|bash)$'
+          CMD: "{{.MISE}} shellcheck"
+
+  _types:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: build
+      - "{{.MISE}} npx tsc -p tsconfig.json"
+      - "{{.MISE}} npx tsc -p tests/tsconfig.json"
+      - "{{.MISE}} npx tsc -p examples/tsconfig.json --noEmit"
+      - "{{.MISE}} npx tsc -p benchmarks/tsconfig.json --noEmit"
+      - "{{.MISE}} npx oxlint --type-aware --disable-nested-config"
+
+  _spelling:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '\.(ts|tsx|mts|cts|md)$'
+          CMD: "{{.MISE}} npx cspell --no-progress --no-summary --no-must-find-files"
+
+  _actions:
+    internal: true
+    deps: [_require-mise]
+    cmds:
+      - task: _on-files
+        vars:
+          PATTERN: '^\.github/workflows/.*\.ya?ml$'
+          CMD: "{{.MISE}} actionlint"
+      - task: _on-files
+        vars:
+          PATTERN: '^\.github/.*\.ya?ml$'
+          CMD: "{{.MISE}} zizmor --persona=pedantic"
+
+  # Fallow scores complexity against the coverage report: rerun Vitest only when the report is
+  # missing or an input is newer, so task check after task test costs nothing. scripts/
+  # vitest-coverage.ts is the one place that decides freshness; never list inputs here.
+  _coverage:
+    internal: true
+    deps: [_deps]
+    status:
+      - "{{.MISE}} npx tsx scripts/vitest-coverage.ts current"
+    cmds:
+      - "{{.MISE}} npx tsx scripts/vitest-coverage.ts run"
+
+  # A failed Vitest run fails _coverage, so fallow never scores a failed run's report.
+  _quality:
+    internal: true
+    deps: [_coverage]
+    cmds:
+      - "{{.MISE}} npx fallow --fail-on-issues --quiet"
+
+  _security:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx fallow security"
+
+  _secrets:
+    internal: true
+    deps: [_require-mise]
+    cmds:
+      - "{{.MISE}} gitleaks git --redact --no-banner --log-opts='--all --full-history -m'"
+      - "{{.MISE}} gitleaks git --pre-commit --staged --redact --no-banner"
+
+  _commitlint:
+    internal: true
+    deps: [_deps]
+    cmds:
+      - "{{.MISE}} npx commitlint --edit {{.CLI_ARGS}}"
+
+  _require-mise:
+    internal: true
+    preconditions:
+      - sh: command -v mise
+        msg: "mise is required — run ./bootstrap.sh from the repository root"
+
+  # npm ci wipes node_modules, so it runs only when package-lock.json changed.
+  _deps:
+    internal: true
+    deps: [_require-mise]
+    run: once
+    sources:
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+    method: timestamp
+    cmds:
+      - "{{.MISE}} npm ci"

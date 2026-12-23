@@ -227,6 +227,7 @@ export function Archetype(
   // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- uninitialized merged members are unobservable without an instance
   interface ArchetypeDeclaration extends ArchetypeDescriptor {}
 
+  // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- the class half of the merge above
   class ArchetypeDeclaration {
     static readonly __ecstatic_archetype: ArchetypeDescriptor = descriptor;
 

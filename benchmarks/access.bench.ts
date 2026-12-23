@@ -13,14 +13,14 @@ import { Position, Velocity } from "./archetypes.js";
 import { benchCreateWorld, warmedBench } from "./helpers.js";
 
 // Accumulated result of every read, kept in a module-level sink so V8 cannot elide the loads.
-let sink = 0;
+let _sink = 0;
 
 bench(
   "access/get_1field",
   warmedBench(benchCreateWorld, ({ n, trackedStorage: storage, tracked }) => {
     for (let i = 0; i < n; i++) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- i < n = tracked.length
-      sink += get(storage, tracked[i]!, Position.x);
+      _sink += get(storage, tracked[i]!, Position.x);
     }
   }),
 );
@@ -33,7 +33,7 @@ bench(
       const id = tracked[i]!;
       const x = get(storage, id, Position.x);
       const y = get(storage, id, Position.y);
-      sink += x + y;
+      _sink += x + y;
     }
   }),
 );
@@ -48,7 +48,7 @@ bench(
       const y = get(storage, id, Position.y);
       const dx = get(storage, id, Velocity.dx);
       const dy = get(storage, id, Velocity.dy);
-      sink += x + y + dx + dy;
+      _sink += x + y + dx + dy;
     }
   }),
 );

@@ -28,7 +28,7 @@ describe("query typing", () => {
   it("keeps none components out of the view", () => {
     query(world, { all: [Position], none: [Stunned] }, (e) => {
       // @ts-expect-error Stunned is excluded by the none filter
-      void e.Stunned;
+      e.Stunned;
     });
   });
 

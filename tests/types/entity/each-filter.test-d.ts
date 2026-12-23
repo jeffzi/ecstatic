@@ -27,7 +27,7 @@ describe("each filter typing", () => {
   it("removes none-filter components from the view", () => {
     each(storage, { none: [Stunned] }, (e) => {
       // @ts-expect-error Stunned is removed from the view by the none filter
-      void e.Stunned;
+      e.Stunned;
     });
   });
 
@@ -46,9 +46,9 @@ describe("each filter typing", () => {
 
   it("rejects a bare component in filter position and the empty tuple", () => {
     // @ts-expect-error a bare component is not a filter — wrap it in an array
-    each(storage, Shield, (e: never) => void e);
+    each(storage, Shield, (_e: never) => {});
     // @ts-expect-error the empty tuple is not a valid filter
-    each(storage, [], (e: never) => void e);
+    each(storage, [], (_e: never) => {});
   });
 
   it("distributes promotion and removal over a multi-storage union", () => {
@@ -59,7 +59,7 @@ describe("each filter typing", () => {
     });
     each([storage, other], { none: [Shield] }, (e) => {
       // @ts-expect-error Shield is removed from every union member by the none filter
-      void e.Shield;
+      e.Shield;
     });
   });
 
@@ -82,21 +82,21 @@ describe("each filter typing", () => {
       each([storage, fireproof], { none: [OnFire] }, (e) => {
         expectTypeOf(e.Position).toEqualTypeOf<{ x: number; y: number }>();
         // @ts-expect-error the storage member (with Shield) was pruned away
-        void e.Shield;
+        e.Shield;
       });
     });
   });
 
   it("exports EachFilter and QueryFilter with the all-axis asymmetry", () => {
     const f: EachFilter = { any: [Shield], none: [Stunned] };
-    void f;
+    f;
     const q: QueryFilter = { all: [Shield] };
-    void q;
+    q;
     // @ts-expect-error QueryFilter requires a non-empty all axis
     const missingAll: QueryFilter = { any: [Shield] };
-    void missingAll;
+    missingAll;
     // @ts-expect-error QueryFilter rejects an empty all axis
     const emptyAll: QueryFilter = { all: [] };
-    void emptyAll;
+    emptyAll;
   });
 });

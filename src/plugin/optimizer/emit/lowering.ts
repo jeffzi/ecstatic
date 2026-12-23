@@ -255,7 +255,7 @@ export class Lowering {
         return destructure({ lowering: this, site: "declaration", visit }, node, use);
       return [visitNode(node, visit, isVariableDeclaration)];
     });
-    const flags = list.flags & (NodeFlags.Let | NodeFlags.Const | NodeFlags.Using);
+    const flags: NodeFlags = list.flags & (NodeFlags.Let | NodeFlags.Const | NodeFlags.Using);
     return createVariableDeclarationList(declarations, flags);
   }
 

@@ -40,7 +40,7 @@ describe("each", () => {
     each([players, posVel], (e) => {
       expectTypeOf(e.Position).toEqualTypeOf<{ x: number; y: number }>();
       // @ts-expect-error Health is not on all storages in the array
-      void e.Health;
+      e.Health;
     });
   });
 
