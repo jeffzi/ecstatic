@@ -40,30 +40,30 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.0",
-    "@commitlint/cli": "^21.2.0",
-    "@commitlint/config-conventional": "^21.2.0",
-    "@stryker-mutator/api": "^10.0.0",
-    "@stryker-mutator/core": "^10.0.0",
-    "@stryker-mutator/vitest-runner": "^10.0.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@stryker-mutator/api": "^10.2.0",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/node": "^26.6.0",
     "@vitest/coverage-istanbul": "^5.1.0",
-    "cspell": "^10.3.0",
+    "cspell": "^10.7.0",
     "esbuild": "^0.28.0",
-    "fallow": "^3.33.0",
+    "fallow": "^3.59.0",
     "markdownlint-cli2": "^0.25.0",
     "oxfmt": "^0.83.0",
-    "oxlint": "^1.87.0",
-    "oxlint-tsgolint": "^7.0.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.0",
     "publint": "^0.3.0",
     "repset": "file:../repset",
     "smol-toml": "^1.9.0",
     "tsx": "^4.23.0",
-    "typescript": "7.1.0-dev.20261020.3",
-    "vite": "^8.3.4",
+    "typescript": "7.1.2",
+    "vite": "^8.4.0",
     "vitest": "^5.1.0"
   },
   "peerDependencies": {
-    "typescript": "7.1.0-dev.20261020.3",
+    "typescript": "7.1.2",
     "vite": "^8.0.0"
   },
   "peerDependenciesMeta": {
@@ -75,7 +75,12 @@
     }
   },
   "overrides": {
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.8",
+      "qs": "^6.17.2"
+    },
     "markdownlint-cli2": {
+      "katex": "^0.19.1",
       "smol-toml": "^1.9.0"
     }
   },

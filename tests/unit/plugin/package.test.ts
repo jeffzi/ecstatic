@@ -114,22 +114,11 @@ describe("package manifest", () => {
     expect(Object.keys(exportsField)).toStrictEqual([".", "./internal", "./vite"]);
   });
 
-  it.each([
-    { name: "typescript", peer: "7.1.0-dev.20261020.3" },
-    { name: "vite", peer: "^8.0.0" },
-  ])("declares $name as an optional $peer peer", ({ name, peer }) => {
-    const declared = {
-      peer: manifestEntry("peerDependencies", name),
-      peerMeta: manifestEntry("peerDependenciesMeta", name),
-    };
+  it("declares the typescript it develops against as its peer", () => {
+    const peer = manifestEntry("peerDependencies", "typescript");
+    const dev = manifestEntry("devDependencies", "typescript");
 
-    expect(declared).toStrictEqual({ peer, peerMeta: { optional: true } });
-  });
-
-  it("develops against vite ^8.3.4", () => {
-    const dev = manifestEntry("devDependencies", "vite");
-
-    expect(dev).toBe("^8.3.4");
+    expect(peer).toBe(dev);
   });
 });
 

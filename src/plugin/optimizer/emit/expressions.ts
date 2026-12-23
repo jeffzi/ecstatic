@@ -163,7 +163,6 @@ export function elementAt(array: Expression, index: Expression): Expression {
  * @returns The property assignment.
  */
 export function propertyAssignment(key: PropertyName, value: Expression): ObjectLiteralElementLike {
-  // @ts-expect-error -- the generated factory types the type annotation as required, though a property assignment never has one
   return createPropertyAssignment(undefined, key, undefined, undefined, value);
 }
 
