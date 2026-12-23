@@ -297,6 +297,11 @@ function buildRuntime(): void {
   }
 }
 
+// Every compile entry loads the runtime from `dist/`, and a fresh checkout holds none.
+beforeAll(() => {
+  buildRuntime();
+}, COMPILE_TIMEOUT_MS);
+
 describe("scripts/compile-bench.ts", () => {
   const runs = new Map<Mode, CompileRun>();
 
@@ -308,7 +313,6 @@ describe("scripts/compile-bench.ts", () => {
   }
 
   beforeAll(() => {
-    buildRuntime();
     for (const mode of MODES) {
       runs.set(mode, runCompile([mode], { generation: String(GENERATION) }));
     }
@@ -414,10 +418,6 @@ describe("scripts/compile-bench.ts", () => {
 });
 
 describe("task bench", () => {
-  beforeAll(() => {
-    buildRuntime();
-  }, COMPILE_TIMEOUT_MS);
-
   it.each(MODES)(
     "runs a benchmark of the %s compile to completion on Node",
     (mode) => {
