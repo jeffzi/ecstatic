@@ -29,8 +29,8 @@ tasks:
       - task: _deps
       - "{{.MISE}} lefthook install"
 
-  lock-tools:
-    desc: Lock the tools in mise.toml for every platform; arguments after -- go to mise lock
+  update-mise-lock:
+    desc: Update mise.lock from mise.toml, for every platform; arguments after -- go to mise lock
     deps: [_require-mise]
     cmds:
       - mise lock --minimum-release-age 3d --platform {{.PLATFORMS}} {{.CLI_ARGS}}
@@ -54,8 +54,8 @@ tasks:
     desc: Run the checks, fixing what they can; ONLY=<names> runs some, files after -- narrow them
     vars:
       STEPS:
-        '{{.ONLY | default "mise-lock lint md fmt links shell types spelling actions quality
-        security secrets version alloc"}}'
+        '{{.ONLY | default "version mise-lock lint md fmt links shell types spelling actions quality
+        security secrets alloc"}}'
     cmds:
       - for:
           var: STEPS
@@ -119,17 +119,11 @@ tasks:
     cmds:
       - "{{.MISE}} npx stryker run stryker.config.ts"
 
-  sync-version:
-    desc: Write package.json's version to src/ecstatic/version.ts
-    deps: [_deps]
-    cmds:
-      - "{{.MISE}} npx tsx scripts/sync-version.ts"
-
   _version:
     internal: true
     deps: [_deps]
     cmds:
-      - "{{.MISE}} npx tsx scripts/sync-version.ts --check"
+      - "{{.MISE}} npx tsx scripts/sync-version.ts"
 
   _alloc:
     internal: true

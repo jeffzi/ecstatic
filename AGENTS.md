@@ -43,9 +43,10 @@ never here.
 `Taskfile.yml` is the only entry point (`task --list`); the git hooks only call tasks.
 
 - `task install` — install the pinned tools, the npm dependencies and the git hooks
-- `task lock-tools` — write the exact version and checksum of every tool in `mise.toml` to
-  `mise.lock`, for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
-  Arguments after `--` go to `mise lock`; `--bump` raises the versions within their ranges.
+- `task update-mise-lock` — write the exact version of every tool in `mise.toml` to `mise.lock`,
+  with a checksum for each platform `Taskfile.yml` lists, taking no release younger than 3 days.
+  `gymrat`, built from its GitHub tag, gets a version but no checksum. Arguments after `--` go to
+  `mise lock`; `--bump` raises the versions within their ranges.
 - `task test` — run the tests with coverage; coverage thresholds fail the run. Arguments after `--`
   go to Vitest, which then runs without coverage.
 - `task check` — every check; run before committing. Fixing steps rewrite files in place. The
@@ -69,9 +70,9 @@ Package manager is **npm** (`package-lock.json`).
 - `task build` compiles the runtime (`src/ecstatic/`) to `dist/` with `tsconfig.build.json`, then
   the plugin (`src/plugin/`) to `dist/plugin/` with `tsconfig.build-plugin.json`
 - `task examples` — build, then run each `examples/*.ts`
-- `task check` also type-checks the tests, examples and benchmarks, fails when
-  `src/ecstatic/version.ts` is out of sync with `package.json` (`task sync-version` fixes it), and
-  runs the allocation gate (`benchmarks/alloc/gate.ts` against `benchmarks/alloc/budgets.ts`)
+- `task check` also type-checks the tests, examples and benchmarks, writes the version in
+  `package.json` to `src/ecstatic/version.ts`, and runs the allocation gate
+  (`benchmarks/alloc/gate.ts` against `benchmarks/alloc/budgets.ts`)
 - `task bench` — compile the benchmark suites into `.bench/plain/`, then time them with repset on
   Node, Bun and Chromium; flags after `--` pass through (`--runtime node`, `--filter <regex>`)
 - `task bench-optimized` — the same over the optimizer's compile in `.bench/optimized/`
@@ -82,7 +83,7 @@ Package manager is **npm** (`package-lock.json`).
 ## Tools (mise)
 
 `mise.toml` holds tool ranges; `mise.lock` pins exact versions and checksums. To change a range,
-edit `mise.toml`, run `task lock-tools`, and commit both.
+edit `mise.toml`, run `task update-mise-lock`, and commit both.
 
 When `mise` is missing, ask the person to run `./bootstrap.sh` and never run it yourself: it
 installs or upgrades mise, edits their shell profile, then runs `task install`.

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { isEntryScript } from "./entry.js";
@@ -22,52 +22,32 @@ function readPackageVersion(projectRoot: string): string {
 }
 
 function generateContent(version: string): string {
-  return `${HEADER}/** The package's semver, synced from package.json by npm version. */\nexport const VERSION: string = "${version}";\n`;
+  return `${HEADER}/** The package's semver, copied from package.json. */\nexport const VERSION: string = "${version}";\n`;
 }
 
 /**
- * Write `src/ecstatic/version.ts` from the version in `package.json`. Idempotent.
+ * Write `src/ecstatic/version.ts` from the version in `package.json`, unless the file already holds
+ * it.
+ *
+ * An up-to-date file keeps its modification time: `scripts/vitest-coverage.ts` reruns the tests when
+ * a file under `src/` is newer than the coverage report.
  *
  * @param projectRoot - Directory holding `package.json` and `src/ecstatic/`; the CLI passes
  * `process.cwd()`.
  * @throws Error when `package.json` has no string `version` field.
  * @throws SyntaxError when `package.json` is not valid JSON.
- * @throws The filesystem error itself when `package.json` cannot be read or
- * `src/ecstatic/version.ts` cannot be written, propagated as is.
+ * @throws The filesystem error itself when `package.json` or an existing `src/ecstatic/version.ts`
+ * cannot be read, or `src/ecstatic/version.ts` cannot be written, propagated as is.
  */
 export function syncVersion(projectRoot: string): void {
-  const version = readPackageVersion(projectRoot);
-  writeFileSync(join(projectRoot, VERSION_FILE), generateContent(version));
-}
-
-/**
- * Verify that `src/ecstatic/version.ts` matches `package.json`.
- *
- * @param projectRoot - Directory holding `package.json` and `src/ecstatic/`; the CLI passes
- * `process.cwd()`.
- * @throws Error naming `src/ecstatic/version.ts` and both versions when they differ, or when
- * `package.json` has no string `version` field.
- * @throws SyntaxError when `package.json` is not valid JSON.
- * @throws The filesystem error itself when `package.json` or `src/ecstatic/version.ts` cannot be
- * read (a missing file included), propagated as is.
- */
-export function checkVersion(projectRoot: string): void {
-  const packageVersion = readPackageVersion(projectRoot);
-
-  const actual = readFileSync(join(projectRoot, VERSION_FILE), "utf8");
-  if (actual !== generateContent(packageVersion)) {
-    const fileVersion = /VERSION:\s*string\s*=\s*"([^"]*)"/.exec(actual)?.[1] ?? "<unknown>";
-    throw new Error(
-      `${VERSION_FILE} has "${fileVersion}" but package.json has "${packageVersion}" — run: npx tsx ${SCRIPT_PATH}`,
-    );
+  const versionFile = join(projectRoot, VERSION_FILE);
+  const content = generateContent(readPackageVersion(projectRoot));
+  if (existsSync(versionFile) && readFileSync(versionFile, "utf8") === content) {
+    return;
   }
+  writeFileSync(versionFile, content);
 }
 
 if (isEntryScript(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.includes("--check")) {
-    checkVersion(process.cwd());
-  } else {
-    syncVersion(process.cwd());
-  }
+  syncVersion(process.cwd());
 }
