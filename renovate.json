@@ -1,44 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Keep lockFileMaintenance off: it rebuilds package-lock.json without ../repset, which drops the repset command.",
-  "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests",
-    ":semanticCommits",
-    ":semanticCommitTypeAll(build)"
-  ],
-  "timezone": "UTC",
-  "schedule": ["* 0-8 * * 1"],
-  "minimumReleaseAge": "3 days",
-  "internalChecksFilter": "strict",
-  "rangeStrategy": "update-lockfile",
-  "vulnerabilityAlerts": {
-    "enabled": false
-  },
-  "packageRules": [
-    {
-      "matchManagers": ["npm", "mise"],
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "npm packages and mise tools"
-    },
-    {
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "GitHub Actions"
-    },
-    {
-      "description": "Renovate never raises the major of a tool in mise.toml.",
-      "matchPackageNames": ["@types/node"],
-      "matchUpdateTypes": ["major"],
-      "prBodyNotes": [
-        "Before merging, set `node` in `mise.toml` to the same major and run `task update-mise-lock`."
-      ]
-    },
-    {
-      "description": "An in-range update of an override makes Renovate add the package to the lockfile as a direct dependency.",
-      "matchManagers": ["npm"],
-      "matchDepTypes": ["overrides"],
-      "rangeStrategy": "replace"
-    }
-  ]
+  "extends": ["github>jeffzi/renovate-config"]
 }
