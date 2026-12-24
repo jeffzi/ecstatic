@@ -1,0 +1,30 @@
+# Dependabot opens security fixes only: Renovate (renovate.json) opens the version updates, but it
+# cannot fix a vulnerable package that package.json does not name.
+#
+# Keep this file. Without the `repset` ignore, every npm security run fails before it looks for a
+# fix, because ../repset is outside the repository and Dependabot cannot fetch it.
+#
+# `open-pull-requests-limit: 0` turns version updates off. Security updates have their own limit.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- 3 days everywhere, as .npmrc and mise
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      - dependency-name: "repset"
+
+  - package-ecosystem: "github-actions"
+    directories: [/, /.github/actions/*]
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- 3 days everywhere, as .npmrc and mise
+    commit-message:
+      prefix: "build(deps)"
