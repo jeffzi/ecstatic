@@ -17,8 +17,8 @@ Entity, access, and batch benchmarks run against a **pre-populated world** holdi
 - `N` **tracked** entities (Position, Velocity; optional Alive declared, not enabled): targets of
   the benchmark operation
 
-Iteration benchmarks use a **bare world** (no idle background population: every entity belongs to a
-storage the benchmark iterates) to isolate iteration throughput from world-size effects.
+Iteration and in-loop benchmarks use a **bare world** (no idle background population: every entity
+belongs to a storage the benchmark iterates) to isolate the pass from world-size effects.
 
 The world builder shuffles the `tracked` ID array (Fisher-Yates) after creation, so walking
 `tracked` in order does not walk storage rows in order. Storage rows stay in insertion order. The
@@ -48,7 +48,8 @@ Tracked and Background name the two archetypes of the [pre-populated world](#wor
 Generic and Field scaling belong to the archetypes the [iteration benchmarks](iteration.md) and
 their [reference twins](reference.md) build, and appear nowhere else. `Shield` is the data-carrying
 optional of `tagArch`, which [`frame`](iteration.md#frame), its twin
-[`inlined_frame`](reference.md#inlined_frame), and the allocation gate run over.
+[`inlined_frame`](reference.md#inlined_frame), the [in-loop benchmarks](in-loop.md), and the
+allocation gate run over.
 
 | Category      | Components              | Fields                                   |
 | ------------- | ----------------------- | ---------------------------------------- |
