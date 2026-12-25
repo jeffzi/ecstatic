@@ -47,6 +47,7 @@ import {
 import { bindsNdebug, type Hazards, hazardPoints } from "./hazard.js";
 import { isNamePosition } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
+import { prepareRowCalls } from "./row-calls.js";
 import { type FoundEscape, ViewClassifier } from "./view-uses.js";
 
 /** The file a callback belongs to, and what analyzing it reads and writes. */
@@ -76,7 +77,8 @@ export function inlineCallback(call: CallExpression, op: Op): InlineCallback | u
  * Runs every query a callback summary needs, leaving its nodes unregistered until the returned
  * function is called. Callbacks prepared concurrently resolve in no fixed order; registering them
  * afterwards in source order keeps a file's node IDs the same from one run to the next. The
- * declaration files that resolving spawn targets consults are added to the site before it returns.
+ * declaration files that resolving spawn targets and the calls on the current entity consults are
+ * added to the site before it returns.
  *
  * @param scope - The callback's file, with the checker, root cache, and node table.
  * @param site - The site of the call passing `fn`, its shapes already resolved.
@@ -91,16 +93,19 @@ export async function prepareCallback(
   site: Site,
   fn: InlineCallback,
 ): Promise<() => Callback> {
-  const { table } = scope;
-  const binding = bindingOf(fn, scope.checker);
-  const [references, hazards, functionLocal, ndebugBound] = await Promise.all([
+  const { table, checker, roots } = scope;
+  const binding = bindingOf(fn, checker);
+  const [references, hazards, functionLocal, ndebugBound, rowCalls] = await Promise.all([
     classifyReferences(scope, site.shapes, fn, binding),
     hazardsOf(scope, site.shapes, fn, binding.view),
-    functionLocalUses(scope.checker, fn),
-    bindsNdebug(scope.checker, fn.parent),
+    functionLocalUses(checker, fn),
+    bindsNdebug(checker, fn.parent),
+    prepareRowCalls({ checker, roots, site, view: binding.view }, fn),
   ]);
   for (const call of directEvalCalls(fn)) references.escape(call, "eval");
-  for (const declarationFile of hazards.declarationFiles) addDeclarationFile(site, declarationFile);
+  for (const file of [...hazards.declarationFiles, ...rowCalls.declarationFiles]) {
+    addDeclarationFile(site, file);
+  }
   const { pattern } = binding;
   const paramNames = new Set(pattern === undefined ? [] : boundNames(pattern));
   const varDecls = ownVarDeclarations(fn);
@@ -117,6 +122,8 @@ export async function prepareCallback(
       .map((decl) => table.register(decl)),
     hazards: hazards.points.map((node) => table.register(node)),
     spawnTargets: hazards.spawns.map(({ target, key }) => ({ node: table.register(target), key })),
+    rowCalls: rowCalls.register(table, hazards.points),
+    despawnCalls: rowCalls.despawnCalls,
     params: binding.params,
     firstParam: binding.firstParam,
     async: (fn.modifierFlags & ModifierFlags.Async) !== 0,

@@ -1,4 +1,9 @@
-import { type CallExpression, getTouchingPropertyName, type SourceFile } from "typescript/ast";
+import {
+  type CallExpression,
+  getTouchingPropertyName,
+  type Node,
+  type SourceFile,
+} from "typescript/ast";
 import { isCallExpression, isIdentifier } from "typescript/ast/is";
 
 import {
@@ -195,6 +200,7 @@ function loopCallIn(file: SourceFile, from: number): CallExpression {
 export class CallbackProject {
   readonly #loose: readonly string[];
   readonly #viewed: readonly string[];
+  readonly #extra: Readonly<Record<string, string>>;
   readonly #roots = new PackageRoots();
   #root = "";
   #session: Session | undefined;
@@ -205,10 +211,16 @@ export class CallbackProject {
    *
    * @param loose - The case sources written after {@link LOOSE_HEADER}, in the loose case files.
    * @param viewed - The case sources written after {@link VIEW_PRELUDE}, in the view case files.
+   * @param extra - Other files the cases import, keyed by slash-separated path.
    */
-  constructor(loose: readonly string[], viewed: readonly string[]) {
+  constructor(
+    loose: readonly string[],
+    viewed: readonly string[],
+    extra: Readonly<Record<string, string>> = {},
+  ) {
     this.#loose = loose;
     this.#viewed = viewed;
+    this.#extra = extra;
   }
 
   /** The project directory. */
@@ -221,6 +233,7 @@ export class CallbackProject {
     const { root, session, view } = await openProject(
       runtimeProject({
         ...SHARED_ARCHETYPE_FILES,
+        ...this.#extra,
         ...caseFiles("app/case/loose", this.#loose, LOOSE_HEADER),
         ...caseFiles("app/case/view", this.#viewed, VIEW_PRELUDE),
       }),
@@ -316,9 +329,20 @@ export function markOffset(located: Located, mark: string, nth = 0): number {
   return caseOccurrence(located, mark, nth).offset;
 }
 
-/** The start offset of the node `id` names in `table`. */
-export function nodeOffset(table: NodeTable, id: NodeID): number {
+/** The node `id` names in `table`. */
+function registered(table: NodeTable, id: NodeID): Node {
   const node = table.node(id);
   if (node === undefined) throw new Error(`node ${id} is not registered`);
-  return node.getStart();
+  return node;
+}
+
+/** The start offset of the node `id` names in `table`. */
+export function nodeOffset(table: NodeTable, id: NodeID): number {
+  return registered(table, id).getStart();
+}
+
+/** The source text of the node `id` names in `table`, a node of the file of `located`. */
+export function nodeText({ file }: Located, table: NodeTable, id: NodeID): string {
+  const node = registered(table, id);
+  return file.text.slice(node.getStart(), node.end);
 }

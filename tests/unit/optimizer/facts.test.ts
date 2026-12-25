@@ -216,6 +216,11 @@ const REASON_ROWS: readonly ReasonInfo[] = [
     category: "silent",
     text: "the call form has no rewrite in this version",
   },
+  {
+    id: "ELISION_UNSAFE",
+    category: "silent",
+    text: "the current entity can have left the loop's row by the time the call runs",
+  },
 ];
 
 describe("reason catalog", () => {

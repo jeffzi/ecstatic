@@ -1,6 +1,7 @@
 import {
   type BinaryExpression,
   type BindingElement,
+  type CallExpression,
   type ElementAccessExpression,
   type Identifier,
   type Node,
@@ -9,6 +10,7 @@ import {
 } from "typescript/ast";
 import {
   isArrayLiteralExpression,
+  isArrowFunction,
   isAssignmentOperator,
   isBinaryExpression,
   isBindingElement,
@@ -16,6 +18,7 @@ import {
   isCallExpression,
   isConditionalExpression,
   isDoStatement,
+  isExpressionStatement,
   isForInStatement,
   isForOfStatement,
   isForStatement,
@@ -40,6 +43,7 @@ import {
 } from "typescript/ast/is";
 
 import { type Checker, type CheckerSymbol, resolveSymbol } from "../compiler.js";
+import type { StmtContext } from "../facts.js";
 import { declarationKind, outermostErased, outermostParens } from "../syntax.js";
 
 /**
@@ -318,4 +322,17 @@ export function destructuredPattern(expr: Node): ObjectBindingPattern | undefine
 export function blockScope(list: Node): "let" | "const" | undefined {
   const kind = declarationKind(list);
   return kind === "let" || kind === "const" ? kind : undefined;
+}
+
+/**
+ * Classifies where a call sits relative to the statement holding it.
+ *
+ * @param call - The call.
+ * @returns The call's statement context.
+ */
+export function statementContext(call: CallExpression): StmtContext {
+  const { parent } = call;
+  if (isExpressionStatement(parent)) return "expression-statement";
+  if (isArrowFunction(parent) && parent.body === call) return "arrow-body";
+  return "other-expression";
 }

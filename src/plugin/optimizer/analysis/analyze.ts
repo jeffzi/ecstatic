@@ -1,10 +1,5 @@
 import type { CallExpression, Expression, Node, SourceFile } from "typescript/ast";
-import {
-  isArrayLiteralExpression,
-  isArrowFunction,
-  isCallExpression,
-  isExpressionStatement,
-} from "typescript/ast/is";
+import { isArrayLiteralExpression, isCallExpression } from "typescript/ast/is";
 
 import { type Checker, sourceFileName } from "../compiler.js";
 import {
@@ -15,13 +10,13 @@ import {
   type NodeID,
   type Reason,
   type Site,
-  type StmtContext,
 } from "../facts.js";
 import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
 import { type FilterReading, readFilter } from "./filter.js";
+import { statementContext } from "./roles.js";
 import { type PackageRoots, type Recognized, recognize } from "./roots.js";
 import { resolveShapes, type ShapeResolution } from "./shape.js";
 
@@ -259,17 +254,4 @@ function finish(prepared: PreparedSite): Site {
   const filter = prepared.registerFilter?.();
   const callback = prepared.registerCallback?.();
   return { ...prepared.site, filter, callback, nested: prepared.nested.map(finish) };
-}
-
-/**
- * Classifies where a call sits relative to the statement holding it.
- *
- * @param call - The call.
- * @returns The call's statement context.
- */
-function statementContext(call: CallExpression): StmtContext {
-  const { parent } = call;
-  if (isExpressionStatement(parent)) return "expression-statement";
-  if (isArrowFunction(parent) && parent.body === call) return "arrow-body";
-  return "other-expression";
 }

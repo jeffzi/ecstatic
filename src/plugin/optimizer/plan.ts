@@ -6,7 +6,10 @@
 import {
   type ArchShape,
   type Callback,
+  type Component,
+  componentField,
   type EscapeKind,
+  type Field,
   type FilterElement,
   type FilterForm,
   iterates,
@@ -15,6 +18,9 @@ import {
   type Position,
   type Reason,
   type Return,
+  type RowCall,
+  type RowForm,
+  shapeComponent,
   type Site,
   type SpawnTarget,
   type ViewEscape,
@@ -82,6 +88,17 @@ export interface RuntimePlannedFilter {
 /** The filter of an inlined `each` call: folded at build time, or resolved at runtime. */
 export type PlannedFilter = FoldedPlannedFilter | RuntimePlannedFilter;
 
+/** A call on the loop's current entity that an inlined loop makes on its row index instead. */
+export interface PlannedRowCall {
+  readonly call: RowCall;
+  /**
+   * The columns a `get` or `set` reads or writes: one for the field form, and one per entry, in
+   * entry order, for the record form. A relation's `target` is a number column. Empty for every
+   * other op.
+   */
+  readonly fields: readonly Field[];
+}
+
 /** An `each` call site whose runtime call becomes an inlined loop over its one storage's columns. */
 export interface EachInlining {
   /** The storage's archetype shape, which the loop is compiled against. */
@@ -102,12 +119,17 @@ export interface EachInlining {
   readonly spawnTargets: readonly SpawnTarget[];
   /** The call's filter; absent on a call without a filter argument. */
   readonly filter?: PlannedFilter;
+  /** The in-loop calls to rewrite, in source order; absent when there is none. */
+  readonly rowCalls?: readonly PlannedRowCall[];
   readonly pos: Position;
   readonly call: NodeID;
   readonly mode: Mode;
 }
 
-/** The plan of one file: the sites that keep their runtime call, and the sites that are rewritten. */
+/**
+ * The plan of one file: the sites that keep their runtime call, and the `each` sites that are
+ * rewritten, each with the in-loop calls rewritten along with it.
+ */
 export interface PlanResult {
   readonly bails: readonly Bail[];
   readonly rewrites: readonly EachInlining[];
@@ -127,6 +149,40 @@ const ESCAPE_USES: { readonly [K in Exclude<EscapeKind, "target">]: string } = {
   "boolean-arithmetic": "arithmetic on a boolean field",
   eval: "a direct eval",
 };
+
+/** What the rewrite of a {@link RowCall} depends on beside its form: the op, its arguments, and the shape. */
+type RowVariant =
+  | "has"
+  | "has-array"
+  | "has-any"
+  | "enable"
+  | "enable-values"
+  | "disable"
+  | "get-required"
+  | "get-optional"
+  | "set-required"
+  | "set-optional"
+  | "set-record"
+  | "despawn";
+
+/** Whether the rewrite of each variant ships, per form: one ships only when it beats its runtime call. */
+const SHIPPED: { readonly [V in RowVariant]: { readonly [F in RowForm]: boolean } } = {
+  has: { storage: true, world: true },
+  "has-array": { storage: true, world: true },
+  "has-any": { storage: true, world: true },
+  enable: { storage: true, world: true },
+  "enable-values": { storage: true, world: true },
+  disable: { storage: true, world: true },
+  "get-required": { storage: true, world: true },
+  "get-optional": { storage: true, world: true },
+  "set-required": { storage: true, world: true },
+  "set-optional": { storage: true, world: true },
+  "set-record": { storage: true, world: true },
+  despawn: { storage: true, world: true },
+};
+
+/** The column holding the target of a relation, which {@link Component.fields} leaves out. */
+const TARGET_FIELD: Field = { name: "target", kind: "number" };
 
 /** The outcome of a site that keeps its runtime call, before its call and position are attached. */
 interface Verdict {
@@ -224,6 +280,118 @@ function filterKeepsCall(site: Site): boolean {
   return filter?.kind === "non-literal" && filter.form === "unsupported";
 }
 
+/** The rewrite a row call has on a shape: its variant, and the columns it reads or writes. */
+interface RowRewrite {
+  readonly variant: RowVariant;
+  readonly fields: readonly Field[];
+}
+
+/**
+ * @param shape - Shape whose optional components are searched.
+ * @param name - Component name.
+ * @returns The optional component, or `undefined` when the shape requires or lacks it.
+ */
+function optionalComponent(shape: ArchShape, name: string): Component | undefined {
+  return shape.optional.find((component) => component.name === name);
+}
+
+/**
+ * The rewrite of a `get` or `set`. The runtime rejects a `set` of a relation's `target`, so only a
+ * `get` has a column for it.
+ *
+ * @param call - Call to rewrite.
+ * @param shape - Shape of the iterated storage.
+ * @returns The rewrite, or `undefined` when the shape lacks the component or a field the call names.
+ */
+function accessRewrite(
+  call: Extract<RowCall, { op: "get" | "set" }>,
+  shape: ArchShape,
+): RowRewrite | undefined {
+  const record = "entries" in call;
+  const owner = record ? call.component : call.field.component;
+  const component = shapeComponent(shape, owner.name);
+  if (component === undefined) return undefined;
+  const fields: Field[] = [];
+  for (const { name } of record ? call.entries : [call.field]) {
+    const readsTarget = call.op === "get" && component.relation && name === TARGET_FIELD.name;
+    const field = readsTarget ? TARGET_FIELD : componentField(component, name);
+    if (field === undefined) return undefined;
+    fields.push(field);
+  }
+  if (record) return { variant: "set-record", fields };
+  const presence = shape.optional.includes(component) ? "optional" : "required";
+  return { variant: `${call.op}-${presence}`, fields };
+}
+
+/**
+ * The rewrite a row call has on the iterated shape, whether or not it is safe where the call runs.
+ * The runtime throws for a presence op on a component that is not optional, and for an `enable` or
+ * `disable` of a relation, so those have none.
+ *
+ * @param call - Call to rewrite.
+ * @param shape - Shape of the iterated storage.
+ * @returns The rewrite, or `undefined` when the operands have none on the shape.
+ */
+function rowRewrite(call: RowCall, shape: ArchShape): RowRewrite | undefined {
+  switch (call.op) {
+    case "has":
+    case "hasAny": {
+      const optional = call.components.every(
+        ({ name }) => optionalComponent(shape, name) !== undefined,
+      );
+      if (!optional) return undefined;
+      if (call.op === "hasAny") return { variant: "has-any", fields: [] };
+      return { variant: call.argument === "array" ? "has-array" : "has", fields: [] };
+    }
+    case "enable":
+    case "disable": {
+      const component = optionalComponent(shape, call.component.name);
+      if (component === undefined || component.relation) return undefined;
+      const withValues = call.op === "enable" && call.values !== undefined;
+      return { variant: withValues ? "enable-values" : call.op, fields: [] };
+    }
+    case "get":
+    case "set":
+      return accessRewrite(call, shape);
+    default:
+      return { variant: call.op, fields: [] };
+  }
+}
+
+/**
+ * The columns of a row call whose rewrite the plan allows, safety aside.
+ *
+ * @param call - Call to rewrite.
+ * @param shape - Shape of the iterated storage.
+ * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
+ *   call whatever the callback does: the shape or operands have no rewrite, the rewrite does not
+ *   ship, or its debug check would read a declaration of the file in place of the global `NDEBUG`.
+ */
+function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | undefined {
+  if (call.ndebugBound) return undefined;
+  const rewrite = rowRewrite(call, shape);
+  if (rewrite === undefined || !SHIPPED[rewrite.variant][call.form]) return undefined;
+  return rewrite.fields;
+}
+
+/**
+ * Whether the current entity is still in the loop's row when a row call runs. A nested function can
+ * be stored and run after the pass, when the row holds another entity. Elsewhere only code that
+ * removes entities, or a hazard point, which can run such code, empties the row; a `despawn` may be
+ * that one removal itself.
+ *
+ * @param call - Call to check.
+ * @param callback - The callback that reports the call.
+ * @returns Whether the call can act on the row index.
+ */
+function entityInRow(call: RowCall, callback: Callback): boolean {
+  if (call.nested) return false;
+  if (call.op === "despawn") {
+    return callback.despawnCalls === 1 && !call.repeats && !call.hazardBefore;
+  }
+  return callback.despawnCalls === 0 && callback.hazards.length === 0;
+}
+
 class Planner {
   readonly bails: Bail[] = [];
   readonly rewrites: EachInlining[] = [];
@@ -248,7 +416,8 @@ class Planner {
   }
 
   /**
-   * Plans the sites nested in one site, then decides the site itself.
+   * Plans the sites nested in one site, then decides the site itself, and with an inlined one the
+   * in-loop calls its callback reports.
    *
    * @param site - Site to plan.
    * @returns The site's inlining when it is eligible, and otherwise its bail: an `INTERNAL` one
@@ -259,10 +428,40 @@ class Planner {
     try {
       this.appendSites(site.nested);
       const verdict = this.#verdict(site);
-      return "reason" in verdict ? { ...placement, ...verdict } : eachInlining(site, verdict);
+      if ("reason" in verdict) return { ...placement, ...verdict };
+      const inlining = eachInlining(site, verdict);
+      const rowCalls = this.#settleRowCalls(verdict, inlining.shape);
+      return rowCalls.length > 0 ? { ...inlining, rowCalls } : inlining;
     } catch (error) {
       return { ...placement, reason: "INTERNAL", detail: thrownMessage(error) };
     }
+  }
+
+  /**
+   * Settles the bails of the in-loop calls an inlined callback reports, which were planned with the
+   * sites nested in it: a call to rewrite loses its bail, and one that is unsafe there has its
+   * reason replaced by `ELISION_UNSAFE`. Every other bail stays, a call's `INTERNAL` one included.
+   *
+   * @param callback - Callback of the inlined `each`.
+   * @param shape - Shape its loop is compiled against.
+   * @returns The calls to rewrite, in source order.
+   */
+  #settleRowCalls(callback: Callback, shape: ArchShape): PlannedRowCall[] {
+    const planned: PlannedRowCall[] = [];
+    for (const call of callback.rowCalls) {
+      const index = this.bails.findLastIndex((bail) => bail.call === call.node);
+      const bail = this.bails[index];
+      if (bail?.reason !== "NOT_STATEMENT" && bail?.reason !== "OP_NOT_REWRITTEN") continue;
+      const fields = rowCallFields(call, shape);
+      if (fields === undefined) continue;
+      if (entityInRow(call, callback)) {
+        this.bails.splice(index, 1);
+        planned.push({ call, fields });
+      } else {
+        this.bails[index] = { ...bail, reason: "ELISION_UNSAFE" };
+      }
+    }
+    return planned;
   }
 
   /**
@@ -337,7 +536,7 @@ class Planner {
 
 /**
  * Decides the sites of one file, nested sites included: an eligible `each` site gets an inlining,
- * every other site a bail.
+ * an in-loop call that inlining rewrites is listed in it, and every other site gets a bail.
  *
  * An enclosing site is decided only once every site inside its callback is, because whether a
  * reference to its view from a nested callback escapes depends on whether that callback is inlined.
