@@ -620,6 +620,12 @@ describe("EmitFile", () => {
           body: "spawnMany(pick(), 2);",
           rows: 6,
         },
+        {
+          name: "a spawnMany past capacity before the body's own NDEBUG",
+          helper: "",
+          body: "spawnMany(lie, 20); const NDEBUG = false;",
+          rows: 42,
+        },
       ])(
         "compiles $name realloc-safe, unguarded, and returns what the runtime returns",
         async ({ helper, body, rows }) => {

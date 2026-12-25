@@ -739,10 +739,19 @@ const NDEBUG = false;
 ecs.each(s, (e) => {});
 `;
 
+/** A module beside the script: the compiler resolves its `NDEBUG` to the script's declaration. */
+const NEIGHBOR_SOURCE = `import { each } from "../src/ecstatic/index.js";
+declare const storage: any;
+each(storage, (e) => {});
+`;
+
 describe("a script file's top-level NDEBUG", () => {
-  it(
-    "records NDEBUG as declared in scope at the call",
-    async () => {
+  it.each([
+    { name: "as declared in scope at the script's call", path: "app/script.ts", bound: true },
+    { name: "as the global at another file's call", path: "app/neighbor.ts", bound: false },
+  ])(
+    "records NDEBUG $name",
+    async ({ path, bound }) => {
       const config: { compilerOptions: Record<string, unknown> } = JSON.parse(RUNTIME_TSCONFIG);
       const opened = await openProject(
         runtimeProject({
@@ -756,14 +765,15 @@ describe("a script file's top-level NDEBUG", () => {
             },
           }),
           "app/script.ts": SCRIPT_SOURCE,
+          "app/neighbor.ts": NEIGHBOR_SOURCE,
         }),
       );
       try {
-        const file = await opened.view.sourceFile(projectPath(opened.root, "app/script.ts"));
+        const file = await opened.view.sourceFile(projectPath(opened.root, path));
 
         const { sites } = await analyze(opened.view.checker, file, new PackageRoots());
 
-        expect(sites.map((site) => site.callback?.ndebugBound)).toStrictEqual([true]);
+        expect(sites.map((site) => site.callback?.ndebugBound)).toStrictEqual([bound]);
       } finally {
         await opened.session.close();
       }

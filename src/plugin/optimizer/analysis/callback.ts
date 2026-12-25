@@ -3,7 +3,6 @@ import {
   type Identifier,
   ModifierFlags,
   type Node,
-  NodeFlags,
   type ObjectBindingPattern,
   type ParameterDeclaration,
   type SourceFile,
@@ -18,15 +17,7 @@ import {
   isVariableDeclaration,
 } from "typescript/ast/is";
 
-import {
-  type Checker,
-  type CheckerSymbol,
-  declarationsOf,
-  isGlobalValue,
-  nodeFileName,
-  resolveSymbol,
-  resolveValueAt,
-} from "../compiler.js";
+import { type Checker, type CheckerSymbol, isGlobalValue, resolveSymbol } from "../compiler.js";
 import {
   addDeclarationFile,
   type ArchShape,
@@ -53,7 +44,7 @@ import {
   ownReturns,
   ownVarDeclarations,
 } from "./function-local.js";
-import { type Hazards, hazardPoints } from "./hazard.js";
+import { bindsNdebug, type Hazards, hazardPoints } from "./hazard.js";
 import { isNamePosition } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
 import { type FoundEscape, ViewClassifier } from "./view-uses.js";
@@ -132,27 +123,6 @@ export async function prepareCallback(
     generator: fn.asteriskToken !== undefined,
     ndebugBound,
   });
-}
-
-/**
- * Whether `NDEBUG` read at `call` resolves to a binding of the file rather than the global. Any
- * non-ambient declaration of the file counts, whatever the symbol merges it with: an ambient one
- * emits no binding, and one in another file is outside the module at run time, even when a script
- * file's top-level declaration makes the compiler treat it as a global.
- *
- * @param checker - Checker of the program holding `call`.
- * @param call - The iteration call, where the inlined loop's shape guard would read `NDEBUG`.
- * @returns Whether a binding of the file captures `NDEBUG` at `call`.
- * @throws When a declaration's source file is no longer available, or the compiler process has
- *   exited.
- */
-async function bindsNdebug(checker: Checker, call: Node): Promise<boolean> {
-  const file = nodeFileName(call);
-  const declarations = await declarationsOf(await resolveValueAt(checker, call, "NDEBUG"));
-  return declarations.some(
-    (declaration) =>
-      (declaration.flags & NodeFlags.Ambient) === 0 && nodeFileName(declaration) === file,
-  );
 }
 
 /** What a callback's parameters bind. */
