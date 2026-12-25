@@ -302,6 +302,25 @@ export function despawn(storageOrWorld: Storage | WorldState, id: EntityId): voi
   despawnEntity(storage, index);
 }
 
+/**
+ * Despawn the entity whose id a dense row's slot holds, as `despawn` of that id would.
+ *
+ * Exported for the code generated for an inlined pass. Such a pass reads the row count once, so
+ * after a despawn inside the loop it can reach a row past the current count. The slot there still
+ * holds the id it had: when that entity has since moved to another row, it is removed from that
+ * row, and when it is dead, nothing happens.
+ *
+ * @param storage - Storage owning the row; the last row moves into the gap the entity leaves.
+ * @param row - Dense row that holds an entity or held one earlier; may be at or past `storage.n`.
+ */
+export function despawnRow(storage: Storage, row: number): void {
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- row held an entity, so row < entities.length
+  const id = storage.entities[row]!;
+  const index = entityIndex(id);
+  if (storage.generation[index] !== id) return;
+  despawnEntity(storage, index);
+}
+
 function isStorage(obj: unknown): obj is Storage {
   return (
     obj !== null &&
