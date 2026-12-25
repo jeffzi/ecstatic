@@ -19,6 +19,7 @@ import {
   type VariableDeclaration,
 } from "typescript/ast";
 import {
+  createArrayLiteralExpression,
   createBinaryExpression,
   createCallExpression,
   createConditionalExpression,
@@ -26,7 +27,9 @@ import {
   createIdentifier,
   createKeywordExpression,
   createNumericLiteral,
+  createObjectLiteralExpression,
   createParenthesizedExpression,
+  createPrefixUnaryExpression,
   createPropertyAccessExpression,
   createPropertyAssignment,
   createStringLiteral,
@@ -167,6 +170,44 @@ export function propertyAssignment(key: PropertyName, value: Expression): Object
 }
 
 /**
+ * An array literal.
+ *
+ * @param elements - Its elements.
+ * @returns `[...elements]`.
+ */
+export function arrayLiteral(elements: readonly Expression[]): Expression {
+  return createArrayLiteralExpression(elements, false);
+}
+
+/**
+ * An object literal.
+ *
+ * @param entries - The name and value of each property, in order.
+ * @returns `{ name: value, ... }`, a name that is no identifier spelled as a string.
+ */
+export function recordLiteral(
+  entries: readonly (readonly [name: string, value: Expression])[],
+): Expression {
+  return createObjectLiteralExpression(
+    entries.map(([name, value]) =>
+      propertyAssignment(IDENTIFIER_NAME.test(name) ? createIdentifier(name) : string(name), value),
+    ),
+    false,
+  );
+}
+
+/**
+ * A plain, non-optional call.
+ *
+ * @param callee - The function called.
+ * @param args - The arguments.
+ * @returns `callee(...args)`.
+ */
+export function call(callee: Expression, args: readonly Expression[]): Expression {
+  return createCallExpression(callee, undefined, undefined, args, NodeFlags.None);
+}
+
+/**
  * A call of a member of the internal entry's namespace import.
  *
  * @param namespace - The name of the namespace import.
@@ -179,26 +220,28 @@ export function namespaceCall(
   name: string,
   args: readonly Expression[],
 ): Expression {
-  return createCallExpression(
-    member(createIdentifier(namespace), name),
-    undefined,
-    undefined,
-    args,
-    NodeFlags.None,
-  );
+  return call(member(createIdentifier(namespace), name), args);
 }
 
 /**
- * A check that runs only where the runtime's `DEBUG` holds. The gate is a parenthesized copy of
- * the runtime's `DEBUG` initializer, which reads no binding of the file, so the check runs even
- * before the module's body has.
+ * A copy of the runtime's `DEBUG` initializer. It reads no binding of the file, so it can be
+ * evaluated even before the module's body has run.
  *
  * @param debug - The runtime's `DEBUG` initializer.
- * @param check - The check.
- * @returns `(<DEBUG initializer>) && check`.
+ * @returns `(<DEBUG initializer>)`.
  */
-export function debugGated(debug: Expression, check: Expression): Expression {
-  const gate = parenthesized(getSynthesizedDeepClone(debug));
+export function debugGate(debug: Expression): Expression {
+  return parenthesized(getSynthesizedDeepClone(debug));
+}
+
+/**
+ * A check that runs only where the runtime's `DEBUG` holds.
+ *
+ * @param gate - A {@link debugGate}, or a local of the loop holding one.
+ * @param check - The check.
+ * @returns `gate && check`.
+ */
+export function debugGated(gate: Expression, check: Expression): Expression {
   return binary(gate, SyntaxKind.AmpersandAmpersandToken, check);
 }
 
@@ -245,6 +288,26 @@ export function assignTo(target: Expression, value: Expression): Expression {
  */
 export function decode(element: Expression): Expression {
   return parenthesized(binary(element, SyntaxKind.ExclamationEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A test that a number is 0.
+ *
+ * @param value - The number.
+ * @returns `(value === 0)`.
+ */
+export function isZero(value: Expression): Expression {
+  return parenthesized(binary(value, SyntaxKind.EqualsEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A negation.
+ *
+ * @param operand - What is negated.
+ * @returns `!operand`.
+ */
+export function negate(operand: Expression): Expression {
+  return createPrefixUnaryExpression(SyntaxKind.ExclamationToken, operand);
 }
 
 /**

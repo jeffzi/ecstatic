@@ -1,0 +1,122 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site;
+// rewrite-applies: row-has
+// rewrite-applies: row-has-array
+// rewrite-applies: row-has-any
+// rewrite-applies: row-enable
+// rewrite-applies: row-enable-values
+// rewrite-applies: row-disable
+// rewrite-applies: row-get-required
+// rewrite-applies: row-get-optional
+// rewrite-applies: row-set-required
+// rewrite-applies: row-set-optional
+// rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  enable,
+  get,
+  has,
+  hasAny,
+  register,
+  relation,
+  set,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("RoostSpot", { x: 0, y: 0, lit: false });
+const Nest = component("RoostNest", { eggs: 0, warm: false });
+const Song = component("RoostSong");
+const Mate = relation("RoostMate");
+
+/** Calls every op but despawn on the current entity through the world of the storage the loop iterates. */
+export function scenario(): unknown {
+  const world = createWorld();
+  const anchor = spawn(register(world, archetype([Song])));
+  const storage = register(world, archetype([Spot, Mate], [Nest, Song]));
+  const target = { target: anchor };
+  const ids = [
+    spawn(storage, { RoostSpot: { x: 1 }, RoostMate: target, RoostNest: { eggs: 3, warm: true } }),
+    spawn(storage, { RoostSpot: { x: 2, lit: true }, RoostMate: target, RoostSong: true }),
+    spawn(storage, { RoostSpot: { x: 3 }, RoostMate: target }),
+  ];
+  let trace = "";
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:RoostSpot{3:lit=b,1:x=n,1:y=n}r9:RoostMate{}|c9:RoostNest{4:eggs=n,4:warm=b}c9:RoostSong{}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const RoostMateRecord = storage_1.RoostMate;
+          const targetColumn = RoostMateRecord.target, entities = storage_1.entities, mask = storage_1.mask;
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_1, component_1, world_2, component_2, component_3, world_3, component_4, component_5, world_4, component_6;
+          for (let i = n - 1; i >= 0; i--) {
+              trace += `${(world_1 = world, component_1 = Nest, (world_1 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "RoostNest", component_1)) ? has(world_1, entities[i], component_1) : ((mask[i] & 1) !== 0)))},${(world_2 = world, component_2 = Nest, component_3 = Song, (world_2 !== storage_1.world || (debug && (!ecstatic_internal.isStorageComponent(storage_1, "RoostNest", component_2) || !ecstatic_internal.isStorageComponent(storage_1, "RoostSong", component_3))) ? has(world_2, entities[i], [component_2, component_3]) : ((~mask[i] & 3) === 0)))},`;
+              trace += `${(world_3 = world, component_4 = Nest, component_5 = Song, (world_3 !== storage_1.world || (debug && (!ecstatic_internal.isStorageComponent(storage_1, "RoostNest", component_4) || !ecstatic_internal.isStorageComponent(storage_1, "RoostSong", component_5))) ? hasAny(world_3, entities[i], [component_4, component_5]) : ((mask[i] & 3) !== 0)))},${(world_4 = world, component_6 = Mate, (world_4 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "RoostMate", component_6)) ? get(world_4, entities[i], component_6.target) : targetColumn[i])) === anchor};`;
+          }
+      }
+  }
+
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:RoostSpot{3:lit=b,1:x=n,1:y=n}r9:RoostMate{}|c9:RoostNest{4:eggs=n,4:warm=b}c9:RoostSong{}");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          const RoostSpotRecord = storage_2.RoostSpot, RoostNestRecord = storage_2.RoostNest;
+          const xColumn = RoostSpotRecord.x, yColumn = RoostSpotRecord.y, litColumn = RoostSpotRecord.lit, eggsColumn = RoostNestRecord.eggs, warmColumn = RoostNestRecord.warm, entities_1 = storage_2.entities, mask_1 = storage_2.mask;
+          const RoostSongComponent = storage_2.componentByName.get("RoostSong"), RoostNestComponent = storage_2.componentByName.get("RoostNest");
+          const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_5, component_7, world_6, component_8, values, world_7, component_9, value, world_8, component_10, world_9, component_11, value_1, world_10, component_12, world_11, component_13, value_2, world_12, component_14, world_13, component_15, value_3, world_14, component_16, world_15, component_17, value_4, value_5, world_16, component_18;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              (world_5 = world, component_7 = Song, (world_5 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSong", component_7)) ? enable(world_5, entities_1[i_1], component_7) : ecstatic_internal.enableOne(storage_2, i_1, RoostSongComponent)));
+              (world_6 = world, component_8 = Nest, values = { warm: true }, (world_6 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostNest", component_8)) ? enable(world_6, entities_1[i_1], component_8, values) : ecstatic_internal.enableOne(storage_2, i_1, RoostNestComponent, values)));
+              (world_7 = world, component_9 = Spot, value = (world_8 = world, component_10 = Spot, (world_8 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSpot", component_10)) ? get(world_8, entities_1[i_1], component_10.x) : xColumn[i_1])) * 10, (world_7 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSpot", component_9)) ? set(world_7, entities_1[i_1], component_9.x, value) : xColumn[i_1] = value));
+              (world_9 = world, component_11 = Spot, value_1 = !(world_10 = world, component_12 = Spot, (world_10 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSpot", component_12)) ? get(world_10, entities_1[i_1], component_12.lit) : (litColumn[i_1] !== 0))), (world_9 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSpot", component_11)) ? set(world_9, entities_1[i_1], component_11.lit, value_1) : litColumn[i_1] = (value_1 === true ? 1 : 0)));
+              (world_11 = world, component_13 = Nest, value_2 = (world_12 = world, component_14 = Nest, (world_12 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostNest", component_14)) ? get(world_12, entities_1[i_1], component_14.eggs) : (debug_1 && ((mask_1[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RoostNest") : eggsColumn[i_1]))) + 1, (world_11 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostNest", component_13)) ? set(world_11, entities_1[i_1], component_13.eggs, value_2) : (debug_1 && ((mask_1[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RoostNest") : eggsColumn[i_1] = value_2)));
+              (world_13 = world, component_15 = Nest, value_3 = !(world_14 = world, component_16 = Nest, (world_14 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostNest", component_16)) ? get(world_14, entities_1[i_1], component_16.warm) : (debug_1 && ((mask_1[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RoostNest") : (warmColumn[i_1] !== 0)))), (world_13 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostNest", component_15)) ? set(world_13, entities_1[i_1], component_15.warm, value_3) : (debug_1 && ((mask_1[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RoostNest") : warmColumn[i_1] = (value_3 === true ? 1 : 0))));
+              (world_15 = world, component_17 = Spot, value_4 = xColumn[i_1], value_5 = yColumn[i_1], (world_15 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSpot", component_17)) ? set(world_15, entities_1[i_1], component_17, { y: value_4, x: value_5 }) : (yColumn[i_1] = value_4, xColumn[i_1] = value_5)));
+              (world_16 = world, component_18 = Song, (world_16 !== storage_2.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "RoostSong", component_18)) ? disable(world_16, entities_1[i_1], component_18) : ecstatic_internal.disableOne(storage_2, i_1, RoostSongComponent)));
+          }
+      }
+  }
+
+  let singing = 0;
+  {
+      const storage_3 = storage;
+      const element = Song;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:RoostSpot{3:lit=b,1:x=n,1:y=n}r9:RoostMate{}|c9:RoostNest{4:eggs=n,4:warm=b}c9:RoostSong{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, true);
+      site ??= { s: void 0, m: void 0 };
+      let matcher = site.m;
+      if (site.s !== storage_3) {
+          matcher = ecstatic_internal.matcherFor(storage_3, 2, 0, 0);
+          site.s = storage_3;
+          site.m = matcher;
+      }
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const matched = matcher.matched;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              if (matched[i_2] !== 0) {
+                  singing += 1;
+              }
+          }
+      }
+  }
+
+  return {
+    trace,
+    singing,
+    spots: ids.map((id) => [
+      get(storage, id, Spot.x),
+      get(storage, id, Spot.y),
+      get(storage, id, Spot.lit),
+    ]),
+    nests: ids.map((id) => [get(storage, id, Nest.eggs), get(storage, id, Nest.warm)]),
+  };
+}

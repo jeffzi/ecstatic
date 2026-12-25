@@ -275,6 +275,13 @@ export interface Callback {
    * reads the global `NDEBUG`.
    */
   readonly spawnTargets: readonly SpawnTarget[];
+  /** In source order, the calls on the loop's current entity, those in nested functions included. */
+  readonly rowCalls: readonly RowCall[];
+  /**
+   * How many `despawn`, `despawnMany`, and `destroyWorld` calls the callback holds, whatever they
+   * remove, nested functions included, and whichever installed copy of the package they come from.
+   */
+  readonly despawnCalls: number;
   /** Declared parameters; a TypeScript `this` parameter is a type annotation and is not counted. */
   readonly params: number;
   readonly firstParam: ParamForm;
@@ -415,6 +422,110 @@ export interface SpawnTarget {
   /** The {@link shapeKey} of the shape the target's static type claims. */
   readonly key: string;
 }
+
+/** A component argument whose static type pins one component. */
+export interface RowComponent {
+  /** The argument, or the array element, naming the component. */
+  readonly node: NodeID;
+  readonly name: string;
+}
+
+/** A field argument written `C.f`, where the static type of `C` pins one component. */
+export interface RowField {
+  /** The access `C.f`. */
+  readonly node: NodeID;
+  /** The component `C`. */
+  readonly component: RowComponent;
+  readonly name: string;
+}
+
+/** One property of a record literal `set` writes. */
+export interface RowEntry {
+  /** The key. A literal can write one key more than once, and its last value is the one kept. */
+  readonly name: string;
+  /** The value; for a shorthand property, the identifier that is both key and value. */
+  readonly value: NodeID;
+}
+
+/** A presence test of one component, or of a non-empty array literal of them, in source order. */
+interface PresenceOperands {
+  readonly op: "has" | "hasAny";
+  /** `component` lists exactly one component; `hasAny` only takes an `array`. */
+  readonly argument: "component" | "array";
+  readonly components: readonly RowComponent[];
+}
+
+/** An `enable` of a single component; the record form is not reported. */
+interface EnableOperands {
+  readonly op: "enable";
+  readonly component: RowComponent;
+  /** The values argument, whatever its form; undefined when the call passes none. */
+  readonly values: NodeID | undefined;
+}
+
+/** A `disable` of a single component; the array form is not reported. */
+interface DisableOperands {
+  readonly op: "disable";
+  readonly component: RowComponent;
+}
+
+interface GetOperands {
+  readonly op: "get";
+  readonly field: RowField;
+}
+
+interface SetFieldOperands {
+  readonly op: "set";
+  readonly argument: "field";
+  readonly field: RowField;
+  readonly value: NodeID;
+}
+
+/** A `set` of a record literal whose every key is a plain property name other than `__proto__`. */
+interface SetRecordOperands {
+  readonly op: "set";
+  readonly argument: "record";
+  readonly component: RowComponent;
+  /** In source order; empty for an empty record. */
+  readonly entries: readonly RowEntry[];
+}
+
+/** The op of a {@link RowCall} and the arguments it takes after the entity. */
+export type RowOperands =
+  | PresenceOperands
+  | EnableOperands
+  | DisableOperands
+  | GetOperands
+  | SetFieldOperands
+  | SetRecordOperands;
+
+/**
+ * What the first argument of a {@link RowCall} is: `storage` names the `const` binding the `each`
+ * call iterates, and `world` is any expression typed as a `World`, which can be another world than
+ * the iterated storage's.
+ */
+export type RowForm = "storage" | "world";
+
+/** The facts every {@link RowCall} carries, whatever its op. */
+interface RowCallBase {
+  /** The call. */
+  readonly node: NodeID;
+  readonly form: RowForm;
+  /** The storage or world argument. */
+  readonly handle: NodeID;
+  readonly context: StmtContext;
+  /** Whether the call sits in code that runs only when called, or when an instance is built. */
+  readonly nested: boolean;
+  /** Whether `NDEBUG` at the call resolves to a declaration of the file rather than the global. */
+  readonly ndebugBound: boolean;
+}
+
+/**
+ * A call of an op on the loop's current entity: its entity argument is `e.id` of the callback's
+ * own view. The names come from the static types and the `C.f` syntax alone; whether the iterated
+ * shape holds the component or the field is not decided here.
+ */
+export type RowCall = RowCallBase & RowOperands;
 
 export interface Return {
   readonly node: NodeID;
@@ -560,6 +671,7 @@ export const REASONS = [
   "ARG_COUNT",
   "NOT_STATEMENT",
   "OP_NOT_REWRITTEN",
+  "ELISION_UNSAFE",
 ] as const;
 
 /** Why a call site keeps its runtime call. */
@@ -656,6 +768,10 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
   OP_NOT_REWRITTEN: {
     category: "silent",
     text: "the call form has no rewrite in this version",
+  },
+  ELISION_UNSAFE: {
+    category: "silent",
+    text: "the current entity can have left the loop's row by the time the call runs",
   },
 };
 

@@ -1,0 +1,155 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: row-get-optional
+// rewrite-applies: row-set-optional
+// rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  enable,
+  get,
+  register,
+  set,
+  spawn,
+  type Storage,
+  type World,
+} from "ecstatic";
+
+const Spot = component("DozeSpot", { x: 0 });
+const Lamp = component("DozeLamp", { watts: 0, on: false });
+const Doze = archetype([Spot], [Lamp]);
+
+/** A world and its storage of one row whose lamp is disabled, its slot holding 40 watts. */
+function dozing(): { world: World; storage: Storage<typeof Doze> } {
+  const world = createWorld();
+  const storage = register(world, Doze);
+  const id = spawn(storage, { DozeSpot: { x: 1 }, DozeLamp: { watts: 40, on: true } });
+  disable(storage, id, Lamp);
+  return { world, storage };
+}
+
+/** What `run` leaves in the lamp slot of a fresh storage, with the message it threw. */
+function outcome(run: (storage: Storage<typeof Doze>, world: World) => void): unknown {
+  const { world, storage } = dozing();
+  let error: string | undefined;
+  try {
+    run(storage, world);
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : "thrown";
+  }
+  const slots: unknown[] = [];
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+      const n = storage_1.n;
+      if (n > 0) {
+          for (let i = n - 1; i >= 0; i--) {
+              enable(storage, storage_1.entities[i], Lamp);
+              slots.push(get(storage, storage_1.entities[i], Lamp.watts), get(storage, storage_1.entities[i], Lamp.on));
+          }
+      }
+  }
+  return { error, slots };
+}
+
+/**
+ * Reads and writes a disabled component: the call throws with checks on and reaches the stored slot without them. A
+ * value that disables the component runs before the check, and an empty record has nothing to check.
+ *
+ * @returns What each loop read, threw, and left in the slot.
+ */
+export function scenario(): unknown {
+  let read = "";
+  return {
+    get: outcome((given, world) => {
+      const storage = given;
+      {
+          const storage_2 = storage;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+          const n_1 = storage_2.n;
+          if (n_1 > 0) {
+              const DozeLampRecord = storage_2.DozeLamp;
+              const wattsColumn = DozeLampRecord.watts, onColumn = DozeLampRecord.on, entities = storage_2.entities, mask = storage_2.mask;
+              const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let world_1, component_1, world_2, component_2;
+              for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                  read += `${(world_1 = world, component_1 = Lamp, (world_1 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_1)) ? get(world_1, entities[i_1], component_1.watts) : (debug && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn[i_1])))},${(world_2 = world, component_2 = Lamp, (world_2 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_2)) ? get(world_2, entities[i_1], component_2.on) : (debug && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn[i_1] !== 0))))};`;
+              }
+          }
+      }
+    }),
+    set: outcome((given) => {
+      const storage = given;
+      {
+          const storage_3 = storage;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+          const n_2 = storage_3.n;
+          if (n_2 > 0) {
+              const DozeLampRecord_1 = storage_3.DozeLamp;
+              const wattsColumn_1 = DozeLampRecord_1.watts, entities_1 = storage_3.entities, mask_1 = storage_3.mask;
+              const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_3, value;
+              for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                  (component_3 = Lamp, value = 60, (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "DozeLamp", component_3) ? set(storage, entities_1[i_2], component_3.watts, value) : (debug_1 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_1[i_2] = value)));
+              }
+          }
+      }
+    }),
+    record: outcome((given) => {
+      const storage = given;
+      {
+          const storage_4 = storage;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+          const n_3 = storage_4.n;
+          if (n_3 > 0) {
+              const DozeLampRecord_2 = storage_4.DozeLamp;
+              const onColumn_1 = DozeLampRecord_2.on, wattsColumn_2 = DozeLampRecord_2.watts, entities_2 = storage_4.entities, mask_2 = storage_4.mask;
+              const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_4, value_1, value_2;
+              for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                  (component_4 = Lamp, value_1 = false, value_2 = 25, (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "DozeLamp", component_4) ? set(storage, entities_2[i_3], component_4, { on: value_1, watts: value_2 }) : (debug_2 && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn_1[i_3] = (value_1 === true ? 1 : 0), wattsColumn_2[i_3] = value_2))));
+              }
+          }
+      }
+    }),
+    empty: outcome((given) => {
+      const storage = given;
+      {
+          const storage_5 = storage;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+          const n_4 = storage_5.n;
+          if (n_4 > 0) {
+              const entities_3 = storage_5.entities;
+              const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_5;
+              for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                  (component_5 = Lamp, (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "DozeLamp", component_5) ? set(storage, entities_3[i_4], component_5, {}) : void 0));
+              }
+          }
+      }
+    }),
+    disabling: outcome((given) => {
+      const storage = given;
+      {
+          const storage_6 = storage;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:DozeSpot{1:x=n}|c8:DozeLamp{2:on=b,5:watts=n}");
+          const n_5 = storage_6.n;
+          if (n_5 > 0) {
+              const DozeLampRecord_3 = storage_6.DozeLamp;
+              const wattsColumn_3 = DozeLampRecord_3.watts, entities_4 = storage_6.entities, mask_3 = storage_6.mask;
+              const DozeLampComponent = storage_6.componentByName.get("DozeLamp");
+              const debug_4 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_6, component_7, value_3, component_8;
+              for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                  (component_6 = Lamp, (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_6) ? enable(storage, entities_4[i_5], component_6) : ecstatic_internal.enableOne(storage_6, i_5, DozeLampComponent)));
+                  (component_7 = Lamp, value_3 = ((component_8 = Lamp, (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_8) ? disable(storage, entities_4[i_5], component_8) : ecstatic_internal.disableOne(storage_6, i_5, DozeLampComponent))), 75), (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_7) ? set(storage, entities_4[i_5], component_7.watts, value_3) : (debug_4 && ((mask_3[i_5] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_3[i_5] = value_3)));
+              }
+          }
+      }
+    }),
+    read,
+  };
+}

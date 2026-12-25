@@ -233,7 +233,7 @@ function enclosingStatement(node: Node): Node {
  * @returns The enclosing variable or parameter declaration of a binding element; `declaration`
  *   itself for any other node.
  */
-function bindingOwner(declaration: Node): Node {
+export function bindingOwner(declaration: Node): Node {
   let node = declaration;
   while (isBindingElement(node) || isObjectBindingPattern(node) || isArrayBindingPattern(node)) {
     node = node.parent;

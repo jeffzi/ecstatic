@@ -1,0 +1,91 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: row-has
+// rewrite-applies: row-enable-values
+// rewrite-applies: row-get-required
+// rewrite-applies: row-set-required
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  despawn,
+  each,
+  enable,
+  get,
+  has,
+  register,
+  set,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("TwinSpot", { x: 0 });
+const Halo = component("TwinHalo", { glow: 0 });
+const Twin = archetype([Spot], [Halo]);
+
+/**
+ * Calls ops on the current entity's id in another world, whose entities have the same ids, and in a world that
+ * changes from row to row. Each call reaches the entity of the world it is given.
+ *
+ * @returns What the calls read, and the fields of both worlds' entities.
+ */
+export function scenario(): unknown {
+  const near = createWorld();
+  const far = createWorld();
+  const storage = register(near, Twin);
+  const others = register(far, Twin);
+  const ids = [1, 2, 3].map((x) => {
+    spawn(others, { TwinSpot: { x: x * 100 } });
+    return spawn(storage, { TwinSpot: { x }, TwinHalo: { glow: x } });
+  });
+  let trace = "";
+  let ours = false;
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:TwinSpot{1:x=n}|c8:TwinHalo{4:glow=n}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const TwinSpotRecord = storage_1.TwinSpot;
+          const xColumn = TwinSpotRecord.x, entities = storage_1.entities, mask = storage_1.mask;
+          const TwinHaloComponent = storage_1.componentByName.get("TwinHalo");
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world, component_1, world_1, component_2, world_2, component_3, world_3, component_4, world_4, component_5, value, world_5, component_6, values;
+          for (let i = n - 1; i >= 0; i--) {
+              ours = !ours;
+              trace += `${(world = far, component_1 = Spot, (world !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinSpot", component_1)) ? get(world, entities[i], component_1.x) : xColumn[i]))},${(world_1 = far, component_2 = Halo, (world_1 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinHalo", component_2)) ? has(world_1, entities[i], component_2) : ((mask[i] & 1) !== 0)))},`;
+              trace += `${(world_2 = ours ? near : far, component_3 = Spot, (world_2 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinSpot", component_3)) ? get(world_2, entities[i], component_3.x) : xColumn[i]))},${(world_3 = ours ? near : far, component_4 = Halo, (world_3 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinHalo", component_4)) ? has(world_3, entities[i], component_4) : ((mask[i] & 1) !== 0)))};`;
+              (world_4 = far, component_5 = Spot, value = xColumn[i], (world_4 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinSpot", component_5)) ? set(world_4, entities[i], component_5.x, value) : xColumn[i] = value));
+              (world_5 = far, component_6 = Halo, values = { glow: 7 }, (world_5 !== storage_1.world || (debug && !ecstatic_internal.isStorageComponent(storage_1, "TwinHalo", component_6)) ? enable(world_5, entities[i], component_6, values) : ecstatic_internal.enableOne(storage_1, i, TwinHaloComponent, values)));
+          }
+      }
+  }
+
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:TwinSpot{1:x=n}|c8:TwinHalo{4:glow=n}");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          const TwinSpotRecord_1 = storage_2.TwinSpot;
+          const xColumn_1 = TwinSpotRecord_1.x, entities_1 = storage_2.entities;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              if (xColumn_1[i_1] === 2)
+                  despawn(far, entities_1[i_1]);
+          }
+      }
+  }
+
+  const left: number[] = [];
+  {
+      const storage_3 = others;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:TwinSpot{1:x=n}|c8:TwinHalo{4:glow=n}");
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const TwinSpotRecord_2 = storage_3.TwinSpot;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              left.push(ids.indexOf(storage_3.entities[i_2]), TwinSpotRecord_2.x[i_2]);
+          }
+      }
+  }
+
+  return { trace, left, spots: ids.map((id) => get(storage, id, Spot.x)) };
+}

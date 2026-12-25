@@ -6,6 +6,7 @@
 import type { ArchetypeDescriptor } from "./archetype.js";
 import type { ComponentDescriptor } from "./component.js";
 import { getRelationMeta } from "./relation.js";
+import type { Storage } from "./world.js";
 
 /**
  * Shape key of each storage already checked. An archetype never changes shape after creation, so a
@@ -162,6 +163,26 @@ export function assertFilterMember(
   if (arch.componentLookup.has(component) !== expectPresent) {
     throw filterGuardError(component, expectPresent, " in the storage's archetype");
   }
+}
+
+/**
+ * Whether a storage holds exactly this component descriptor under a name.
+ *
+ * Compares by identity, so a same-named descriptor from another copy of the package does not match.
+ * It has no `NDEBUG` gate; the caller decides whether to invoke it.
+ *
+ * @param storage - Storage whose required and optional components are consulted.
+ * @param name - Component name to look up.
+ * @param component - Descriptor the call site holds for `name`.
+ * @returns `true` when the storage's descriptor for `name` is `component` itself; `false` when it
+ *   is another descriptor or the storage has no component of that name.
+ */
+export function isStorageComponent(
+  storage: Storage,
+  name: string,
+  component: ComponentDescriptor,
+): boolean {
+  return storage.componentByName.get(name) === component;
 }
 
 /**

@@ -144,6 +144,7 @@ function eachTargets(body: () => void): unknown[] {
 
 await import("../../benchmarks/access.bench.js");
 await import("../../benchmarks/entity.bench.js");
+await import("../../benchmarks/in-loop.bench.js");
 await import("../../benchmarks/iteration.bench.js");
 await import("../../benchmarks/many.bench.js");
 await import("../../benchmarks/reference.bench.js");
@@ -167,6 +168,30 @@ const EXPECTED_IDS = [
   "entity/spawn_indirect",
   "entity/spawn_recycle",
   "entity/spawn_with_data",
+  "in-loop/despawn",
+  "in-loop/despawn_world",
+  "in-loop/disable",
+  "in-loop/disable_world",
+  "in-loop/enable",
+  "in-loop/enable_values",
+  "in-loop/enable_values_world",
+  "in-loop/enable_world",
+  "in-loop/get_optional",
+  "in-loop/get_optional_world",
+  "in-loop/get_required",
+  "in-loop/get_required_world",
+  "in-loop/has",
+  "in-loop/has_any",
+  "in-loop/has_any_world",
+  "in-loop/has_array",
+  "in-loop/has_array_world",
+  "in-loop/has_world",
+  "in-loop/set_optional",
+  "in-loop/set_optional_world",
+  "in-loop/set_record",
+  "in-loop/set_record_world",
+  "in-loop/set_required",
+  "in-loop/set_required_world",
   "iteration/deferred_despawn",
   "iteration/each_chained",
   "iteration/each_with_despawn",
@@ -228,9 +253,23 @@ function storageChecksum(storage: Storage): number {
   return checksum;
 }
 
-/** Each storage's population and a row-weighted checksum of every live value, in world order. */
-function worldDigest(world: World): [number, number][] {
-  return [...world.storages.values()].map((storage) => [storage.n, storageChecksum(storage)]);
+/** A row-weighted checksum of the enabled optional components of every live row in `storage`. */
+function maskChecksum(storage: Storage): number {
+  let checksum = 0;
+  for (let row = 0; row < storage.n; row++) checksum += (row + 1) * Number(storage.mask[row]);
+  return checksum;
+}
+
+/**
+ * Each storage's population, a row-weighted checksum of every live value, and one of every live
+ * row's enabled optional components, in world order.
+ */
+function worldDigest(world: World): [number, number, number][] {
+  return [...world.storages.values()].map((storage) => [
+    storage.n,
+    storageChecksum(storage),
+    maskChecksum(storage),
+  ]);
 }
 
 afterEach(() => {

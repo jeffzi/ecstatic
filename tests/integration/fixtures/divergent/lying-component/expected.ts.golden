@@ -1,0 +1,168 @@
+import * as ecstatic_internal from "ecstatic/internal";
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  type EntityId,
+  get,
+  has,
+  register,
+  relation,
+  set,
+  spawn,
+  type Storage,
+  type World,
+} from "ecstatic";
+
+const Spot = component("MaskedSpot", { x: 0 });
+const Hull = component("MaskedHull", { hp: 0 });
+const Sail = component("MaskedSail", { hp: 0 });
+const Reef = component("MaskedReef", { hp: 0 });
+const Tow = relation("MaskedTow", { hp: 0 });
+
+const Ship = archetype([Spot], [Hull, Sail]);
+
+/** Each descriptor a walk can name through a cast that claims `Hull`: one the storage holds, one it lacks, and a relation. */
+const LIES = {
+  held: Sail as unknown as typeof Hull,
+  absent: Reef as unknown as typeof Hull,
+  relation: Tow as unknown as typeof Hull,
+};
+
+/** What a walk left: the message of the error it threw, what it read, and the state of the ship's two components. */
+export interface Outcome {
+  readonly error: string | undefined;
+  readonly read: string;
+  readonly hull: boolean;
+  readonly sail: boolean;
+  readonly hp: number;
+}
+
+/** A world and its storage of one ship whose hull is enabled with 1 hp and whose sail is disabled, with the ship's id. */
+function setup(): { world: World; ships: Storage<typeof Ship>; id: EntityId } {
+  const world = createWorld();
+  const ships = register(world, Ship);
+  const id = spawn(ships, { MaskedHull: { hp: 1 } });
+  return { world, ships, id };
+}
+
+/**
+ * Runs `walk`, catching what it throws.
+ *
+ * @param ships - The storage `walk` iterates.
+ * @param id - The id of the one ship.
+ * @param walk - The walk, which returns what it read.
+ * @returns What the walk left.
+ */
+function outcome(ships: Storage<typeof Ship>, id: EntityId, walk: () => string): Outcome {
+  let error: string | undefined;
+  let read = "";
+  try {
+    read = walk();
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : "thrown";
+  }
+  const hull = has(ships, id, Hull);
+  return {
+    error,
+    read,
+    hull,
+    sail: has(ships, id, Sail),
+    hp: hull ? get(ships, id, Hull.hp) : 0,
+  };
+}
+
+/** Tests the component named through `lie` on the current entity. */
+export function hasThroughLie(lie: keyof typeof LIES): Outcome {
+  const { ships, id } = setup();
+  const claimed = LIES[lie];
+  return outcome(ships, id, () => {
+    let read = "";
+    {
+        const storage = ships;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c10:MaskedSpot{1:x=n}|c10:MaskedHull{2:hp=n}c10:MaskedSail{2:hp=n}");
+        const n = storage.n;
+        if (n > 0) {
+            const entities = storage.entities, mask = storage.mask;
+            const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+            let component_1;
+            for (let i = n - 1; i >= 0; i--) {
+                read += `${(component_1 = claimed, (debug && !ecstatic_internal.isStorageComponent(storage, "MaskedHull", component_1) ? has(ships, entities[i], component_1) : ((mask[i] & 1) !== 0)))}`;
+            }
+        }
+    }
+    return read;
+  });
+}
+
+/** Disables the component named through `lie` on the current entity. */
+export function disableThroughLie(lie: keyof typeof LIES): Outcome {
+  const { ships, id } = setup();
+  const claimed = LIES[lie];
+  return outcome(ships, id, () => {
+    {
+        const storage_1 = ships;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c10:MaskedSpot{1:x=n}|c10:MaskedHull{2:hp=n}c10:MaskedSail{2:hp=n}");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const entities_1 = storage_1.entities;
+            const MaskedHullComponent = storage_1.componentByName.get("MaskedHull");
+            const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+            let component_2;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                (component_2 = claimed, (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MaskedHull", component_2) ? disable(ships, entities_1[i_1], component_2) : ecstatic_internal.disableOne(storage_1, i_1, MaskedHullComponent)));
+            }
+        }
+    }
+    return "";
+  });
+}
+
+/** Reads a field of the component named through `lie` on the current entity. */
+export function getThroughLie(lie: keyof typeof LIES): Outcome {
+  const { world, ships, id } = setup();
+  const claimed = LIES[lie];
+  return outcome(ships, id, () => {
+    let read = "";
+    {
+        const storage_2 = ships;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c10:MaskedSpot{1:x=n}|c10:MaskedHull{2:hp=n}c10:MaskedSail{2:hp=n}");
+        const n_2 = storage_2.n;
+        if (n_2 > 0) {
+            const MaskedHullRecord = storage_2.MaskedHull;
+            const hpColumn = MaskedHullRecord.hp, entities_2 = storage_2.entities, mask_1 = storage_2.mask;
+            const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
+            let world_1, component_3;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                read += `${(world_1 = world, component_3 = claimed, (world_1 !== storage_2.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MaskedHull", component_3)) ? get(world_1, entities_2[i_2], component_3.hp) : (debug_2 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn[i_2])))}`;
+            }
+        }
+    }
+    return read;
+  });
+}
+
+/** Writes a field of the component named through `lie` on the current entity. */
+export function setThroughLie(lie: keyof typeof LIES): Outcome {
+  const { ships, id } = setup();
+  const claimed = LIES[lie];
+  return outcome(ships, id, () => {
+    {
+        const storage_3 = ships;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c10:MaskedSpot{1:x=n}|c10:MaskedHull{2:hp=n}c10:MaskedSail{2:hp=n}");
+        const n_3 = storage_3.n;
+        if (n_3 > 0) {
+            const MaskedHullRecord_1 = storage_3.MaskedHull;
+            const hpColumn_1 = MaskedHullRecord_1.hp, entities_3 = storage_3.entities, mask_2 = storage_3.mask;
+            const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
+            let component_4, value;
+            for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                (component_4 = claimed, value = 9, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MaskedHull", component_4) ? set(ships, entities_3[i_3], component_4.hp, value) : (debug_3 && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn_1[i_3] = value)));
+            }
+        }
+    }
+    return "";
+  });
+}

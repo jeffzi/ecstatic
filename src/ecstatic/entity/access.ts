@@ -106,6 +106,17 @@ function resolveFieldColumn(
   return col;
 }
 
+/**
+ * The failure path of `get`'s check for a disabled optional component, exported so code generated
+ * for an inlined field access fails the same way.
+ *
+ * @param name - Declared name of the optional component that is not enabled on the entity.
+ * @throws Error naming the component, always.
+ */
+export function throwNotEnabled(name: string): never {
+  throw new Error(errorNotEnabled(name));
+}
+
 interface RowCtx {
   storage: Storage;
   di: number;

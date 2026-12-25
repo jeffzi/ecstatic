@@ -1,0 +1,285 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: mode-hoisted
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  enable,
+  get,
+  has,
+  hasAny,
+  register,
+  relation,
+  set,
+  spawn,
+  type Storage,
+  type World,
+} from "ecstatic";
+
+const Spot = component("HoldSpot", { x: 0 });
+const Mark = component("HoldMark", { ink: 0 });
+const Seal = component("HoldSeal");
+const Tie = relation("HoldTie");
+const Bond = relation("HoldBond", { pull: 0 });
+const Absent = component("HoldAbsent", { x: 0 });
+const Stretched = Spot as typeof Spot & { readonly z: typeof Spot.x };
+const Hold = archetype([Spot, Bond], [Mark, Seal, Tie]);
+
+/** A storage and its world, both holding the one entity every loop visits. */
+interface Held {
+  readonly world: World;
+  readonly held: Storage<typeof Hold>;
+}
+
+/** What `run` leaves in a fresh storage: the message it threw, and the entity's fields. */
+function outcome(run: (held: Held) => void): unknown {
+  const world = createWorld();
+  const anchor = spawn(register(world, archetype([Absent])));
+  const held = register(world, Hold);
+  const id = spawn(held, { HoldSpot: { x: 1 }, HoldBond: { target: anchor, pull: 2 } });
+  let error: string | undefined;
+  try {
+    run({ world, held });
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : "thrown";
+  }
+  return [
+    error,
+    get(held, id, Spot.x),
+    get(held, id, Bond.target) === anchor,
+    has(held, id, Mark),
+    has(held, id, Seal),
+  ];
+}
+
+/** Tests and toggles components the storage requires or lacks. */
+function presence(): unknown[] {
+  return [
+    outcome(({ world, held }) => {
+      {
+          const storage = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n = storage.n;
+          if (n > 0) {
+              const HoldSpotRecord = storage.HoldSpot;
+              const xColumn = HoldSpotRecord.x, entities = storage.entities;
+              for (let i = n - 1; i >= 0; i--) {
+                  if (has(world, entities[i], Spot))
+                      xColumn[i] = 5;
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_1 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_1 = storage_1.n;
+          if (n_1 > 0) {
+              const HoldSpotRecord_1 = storage_1.HoldSpot;
+              const xColumn_1 = HoldSpotRecord_1.x, entities_1 = storage_1.entities;
+              for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                  if (hasAny(world, entities_1[i_1], [Mark, Absent]))
+                      xColumn_1[i_1] = 5;
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_2 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_2 = storage_2.n;
+          if (n_2 > 0) {
+              const HoldSpotRecord_2 = storage_2.HoldSpot;
+              const xColumn_2 = HoldSpotRecord_2.x, entities_2 = storage_2.entities;
+              for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                  if (hasAny(world, entities_2[i_2], [Mark, Spot]))
+                      xColumn_2[i_2] = 5;
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_3 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_3 = storage_3.n;
+          if (n_3 > 0) {
+              const entities_3 = storage_3.entities;
+              for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                  enable(world, entities_3[i_3], Spot);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_4 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_4 = storage_4.n;
+          if (n_4 > 0) {
+              const entities_4 = storage_4.entities;
+              for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                  disable(world, entities_4[i_4], Absent);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_5 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_5 = storage_5.n;
+          if (n_5 > 0) {
+              const entities_5 = storage_5.entities;
+              for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                  disable(world, entities_5[i_5], Spot);
+              }
+          }
+      }
+    }),
+  ];
+}
+
+/** Toggles a relation, and toggles through an array and a record of components. */
+function toggles(): unknown[] {
+  return [
+    outcome(({ world, held }) => {
+      {
+          const storage_6 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_6 = storage_6.n;
+          if (n_6 > 0) {
+              const entities_6 = storage_6.entities;
+              for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                  enable(world, entities_6[i_6], Tie);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_7 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_7 = storage_7.n;
+          if (n_7 > 0) {
+              const entities_7 = storage_7.entities;
+              for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+                  disable(world, entities_7[i_7], Tie);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_8 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_8 = storage_8.n;
+          if (n_8 > 0) {
+              const entities_8 = storage_8.entities;
+              for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+                  enable(world, entities_8[i_8], { HoldMark: { ink: 3 }, HoldSeal: true });
+              }
+          }
+      }
+      {
+          const storage_9 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_9 = storage_9.n;
+          if (n_9 > 0) {
+              const entities_9 = storage_9.entities;
+              for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+                  disable(world, entities_9[i_9], [Mark]);
+              }
+          }
+      }
+    }),
+  ];
+}
+
+/** Reads and writes a component or a field the storage lacks, and writes a relation's target. */
+function access(): unknown[] {
+  return [
+    outcome(({ world, held }) => {
+      {
+          const storage_10 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_10 = storage_10.n;
+          if (n_10 > 0) {
+              const HoldSpotRecord_3 = storage_10.HoldSpot;
+              const xColumn_3 = HoldSpotRecord_3.x, entities_10 = storage_10.entities;
+              for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+                  xColumn_3[i_10] = get(world, entities_10[i_10], Absent.x);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_11 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_11 = storage_11.n;
+          if (n_11 > 0) {
+              const entities_11 = storage_11.entities;
+              for (let i_11 = n_11 - 1; i_11 >= 0; i_11--) {
+                  set(world, entities_11[i_11], Absent, { x: 5 });
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_12 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_12 = storage_12.n;
+          if (n_12 > 0) {
+              const HoldSpotRecord_4 = storage_12.HoldSpot;
+              const xColumn_4 = HoldSpotRecord_4.x, entities_12 = storage_12.entities;
+              for (let i_12 = n_12 - 1; i_12 >= 0; i_12--) {
+                  if (get(world, entities_12[i_12], Stretched.z) === 1)
+                      xColumn_4[i_12] = 5;
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_13 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_13, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_13 = storage_13.n;
+          if (n_13 > 0) {
+              const entities_13 = storage_13.entities;
+              for (let i_13 = n_13 - 1; i_13 >= 0; i_13--) {
+                  set(world, entities_13[i_13], Bond.target, entities_13[i_13]);
+              }
+          }
+      }
+    }),
+    outcome(({ world, held }) => {
+      {
+          const storage_14 = held;
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_14, "c8:HoldSpot{1:x=n}r8:HoldBond{4:pull=n}|c8:HoldMark{3:ink=n}c8:HoldSeal{}r7:HoldTie{}");
+          const n_14 = storage_14.n;
+          if (n_14 > 0) {
+              const entities_14 = storage_14.entities;
+              for (let i_14 = n_14 - 1; i_14 >= 0; i_14--) {
+                  set(world, entities_14[i_14], Bond, { pull: 5, target: entities_14[i_14] });
+              }
+          }
+      }
+    }),
+  ];
+}
+
+/**
+ * Runs every loop whose in-loop call the rewrite leaves as written because of what the storage's shape says of the
+ * component or field it names.
+ *
+ * @returns What each loop threw, and the entity's fields after it.
+ */
+export function scenario(): unknown {
+  return [presence(), toggles(), access()];
+}
