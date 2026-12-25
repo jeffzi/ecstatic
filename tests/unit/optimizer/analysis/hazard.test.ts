@@ -153,6 +153,16 @@ each(enemies, () => {
 });`,
     targets: ["frigates);", "beacons);"],
   },
+  {
+    name: "a spawn beside a block that declares NDEBUG",
+    source: `each(enemies, () => {
+	{
+		const NDEBUG = true;
+	}
+	spawn(ships);
+});`,
+    targets: ["ships);"],
+  },
 ];
 
 const HAZARD_FREE_CASES: readonly HazardFreeCase[] = [
@@ -397,6 +407,18 @@ each(enemies, () => {
 	spawn(ships);
 });`,
     marks: ["spawn(ships)"],
+  },
+  {
+    name: "spawn where the callback declares NDEBUG, before or after it",
+    source: `each(enemies, () => {
+	{
+		const NDEBUG = true;
+		spawn(ships);
+	}
+	spawnMany(ships, 2);
+	const NDEBUG = false;
+});`,
+    marks: ["spawn(ships)", "spawnMany(ships, 2)"],
   },
   {
     name: "ecstatic ops outside the allowlist",

@@ -5,6 +5,7 @@ import {
   type ElementAccessExpression,
   type Expression,
   type Node,
+  NodeFlags,
   type PostfixUnaryExpression,
   type PrefixUnaryExpression,
   type PropertyAccessExpression,
@@ -26,7 +27,15 @@ import {
   isVariableDeclarationList,
 } from "typescript/ast/is";
 
-import { type Checker, type CheckerSymbol, isGlobalValue, typeAtLocation } from "../compiler.js";
+import {
+  type Checker,
+  type CheckerSymbol,
+  declarationsOf,
+  isGlobalValue,
+  nodeFileName,
+  resolveValueAt,
+  typeAtLocation,
+} from "../compiler.js";
 import { type ArchShape, type Op, shapeKey } from "../facts.js";
 import { declarationKind, type InlineCallback, skipErased, skipWrappers } from "../syntax.js";
 import { forEachEvaluated } from "./evaluated.js";
@@ -58,7 +67,12 @@ export interface HazardScope {
   readonly view: CheckerSymbol | undefined;
 }
 
-/** A `spawn` or `spawnMany` call accepted as hazard-free because it adds to another shape. */
+/**
+ * A `spawn` or `spawnMany` call accepted as hazard-free: its target's static type claims another
+ * shape, and `NDEBUG` at the target reads the global. The emitted loop checks the claim with a shape
+ * guard at the target, which reads `NDEBUG` there; a declaration of the file could switch the guard
+ * off, or throw in its temporal dead zone.
+ */
 export interface AcceptedSpawn {
   /** The call's storage argument. */
   readonly target: Expression;
@@ -68,11 +82,16 @@ export interface AcceptedSpawn {
 
 /** The hazard points of a callback. */
 export interface Hazards {
-  /** In source order, every node the callback evaluates that can run user code. */
+  /**
+   * In source order, every node the callback evaluates that can run user code or grow an iterated
+   * storage. A spawn whose shape guard cannot read the global `NDEBUG` is one, whatever shape its
+   * target claims.
+   */
   readonly points: readonly Node[];
   /**
    * In source order of their targets, the spawns accepted as hazard-free whose target holds no
-   * hazard point. The target's static type is all the acceptance rests on, so a cast can forge it.
+   * hazard point. A cast can forge the static type the acceptance rests on, so the emitted loop
+   * must guard each target's shape.
    */
   readonly spawns: readonly AcceptedSpawn[];
   /** The declaration files spawn targets' shapes consulted, sorted and without duplicates. */
@@ -81,9 +100,9 @@ export interface Hazards {
 
 /**
  * Collects the hazard points of a callback by an allowlist: a node is safe only when it is listed
- * as one that cannot run user code, and every other node is a hazard point. User code can grow the
- * iterated storage, which replaces its arrays, so a single hazard point keeps the inlined loop from
- * holding any array across an access.
+ * as one that can neither run user code nor grow an iterated storage, and every other node is a
+ * hazard point. Growing a storage replaces its arrays, and user code can grow any storage, so a
+ * single hazard point keeps the inlined loop from holding any array across an access.
  *
  * The parameters, defaults included, and the body are walked; a nested function only for the
  * parts that run when it is created, such as a class's static initializers and computed names.
@@ -92,7 +111,8 @@ export interface Hazards {
  * @param fn - The callback.
  * @returns The hazard points, the accepted spawns, and the declaration files resolving spawn targets
  *   consulted.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
  */
 export async function hazardPoints(scope: HazardScope, fn: InlineCallback): Promise<Hazards> {
   const walker = new HazardWalker(scope);
@@ -452,12 +472,14 @@ class HazardWalker {
    * Whether a call is on the allowlist: a method of the global `Math` whose arguments are all
    * primitive, or an ecstatic op that never replaces the iterated storage's arrays and whose object
    * arguments cannot run a getter at the depth it reads them. `spawn` and `spawnMany` qualify only
-   * into a storage whose shape key differs from every iterated one; such a spawn is recorded for
+   * into a storage whose shape key differs from every iterated one, and only where the guard that
+   * checks that shape at run time reads the global `NDEBUG`; such a spawn is recorded for
    * {@link HazardWalker.walk} to report.
    *
    * @param call - The call to test.
-   * @returns Whether the call runs no user code.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @returns Whether the call is hazard-free.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #safeCall(call: CallExpression): Promise<boolean> {
     const callee = call.expression;
@@ -473,15 +495,17 @@ class HazardWalker {
   }
 
   /**
-   * Whether a call to an allowlisted ecstatic op runs no user code: no object argument can run a
-   * getter at the depth the op reads it, and a spawn adds to another shape. An accepted spawn is
-   * recorded for {@link HazardWalker.walk} to report.
+   * Whether a call to an allowlisted ecstatic op is hazard-free: no object argument can run a
+   * getter at the depth the op reads it, and a spawn adds to another shape, where the guard that
+   * checks that shape at run time reads the global `NDEBUG`. An accepted spawn is recorded for
+   * {@link HazardWalker.walk} to report.
    *
    * @param call - The op's call.
    * @param reads - How the op reads its object arguments.
    * @param isSpawn - Whether the op is `spawn` or `spawnMany`.
-   * @returns Whether the call runs no user code.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @returns Whether the call is hazard-free.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #safeOp(call: CallExpression, reads: Reads, isSpawn: boolean): Promise<boolean> {
     const args = call.arguments;
@@ -519,24 +543,28 @@ class HazardWalker {
 
   /**
    * A spawn into a target that resolves to a shape whose key differs from that of every storage the
-   * callback iterates. The declaration files its resolution consulted are recorded.
+   * callback iterates, with `NDEBUG` at the target reading the global. The static shape can be
+   * forged by a cast, so the emitted loop guards the target, and that guard reads `NDEBUG` in the
+   * target's scope: captured by a declaration of the file, it could not be relied on. The
+   * declaration files the shape's resolution consulted are recorded.
    *
    * @param storage - The spawn's storage argument.
    * @returns The target with its shape key, or undefined when the spawn can grow an iterated
    *   storage: the target is missing, its shape does not resolve, the call iterates no resolved
-   *   shape, or the key matches an iterated one.
-   * @throws When a consulted declaration's source file is no longer available.
+   *   shape, the key matches an iterated one, or a declaration of the file captures `NDEBUG` at the
+   *   target.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #elsewhereSpawn(storage: Expression | undefined): Promise<AcceptedSpawn | undefined> {
     if (storage === undefined) return undefined;
-    const { shape, declarationFiles } = await resolveStorageShape(
-      this.#checker,
-      storage,
-      this.#scope.roots,
-    );
+    const [{ shape, declarationFiles }, ndebugBound] = await Promise.all([
+      resolveStorageShape(this.#checker, storage, this.#scope.roots),
+      bindsNdebug(this.#checker, storage),
+    ]);
     for (const file of declarationFiles) this.files.add(file);
     const { shapes } = this.#scope;
-    if (shape === undefined || shapes.length === 0) return undefined;
+    if (ndebugBound || shape === undefined || shapes.length === 0) return undefined;
     const key = shapeKey(shape);
     return shapes.every((iterated) => shapeKey(iterated) !== key)
       ? { target: storage, key }
@@ -577,6 +605,28 @@ class HazardWalker {
 }
 
 /**
+ * Whether `NDEBUG` read at `location` resolves to a binding of the file rather than the global. Any
+ * non-ambient declaration of the file counts, whatever the symbol merges it with: an ambient one
+ * emits no binding, and one in another file is outside the module at run time, even when a script
+ * file's top-level declaration makes the compiler treat it as a global.
+ *
+ * @param checker - Checker of the program holding `location`.
+ * @param location - Where an emitted shape guard would read `NDEBUG`: the iteration call for the
+ *   inlined loop's own guard, or the storage argument of a spawn for that spawn's guard.
+ * @returns Whether a binding of the file captures `NDEBUG` at `location`.
+ * @throws When a declaration's source file is no longer available, or the compiler process has
+ *   exited.
+ */
+export async function bindsNdebug(checker: Checker, location: Node): Promise<boolean> {
+  const file = nodeFileName(location);
+  const declarations = await declarationsOf(await resolveValueAt(checker, location, "NDEBUG"));
+  return declarations.some(
+    (declaration) =>
+      (declaration.flags & NodeFlags.Ambient) === 0 && nodeFileName(declaration) === file,
+  );
+}
+
+/**
  * Whether a node of a kind with no classification of its own runs no user code.
  *
  * @param node - The node to test.
@@ -605,8 +655,8 @@ function contains(outer: Node, inner: Node): boolean {
 /**
  * The node a classification records.
  *
- * @param node - The node recorded when it can run user code.
- * @param safe - Whether it runs no user code.
+ * @param node - The node recorded when it is a hazard point.
+ * @param safe - Whether it is hazard-free.
  * @returns `node`, or undefined when `safe` is set.
  */
 function unless(node: Node, safe: boolean): Node | undefined {
