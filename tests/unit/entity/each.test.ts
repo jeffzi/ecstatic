@@ -364,7 +364,7 @@ describe("each — ops on the current entity", () => {
     let left = "";
     each(storage, { all: [Armor] }, (e) => {
       left += `${e.EachTestPosition.x};`;
-      if (e.EachTestPosition.x === 4) despawn(world, e.id);
+      if (e.EachTestPosition.x === 2) despawn(world, e.id);
     });
 
     expect(visited).toBe("4;3;2;1;");

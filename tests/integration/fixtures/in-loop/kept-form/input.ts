@@ -26,7 +26,7 @@ function filled(): Storage<typeof Form> {
   return storage;
 }
 
-/** Tests a component where the body declares its own `NDEBUG`, which a copied check would read. */
+/** Tests a component where the body declares its own `NDEBUG`, beside which a call stays as written. */
 function ownNdebug(): number {
   const storage = filled();
   let marked = 0;

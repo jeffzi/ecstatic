@@ -360,7 +360,7 @@ function rowRewrite(call: RowCall, shape: ArchShape): RowRewrite | undefined {
  * @param shape - Shape of the iterated storage.
  * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
  *   call whatever the callback does: the shape or operands have no rewrite, the rewrite does not
- *   ship, or its debug check would read a declaration of the file in place of the global `NDEBUG`.
+ *   ship, or `NDEBUG` at the call names a declaration of the file.
  */
 function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | undefined {
   if (call.ndebugBound) return undefined;

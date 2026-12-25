@@ -516,10 +516,7 @@ interface RowCallBase {
   readonly context: StmtContext;
   /** Whether the call sits in code that runs only when called, or when an instance is built. */
   readonly nested: boolean;
-  /**
-   * Whether `NDEBUG` at the call resolves to a declaration of the file rather than the global: a
-   * debug check emitted in place of the call would read that declaration.
-   */
+  /** Whether `NDEBUG` at the call resolves to a declaration of the file rather than the global. */
   readonly ndebugBound: boolean;
 }
 
