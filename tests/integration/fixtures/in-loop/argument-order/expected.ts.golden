@@ -1,0 +1,67 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: row-has-array
+// rewrite-applies: row-enable-values
+// rewrite-applies: row-get-required
+// rewrite-applies: row-get-optional
+// rewrite-applies: row-set-optional
+// rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  each,
+  enable,
+  get,
+  has,
+  register,
+  set,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("RankSpot", { x: 0, y: 0 });
+const Badge = component("RankBadge", { stars: 0, shiny: false });
+const Sash = component("RankSash");
+
+/**
+ * Records each evaluation of the world, component, and value arguments, which run once each in the order written.
+ *
+ * @returns The evaluations, what the reads gave, and the fields the calls left.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const storage = register(world, archetype([Spot], [Badge, Sash]));
+  const id = spawn(storage, { RankSpot: { x: 1, y: 2 } });
+  let order = "";
+  let given = "";
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:RankSpot{1:x=n,1:y=n}|c9:RankBadge{5:shiny=b,5:stars=n}c8:RankSash{}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const RankBadgeRecord = storage_1.RankBadge, RankSpotRecord = storage_1.RankSpot;
+          const starsColumn = RankBadgeRecord.stars, shinyColumn = RankBadgeRecord.shiny, xColumn = RankSpotRecord.x, yColumn = RankSpotRecord.y, entities = storage_1.entities, mask = storage_1.mask;
+          const RankBadgeComponent = storage_1.componentByName.get("RankBadge");
+          let world_1, component_1, values, world_2, component_2, component_3, world_3, component_4, world_4, component_5, value, world_5, component_6, value_1, component_7, value_2, component_8;
+          for (let i = n - 1; i >= 0; i--) {
+              (world_1 = ((order += "w"), world), component_1 = ((order += "c"), Badge), values = ((order += "v;"), { stars: 4 }), (world_1 !== storage_1.world || ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankBadge", component_1)) ? enable(world_1, entities[i], component_1, values) : ecstatic_internal.enableOne(storage_1, i, RankBadgeComponent, values)));
+              given += `${(world_2 = ((order += "w"), world), component_2 = ((order += "a"), Badge), component_3 = ((order += "b;"), Sash), (world_2 !== storage_1.world || ((typeof NDEBUG === "undefined" || !NDEBUG) && (!ecstatic_internal.isStorageComponent(storage_1, "RankBadge", component_2) || !ecstatic_internal.isStorageComponent(storage_1, "RankSash", component_3))) ? has(world_2, entities[i], [component_2, component_3]) : ((~mask[i] & 3) === 0)))},`;
+              given += `${(world_3 = ((order += "w"), world), component_4 = ((order += "c;"), Badge), (world_3 !== storage_1.world || ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankBadge", component_4)) ? get(world_3, entities[i], component_4.stars) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RankBadge") : starsColumn[i])))};`;
+              (world_4 = ((order += "w"), world), component_5 = ((order += "c"), Badge), value = ((order += "v;"), true), (world_4 !== storage_1.world || ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankBadge", component_5)) ? set(world_4, entities[i], component_5.shiny, value) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("RankBadge") : shinyColumn[i] = (value === true ? 1 : 0))));
+              (world_5 = ((order += "w"), world), component_6 = ((order += "c"), Spot), value_1 = ((order += "y"), (component_7 = Spot, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankSpot", component_7) ? get(storage, entities[i], component_7.x) : xColumn[i]))), value_2 = ((order += "x;"), (component_8 = Spot, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankSpot", component_8) ? get(storage, entities[i], component_8.y) : yColumn[i]))), (world_5 !== storage_1.world || ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "RankSpot", component_6)) ? set(world_5, entities[i], component_6, { y: value_1, x: value_2 }) : (yColumn[i] = value_1, xColumn[i] = value_2)));
+          }
+      }
+  }
+
+  return {
+    order,
+    given,
+    fields: [
+      get(storage, id, Spot.x),
+      get(storage, id, Spot.y),
+      get(storage, id, Badge.stars),
+      get(storage, id, Badge.shiny),
+    ],
+  };
+}

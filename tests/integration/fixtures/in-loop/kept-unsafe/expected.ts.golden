@@ -1,0 +1,142 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: mode-hoisted
+// rewrite-applies: mode-realloc-safe
+import {
+  archetype,
+  component,
+  createWorld,
+  despawn,
+  disable,
+  each,
+  enable,
+  get,
+  has,
+  hasAny,
+  register,
+  set,
+  spawn,
+  type Storage,
+} from "ecstatic";
+
+const Spot = component("StaySpot", { x: 0 });
+const Mark = component("StayMark");
+const Stay = archetype([Spot], [Mark]);
+
+/** A storage of three rows whose x is 0, 1, then 2, the first one marked. */
+function filled(): Storage<typeof Stay> {
+  const storage = register(createWorld(), Stay);
+  spawn(storage, { StaySpot: { x: 0 }, StayMark: true });
+  spawn(storage, { StaySpot: { x: 1 } });
+  spawn(storage, { StaySpot: { x: 2 } });
+  return storage;
+}
+
+/** The x of every row of `storage`, in visit order. */
+function left(storage: Storage<typeof Stay>): number[] {
+  const xs: number[] = [];
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:StaySpot{1:x=n}|c8:StayMark{}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const StaySpotRecord = storage_1.StaySpot;
+          for (let i = n - 1; i >= 0; i--) {
+              xs.push(StaySpotRecord.x[i]);
+          }
+      }
+  }
+  return xs;
+}
+
+/** Calls every op but despawn beside a call to a function that could move the current entity. */
+function besideHazard(): unknown {
+  const storage = filled();
+  const trace: unknown[] = [];
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:StaySpot{1:x=n}|c8:StayMark{}");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              trace.push(has(storage, storage_2.entities[i_1], Mark), hasAny(storage, storage_2.entities[i_1], [Mark]));
+              enable(storage, storage_2.entities[i_1], Mark);
+              disable(storage, storage_2.entities[i_1], Mark);
+              set(storage, storage_2.entities[i_1], Spot.x, get(storage, storage_2.entities[i_1], Spot.x) + 10);
+          }
+      }
+  }
+  return [trace, left(storage)];
+}
+
+/** Despawns twice on each row, so the second call and the read after it may find another entity in the row. */
+function besideRemoval(): unknown {
+  const storage = filled();
+  let marked = 0;
+  {
+      const storage_3 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:StaySpot{1:x=n}|c8:StayMark{}");
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const StaySpotRecord_1 = storage_3.StaySpot;
+          const xColumn = StaySpotRecord_1.x, entities = storage_3.entities;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              if (has(storage, entities[i_2], Mark))
+                  marked += 1;
+              if (xColumn[i_2] === 1)
+                  despawn(storage, entities[i_2]);
+              else if (xColumn[i_2] === 2)
+                  despawn(storage, entities[i_2]);
+          }
+      }
+  }
+  return [marked, left(storage)];
+}
+
+/** Despawns in a loop of the body, which can run the call again once the row holds another entity. */
+function repeated(): unknown {
+  const storage = filled();
+  {
+      const storage_4 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:StaySpot{1:x=n}|c8:StayMark{}");
+      const n_3 = storage_4.n;
+      if (n_3 > 0) {
+          const StaySpotRecord_2 = storage_4.StaySpot;
+          const xColumn_1 = StaySpotRecord_2.x, entities_1 = storage_4.entities;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              for (let turn = 0; turn < 2; turn++) {
+                  if (xColumn_1[i_3] === turn)
+                      despawn(storage, entities_1[i_3]);
+              }
+          }
+      }
+  }
+  return left(storage);
+}
+
+/** Despawns after a call to a function that could have moved the current entity. */
+function late(): unknown {
+  const storage = filled();
+  const visited: number[] = [];
+  {
+      const storage_5 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:StaySpot{1:x=n}|c8:StayMark{}");
+      const n_4 = storage_5.n;
+      if (n_4 > 0) {
+          const StaySpotRecord_3 = storage_5.StaySpot;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              visited.push(StaySpotRecord_3.x[i_4]);
+              despawn(storage, storage_5.entities[i_4]);
+          }
+      }
+  }
+  return [visited, left(storage)];
+}
+
+/**
+ * Runs every loop whose in-loop calls the rewrite leaves as written because the current entity can have left its row.
+ *
+ * @returns What each loop read and left.
+ */
+export function scenario(): unknown {
+  return [besideHazard(), besideRemoval(), repeated(), late()];
+}

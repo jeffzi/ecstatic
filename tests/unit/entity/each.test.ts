@@ -5,11 +5,16 @@ import {
   components,
   createWorld,
   despawn,
+  disable,
   each,
+  enable,
   f32,
   get,
+  has,
+  hasAny,
   i16,
   register,
+  relation,
   set,
   spawn,
   spawnMany,
@@ -235,6 +240,150 @@ describe("each — edge cases", () => {
 
     assert(col != null);
     expect(col["active"]?.[0]).toBe(1);
+  });
+});
+
+describe("each — ops on the current entity", () => {
+  const { EachTestArmor: Armor } = components({
+    EachTestArmor: { hp: 5, worn: false },
+  });
+  const { EachTestAsleep: Asleep } = components({ EachTestAsleep: {} });
+
+  /** A world and its storage of four rows whose x is 1 to 4, those of even x wearing armor of 10 times x hp. */
+  function createArmored() {
+    const world = createWorld();
+    const storage = register(world, archetype([Position], [Armor, Asleep]));
+    const ids = [1, 2, 3, 4].map((x) =>
+      x % 2 === 0
+        ? spawn(storage, { EachTestPosition: { x }, EachTestArmor: { hp: x * 10, worn: true } })
+        : spawn(storage, { EachTestPosition: { x } }),
+    );
+    return { world, storage, ids };
+  }
+
+  it("has and hasAny test the entity's components", () => {
+    const { world, storage, ids } = createArmored();
+    for (const id of ids.slice(2)) enable(storage, id, Asleep);
+
+    let seen = "";
+    each(storage, (e) => {
+      seen += `${has(storage, e.id, Armor)},${has(world, e.id, [Armor, Asleep])},`;
+      seen += `${hasAny(storage, e.id, [Armor, Asleep])};`;
+    });
+
+    expect(seen).toBe("true,true,true;false,false,true;true,false,true;false,false,false;");
+  });
+
+  it("a filtered pass and a later read of the slot see enable and disable", () => {
+    const { world, storage } = createArmored();
+
+    let worn = 0;
+    each(storage, (e) => {
+      if (has(storage, e.id, Armor)) disable(world, e.id, Armor);
+      else enable(storage, e.id, Armor, { hp: e.EachTestPosition.x });
+      if (e.EachTestArmor !== undefined) worn += e.EachTestArmor.hp;
+    });
+    let visited = "";
+    each(storage, { all: [Armor] }, (e) => {
+      visited += `${e.EachTestPosition.x};`;
+    });
+
+    expect(worn).toBe(4);
+    expect(visited).toBe("3;1;");
+  });
+
+  it("get and set reach the entity's fields, booleans included", () => {
+    const { world, storage, ids } = createArmored();
+
+    each(storage, { all: [Armor] }, (e) => {
+      set(storage, e.id, Position, {
+        x: get(world, e.id, Position.y) - 1,
+        y: get(storage, e.id, Position.x),
+      });
+      set(world, e.id, Armor.hp, get(storage, e.id, Armor.hp) + 1);
+      set(storage, e.id, Armor.worn, !get(storage, e.id, Armor.worn));
+    });
+
+    const [first, second] = ids;
+    assert(first !== undefined && second !== undefined);
+    expect([get(storage, first, Position.x), get(storage, first, Position.y)]).toStrictEqual([
+      1, 0,
+    ]);
+    expect([get(storage, second, Position.x), get(storage, second, Position.y)]).toStrictEqual([
+      -1, 2,
+    ]);
+    expect([get(storage, second, Armor.hp), get(storage, second, Armor.worn)]).toStrictEqual([
+      21,
+      false,
+    ]);
+  });
+
+  it("get errors for a disabled component #checked", () => {
+    const { storage } = createArmored();
+
+    let read = 0;
+    expect(() => {
+      each(storage, (e) => {
+        read += get(storage, e.id, Armor.hp);
+      });
+    }).toThrow("component EachTestArmor not enabled on entity");
+    expect(read).toBe(40);
+  });
+
+  it("set errors for a component its own value disables #checked", () => {
+    const { storage, ids } = createArmored();
+
+    expect(() => {
+      each(storage, { all: [Armor] }, (e) => {
+        set(storage, e.id, Armor.hp, (disable(storage, e.id, Armor), 7));
+      });
+    }).toThrow("component EachTestArmor not enabled on entity");
+    expect(ids.map((id) => has(storage, id, Armor))).toStrictEqual([false, true, false, false]);
+  });
+
+  it("enable errors for a relation a cast hides #checked", () => {
+    const Bond = relation("EachTestBond");
+    const hidden = Bond as unknown as typeof Armor;
+    const { storage } = createArmored();
+
+    expect(() => {
+      each(storage, (e) => {
+        enable(storage, e.id, hidden);
+      });
+    }).toThrow("EachTestBond is a relation — use link() instead");
+  });
+
+  it("despawn removes the entity and the pass visits every other one once", () => {
+    const { world, storage } = createArmored();
+
+    let visited = "";
+    each(storage, (e) => {
+      visited += `${e.EachTestPosition.x};`;
+      if (e.EachTestPosition.x % 2 === 1) despawn(storage, e.id);
+    });
+    let left = "";
+    each(storage, { all: [Armor] }, (e) => {
+      left += `${e.EachTestPosition.x};`;
+      if (e.EachTestPosition.x === 4) despawn(world, e.id);
+    });
+
+    expect(visited).toBe("4;3;2;1;");
+    expect(left).toBe("2;4;");
+    expect(storage.n).toBe(1);
+  });
+
+  it("a call on another world reaches that world's entity of the same id", () => {
+    const { storage, ids } = createArmored();
+    const other = createArmored();
+
+    each(storage, (e) => {
+      set(other.world, e.id, Position.x, get(other.world, e.id, Position.x) * 100);
+    });
+
+    expect(ids.map((id) => get(storage, id, Position.x))).toStrictEqual([1, 2, 3, 4]);
+    expect(other.ids.map((id) => get(other.storage, id, Position.x))).toStrictEqual([
+      100, 200, 300, 400,
+    ]);
   });
 });
 

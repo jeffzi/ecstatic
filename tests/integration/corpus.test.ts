@@ -20,7 +20,13 @@ import {
   reasonInfo,
   type Site,
 } from "../../src/plugin/optimizer/facts.js";
-import { type Bail, plan, type PlanResult } from "../../src/plugin/optimizer/plan.js";
+import {
+  type Bail,
+  type EachInlining,
+  plan,
+  type PlannedRowCall,
+  type PlanResult,
+} from "../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
   type RewriteSeams,
@@ -408,6 +414,52 @@ function runDiagnostics(run: CorpusRun, strict: boolean): readonly BailDiagnosti
   return bailDiagnostics(bails, strict);
 }
 
+/** The argument form that tells an in-loop call apart from the other calls of its op. */
+function argumentForm({ call }: PlannedRowCall): string {
+  if (call.op === "enable") return call.values === undefined ? "bare" : "values";
+  return "argument" in call ? call.argument : "plain";
+}
+
+/** Whether `call` names a field of a component that the shape of `inlining` holds as optional. */
+function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boolean {
+  const name = "field" in call ? call.field.component.name : undefined;
+  return shape.optional.some((component) => component.name === name);
+}
+
+/**
+ * Each in-loop call `planned` rewrites, as what selects its rewrite.
+ *
+ * @param planned - The plan of one file; `undefined` gives no key.
+ * @returns One key per call: the form, op, and argument form, then `optional` when the field it
+ *   reads or writes belongs to an optional component.
+ */
+function rowCallKeys(planned: PlanResult | undefined): string[] {
+  return (planned?.rewrites ?? []).flatMap((inlining) =>
+    (inlining.rowCalls ?? []).map((row) => {
+      const optional = namesOptional(inlining, row) ? " optional" : "";
+      return `${row.call.form} ${row.call.op} ${argumentForm(row)}${optional}`;
+    }),
+  );
+}
+
+/** Every key of {@link rowCallKeys}: each op variant, in storage form and in world form. */
+const ROW_CALL_KEYS = ["storage", "world"].flatMap((form) =>
+  [
+    "has component",
+    "has array",
+    "hasAny array",
+    "enable bare",
+    "enable values",
+    "disable plain",
+    "get plain",
+    "get plain optional",
+    "set field",
+    "set field optional",
+    "set record",
+    "despawn plain",
+  ].map((variant) => `${form} ${variant}`),
+);
+
 /** The 1-based line of `index` in `text`. */
 function lineOf(text: string, index: number): number {
   return text.slice(0, index).split("\n").length;
@@ -539,6 +591,12 @@ describe("fixture corpus", () => {
 
     expect({ gaps, uncovered }).toStrictEqual({ gaps: [], uncovered: [] });
   });
+
+  it("rewrites every variant of the in-loop ops in storage form and in world form", () => {
+    const keys = new Set([...run.planned.values()].flatMap(rowCallKeys));
+
+    expect([...keys].toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());
+  });
 });
 
 describe("reported reasons", () => {
@@ -574,12 +632,13 @@ describe("storage shape fixtures", () => {
 describe("benchmarks", () => {
   const systemsFile = join(BENCHMARK_ROOT, "systems.ts");
   const iterationFile = join(BENCHMARK_ROOT, "iteration.bench.ts");
+  const inLoopFile = join(BENCHMARK_ROOT, "in-loop.bench.ts");
   let session: Session;
   let run: CorpusRun;
 
   beforeAll(async () => {
     session = await openSession(join(BENCHMARK_ROOT, "tsconfig.json"));
-    run = await rewriteAll(session, [systemsFile, iterationFile]);
+    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile]);
   }, CORPUS_TIMEOUT_MS);
 
   afterAll(() => session.close());
@@ -603,6 +662,12 @@ describe("benchmarks", () => {
       .map(({ mode }) => mode);
 
     expect(modes).toStrictEqual(["realloc-safe"]);
+  });
+
+  it("rewrite the one op call of every in-loop benchmark", () => {
+    const keys = rowCallKeys(run.planned.get(inLoopFile));
+
+    expect(keys.toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());
   });
 });
 

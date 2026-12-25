@@ -128,3 +128,89 @@ describe("an each call compiled hoisted whose body spawns through a cast that li
     );
   });
 });
+
+/** What a walk of the component fixture left, as its `Outcome` reports it. */
+interface ShipOutcome {
+  readonly error: string | undefined;
+  readonly read: string;
+  readonly hull: boolean;
+  readonly sail: boolean;
+  readonly hp: number;
+}
+
+/** The ship as every walk finds it: the hull enabled with 1 hp, the sail disabled. */
+const UNTOUCHED_SHIP: ShipOutcome = {
+  error: undefined,
+  read: "",
+  hull: true,
+  sail: false,
+  hp: 1,
+};
+
+/** Imports the component fixture's golden against a fresh module registry and runs its `walk` through `lie`. */
+async function runCompiledShipWalk(walk: string, lie: string): Promise<unknown> {
+  const run = await loadFixtureExport(fixturePath("divergent/lying-component", GOLDEN_FILE), walk);
+  return run(lie);
+}
+
+describe("an each call whose body names a component through a cast that lies about it", () => {
+  describe.runIf(DEBUG)("with DEBUG on", () => {
+    it.each<{ walk: string; lie: string; left: Partial<ShipOutcome> }>([
+      { walk: "hasThroughLie", lie: "held", left: { read: "false" } },
+      {
+        walk: "hasThroughLie",
+        lie: "absent",
+        left: { error: "component MaskedReef is not optional on this archetype" },
+      },
+      { walk: "disableThroughLie", lie: "held", left: {} },
+      {
+        walk: "disableThroughLie",
+        lie: "relation",
+        left: { error: "MaskedTow is a relation — use unlink() instead" },
+      },
+      {
+        walk: "getThroughLie",
+        lie: "held",
+        left: { error: "component MaskedSail not enabled on entity" },
+      },
+      {
+        walk: "getThroughLie",
+        lie: "absent",
+        left: { error: "component MaskedReef not on this archetype" },
+      },
+      {
+        walk: "setThroughLie",
+        lie: "held",
+        left: { error: "component MaskedSail not enabled on entity" },
+      },
+      {
+        walk: "setThroughLie",
+        lie: "absent",
+        left: { error: "component MaskedReef not on this archetype" },
+      },
+    ])(
+      "$walk leaves what the runtime call leaves for the $lie component the cast hides",
+      async ({ walk, lie, left }) => {
+        const outcome = await runCompiledShipWalk(walk, lie);
+
+        expect(outcome).toStrictEqual({ ...UNTOUCHED_SHIP, ...left });
+      },
+    );
+  });
+
+  describe.runIf(!DEBUG)("with NDEBUG set", () => {
+    it.each<{ walk: string; lie: string; left: Partial<ShipOutcome> }>([
+      { walk: "hasThroughLie", lie: "absent", left: { read: "true" } },
+      { walk: "disableThroughLie", lie: "relation", left: { hull: false, hp: 0 } },
+      { walk: "getThroughLie", lie: "absent", left: { read: "1" } },
+      { walk: "setThroughLie", lie: "absent", left: { hp: 9 } },
+    ])(
+      "$walk acts on the storage's component of the claimed name, the descriptor check stripped",
+      async ({ walk, lie, left }) => {
+        const outcome = await runCompiledShipWalk(walk, lie);
+
+        expect(outcome).toStrictEqual({ ...UNTOUCHED_SHIP, ...left });
+      },
+    );
+  });
+});

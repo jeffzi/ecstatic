@@ -19,6 +19,7 @@ import {
   type VariableDeclaration,
 } from "typescript/ast";
 import {
+  createArrayLiteralExpression,
   createBinaryExpression,
   createCallExpression,
   createConditionalExpression,
@@ -26,7 +27,9 @@ import {
   createIdentifier,
   createKeywordExpression,
   createNumericLiteral,
+  createObjectLiteralExpression,
   createParenthesizedExpression,
+  createPrefixUnaryExpression,
   createPropertyAccessExpression,
   createPropertyAssignment,
   createStringLiteral,
@@ -167,6 +170,44 @@ export function propertyAssignment(key: PropertyName, value: Expression): Object
 }
 
 /**
+ * An array literal.
+ *
+ * @param elements - Its elements.
+ * @returns `[...elements]`.
+ */
+export function arrayLiteral(elements: readonly Expression[]): Expression {
+  return createArrayLiteralExpression(elements, false);
+}
+
+/**
+ * An object literal.
+ *
+ * @param entries - The name and value of each property, in order.
+ * @returns `{ name: value, ... }`, a name that is no identifier spelled as a string.
+ */
+export function recordLiteral(
+  entries: readonly (readonly [name: string, value: Expression])[],
+): Expression {
+  return createObjectLiteralExpression(
+    entries.map(([name, value]) =>
+      propertyAssignment(IDENTIFIER_NAME.test(name) ? createIdentifier(name) : string(name), value),
+    ),
+    false,
+  );
+}
+
+/**
+ * A plain, non-optional call.
+ *
+ * @param callee - The function called.
+ * @param args - The arguments.
+ * @returns `callee(...args)`.
+ */
+export function call(callee: Expression, args: readonly Expression[]): Expression {
+  return createCallExpression(callee, undefined, undefined, args, NodeFlags.None);
+}
+
+/**
  * A call of a member of the internal entry's namespace import.
  *
  * @param namespace - The name of the namespace import.
@@ -179,13 +220,7 @@ export function namespaceCall(
   name: string,
   args: readonly Expression[],
 ): Expression {
-  return createCallExpression(
-    member(createIdentifier(namespace), name),
-    undefined,
-    undefined,
-    args,
-    NodeFlags.None,
-  );
+  return call(member(createIdentifier(namespace), name), args);
 }
 
 /**
@@ -245,6 +280,26 @@ export function assignTo(target: Expression, value: Expression): Expression {
  */
 export function decode(element: Expression): Expression {
   return parenthesized(binary(element, SyntaxKind.ExclamationEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A test that a number is 0.
+ *
+ * @param value - The number.
+ * @returns `(value === 0)`.
+ */
+export function isZero(value: Expression): Expression {
+  return parenthesized(binary(value, SyntaxKind.EqualsEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A negation.
+ *
+ * @param operand - What is negated.
+ * @returns `!operand`.
+ */
+export function negate(operand: Expression): Expression {
+  return createPrefixUnaryExpression(SyntaxKind.ExclamationToken, operand);
 }
 
 /**

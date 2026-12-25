@@ -27,7 +27,9 @@ import { flattenSites } from "../unit/optimizer/sites.js";
 import { REPO_ROOT } from "../unit/plugin/tsconfig-fixtures.js";
 import {
   NO_FILTER_GUARDS,
+  NO_NOT_ENABLED_GUARDS,
   NO_SHAPE_GUARDS,
+  NO_STORAGE_COMPONENT_GUARDS,
   runtimeDebug,
   unstrippedProblems,
 } from "./unstripped.js";
@@ -114,21 +116,36 @@ const GATED_GUARD = `(${CHECKER_GATE}) && ${BARE_GUARD}`;
 const FILTER_LIST =
   "(ecstatic_internal.assertFilterMember(storage, element, true), ecstatic_internal.assertFilterMember(storage, element, false))";
 
-/** A comma list of filter-element guards gated by {@link CHECKER_GATE}, as the emitter writes one. */
-const GATED_FILTER_GUARD = `(${CHECKER_GATE}) && ${FILTER_LIST};`;
+const NOT_ENABLED_CALL = 'ecstatic_internal.throwNotEnabled("Shield")';
+
+const STORAGE_COMPONENT_CALL = 'ecstatic_internal.isStorageComponent(storage, "Shield", held)';
+
+/** The guards the emitter writes inside an expression, each with the label its problems name. */
+const EXPRESSION_GUARDS = [
+  { label: "not-enabled guard", call: NOT_ENABLED_CALL },
+  { label: "storage-component guard", call: STORAGE_COMPONENT_CALL },
+];
+
+/** A call of every guard but the shape guard. */
+const UNSHAPED_CALLS = [FILTER_LIST, NOT_ENABLED_CALL, STORAGE_COMPONENT_CALL];
 
 /** The test module the rejecting cases write their outputs as. */
 const REJECTED_MODULE = "tests/unit/a.test.ts";
 
-/** The test module beside a rejecting case's outputs that holds a gated filter-element guard. */
+/** The test module beside a case's outputs that holds the gated guards those outputs lack. */
 const GATED_MODULE = "tests/unit/gated.test.ts";
 
-/** The problem named for a guard on line 4 of {@link REJECTED_MODULE} whose gate reads an `NDEBUG` the file binds. */
-const SHADOWED = `${REJECTED_MODULE}:4: the shape guard is gated by ${CHECKER_GATE} (reading the file's own NDEBUG), not by the runtime's DEBUG initializer`;
+/** The gate a problem names when {@link CHECKER_GATE} reads an `NDEBUG` the file binds. */
+const SHADOWED_GATE = `${CHECKER_GATE} (reading the file's own NDEBUG)`;
 
-/** The problem named for a shape guard on line 4 of {@link REJECTED_MODULE} gated by `gate` alone. */
-function gatedOtherwise(gate: string): string {
-  return `${REJECTED_MODULE}:4: the shape guard is gated by ${gate}, not by the runtime's DEBUG initializer`;
+/** The problem named for a guard on line 4 of {@link REJECTED_MODULE} that no gate covers. */
+function withoutGate(label: string): string {
+  return `${REJECTED_MODULE}:4: the ${label} runs without a DEBUG gate`;
+}
+
+/** The problem named for a guard on line 4 of {@link REJECTED_MODULE} gated by `gate` alone. */
+function gatedOtherwise(gate: string, label = "shape guard"): string {
+  return `${REJECTED_MODULE}:4: the ${label} is gated by ${gate}, not by the runtime's DEBUG initializer`;
 }
 
 /**
@@ -190,6 +207,11 @@ export function run(storage: unknown): void {
 `;
 }
 
+/** Statements on one line that each run one of `calls` behind `gate`. */
+function gatedCalls(gate: string, calls: readonly string[]): string {
+  return calls.map((call) => `(${gate}) && ${call};`).join(" ");
+}
+
 /** The slash-separated path of `file` from the repository root. */
 function repoName(file: string): string {
   return relativePath(REPO_ROOT, file);
@@ -211,11 +233,19 @@ async function checkerProblems(outputs: Readonly<Record<string, string>>): Promi
   return unstrippedProblems(await parsed(outputs), checkerRuntime);
 }
 
-/** The problems with `outputs` beside {@link GATED_MODULE}, so no filter-element guard is missing. */
+/** The problems with `outputs` beside {@link GATED_MODULE}, so only a shape guard can be missing. */
 async function gatingProblems(outputs: Readonly<Record<string, string>>): Promise<string[]> {
   return await checkerProblems({
-    [GATED_MODULE]: guardedModule("", GATED_FILTER_GUARD),
+    [GATED_MODULE]: guardedModule("", gatedCalls(CHECKER_GATE, UNSHAPED_CALLS)),
     ...outputs,
+  });
+}
+
+/** The problems with a module holding `guard` on line 4, beside a gated call of every guard. */
+async function guardProblems(guard: string, declarations = ""): Promise<string[]> {
+  return await checkerProblems({
+    [GATED_MODULE]: guardedModule("", `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, UNSHAPED_CALLS)}`),
+    [REJECTED_MODULE]: guardedModule(declarations, guard),
   });
 }
 
@@ -321,7 +351,7 @@ describe("unstrippedProblems", () => {
       expect(kept).toStrictEqual(expected);
     });
 
-    it("finds every shape guard gated by the runtime's DEBUG initializer", () => {
+    it("finds every guard gated by the runtime's DEBUG initializer", () => {
       const problems = unstrippedProblems(outputs, runtime);
 
       expect(problems).toStrictEqual([]);
@@ -368,7 +398,14 @@ describe("unstrippedProblems", () => {
         }),
       },
     ])("reports nothing for $name", async ({ outputs }) => {
-      const files = await parsed(outputs());
+      const expressionGuards = gatedCalls(runtime.getText(), [
+        NOT_ENABLED_CALL,
+        STORAGE_COMPONENT_CALL,
+      ]);
+      const files = await parsed({
+        [GATED_MODULE]: guardedModule("", expressionGuards),
+        ...outputs(),
+      });
 
       const problems = unstrippedProblems(files, runtime);
 
@@ -399,6 +436,33 @@ describe("unstrippedProblems", () => {
       const problems = await gatingProblems({
         [REJECTED_MODULE]: guardedModule(declarations, guard),
       });
+
+      expect(problems).toStrictEqual([]);
+    });
+
+    it.each([
+      {
+        name: "the true branch of a conditional whose test opens with the gate",
+        guard: `void ((${CHECKER_GATE}) && (mask[i] & 1) === 0 ? ${NOT_ENABLED_CALL} : col[i]);`,
+      },
+      {
+        name: "the true branch of a conditional whose test ends with the gate",
+        guard: `void ((mask[i] & 1) === 0 && (${CHECKER_GATE}) ? ${NOT_ENABLED_CALL} : col[i]);`,
+      },
+      {
+        name: "the false branch of a conditional inside a gated true branch",
+        guard: `void ((${CHECKER_GATE}) ? (held ? col[i] : ${NOT_ENABLED_CALL}) : col[i]);`,
+      },
+      {
+        name: "a conditional's test, right of the gate",
+        guard: `void ((${CHECKER_GATE}) && !${STORAGE_COMPONENT_CALL} ? mask[i] : col[i]);`,
+      },
+      {
+        name: "the gated right operand of an || test",
+        guard: `void (held !== storage.world || ((${CHECKER_GATE}) && !${STORAGE_COMPONENT_CALL}) ? mask[i] : col[i]);`,
+      },
+    ])("reports nothing for a guard in $name", async ({ guard }) => {
+      const problems = await guardProblems(guard);
 
       expect(problems).toStrictEqual([]);
     });
@@ -443,7 +507,7 @@ describe("unstrippedProblems", () => {
         [REJECTED_MODULE]: guardedModule(declarations, guard),
       });
 
-      expect(problems).toStrictEqual([SHADOWED]);
+      expect(problems).toStrictEqual([gatedOtherwise(SHADOWED_GATE)]);
     });
   });
 
@@ -529,13 +593,61 @@ describe("unstrippedProblems", () => {
         ),
       );
       const files = await parsed({
-        [GATED_MODULE]: guardedModule("", `enabled(NDEBUG, true) && ${FILTER_LIST};`),
+        [GATED_MODULE]: guardedModule("", gatedCalls("enabled(NDEBUG, true)", UNSHAPED_CALLS)),
         [REJECTED_MODULE]: guardedModule("", `enabled(NDEBUG) && ${BARE_GUARD}`),
       });
 
       const problems = unstrippedProblems(files, callRuntime);
 
       expect(problems).toStrictEqual([gatedOtherwise("enabled(NDEBUG)")]);
+    });
+  });
+
+  describe.each(EXPRESSION_GUARDS)(
+    "when a $label can run while DEBUG is off",
+    ({ label, call }) => {
+      it.each([
+        { name: "no gate", guard: `${call};`, expected: withoutGate(label) },
+        {
+          name: "another identifier as its gate",
+          guard: `enabled && ${call};`,
+          expected: gatedOtherwise("enabled", label),
+        },
+        {
+          name: "a gate that reads a binding of the file",
+          declarations: "const NDEBUG = false;",
+          guard: `(${CHECKER_GATE}) && ${call};`,
+          expected: gatedOtherwise(SHADOWED_GATE, label),
+        },
+      ])("names a guard with $name", async ({ declarations, guard, expected }) => {
+        const problems = await guardProblems(guard, declarations);
+
+        expect(problems).toStrictEqual([expected]);
+      });
+    },
+  );
+
+  describe("when a conditional's test leaves a guard without a gate", () => {
+    it.each([
+      {
+        name: "the true branch of an || test",
+        guard: `void ((${CHECKER_GATE}) || other ? ${NOT_ENABLED_CALL} : 0);`,
+        expected: gatedOtherwise(`(${CHECKER_GATE}) || other`, "not-enabled guard"),
+      },
+      {
+        name: "the false branch",
+        guard: `void ((${CHECKER_GATE}) ? 0 : ${NOT_ENABLED_CALL});`,
+        expected: withoutGate("not-enabled guard"),
+      },
+      {
+        name: "the test, left of the gate",
+        guard: `void (!${STORAGE_COMPONENT_CALL} && (${CHECKER_GATE}) ? 1 : 0);`,
+        expected: withoutGate("storage-component guard"),
+      },
+    ])("names a guard in $name", async ({ guard, expected }) => {
+      const problems = await guardProblems(guard);
+
+      expect(problems).toStrictEqual([expected]);
     });
   });
 
@@ -580,11 +692,22 @@ describe("unstrippedProblems", () => {
     });
   });
 
-  describe("when no test module holds a filter-element guard", () => {
-    it("reports it has nothing to check", async () => {
-      const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", GATED_GUARD) });
+  describe("when no test module holds one of the other guards", () => {
+    it.each([
+      { name: "filter-element guard", call: FILTER_LIST, expected: NO_FILTER_GUARDS },
+      { name: "not-enabled guard", call: NOT_ENABLED_CALL, expected: NO_NOT_ENABLED_GUARDS },
+      {
+        name: "storage-component guard",
+        call: STORAGE_COMPONENT_CALL,
+        expected: NO_STORAGE_COMPONENT_GUARDS,
+      },
+    ])("reports it has no $name to check", async ({ call, expected }) => {
+      const others = UNSHAPED_CALLS.filter((other) => other !== call);
+      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, others)}`;
 
-      expect(problems).toStrictEqual([NO_FILTER_GUARDS]);
+      const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", guards) });
+
+      expect(problems).toStrictEqual([expected]);
     });
   });
 });

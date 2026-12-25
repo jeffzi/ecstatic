@@ -1,7 +1,8 @@
 /**
  * The rewrite catalog: every rule the fixture corpus must cover. A rule is a mode of the emitted
- * loop, a row of the view lowering table, a destructuring form, or a callback transplant case. A
- * loop applies a rule when building it takes the code path the rule names.
+ * loop, a row of the view lowering table, a destructuring form, a call on the current entity, or a
+ * callback transplant case. A loop applies a rule when building it takes the code path the rule
+ * names.
  */
 
 /** The rules of the rewrite catalog, in catalog order, each spelled as a fixture's rewrite claim. */
@@ -78,6 +79,26 @@ export const RULES = [
   "destructure-default-typed",
   // Applies a field default to undefined on a plain-array column.
   "destructure-default-plain",
+
+  // The calls on the current entity that act on the row index, one rule per op and form of its
+  // arguments, `get` and a field `set` split again by whether the component is optional. The first
+  // three test bits of the row's mask.
+  "row-has",
+  "row-has-array",
+  "row-has-any",
+  "row-enable",
+  "row-enable-values",
+  "row-disable",
+  "row-get-required",
+  // Checks under DEBUG that the component is enabled on the row, as the optional writes do.
+  "row-get-optional",
+  "row-set-required",
+  "row-set-optional",
+  // Evaluates every value of a record, then writes each named field once.
+  "row-set-record",
+  "row-despawn",
+  // Compares the world a call names with the storage's, and makes the runtime call on another.
+  "row-world-form",
 
   "callback-arrow",
   "callback-function",

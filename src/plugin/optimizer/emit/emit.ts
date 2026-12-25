@@ -71,6 +71,7 @@ import { FilterPass, type RowFilter, siteDeclarations } from "./filter.js";
 import { Lowering } from "./lowering.js";
 import { NameGenerator } from "./names.js";
 import { printSpliced, type PrintedFile, type Replacement } from "./print.js";
+import { RowCalls } from "./row-calls.js";
 import { RuntimeFilterPass } from "./runtime-filter.js";
 import { expressionStatement, Transplant } from "./transplant.js";
 
@@ -241,6 +242,8 @@ interface LoopParts {
 interface RowRewrites {
   readonly lowering: Lowering;
   readonly transplant: Transplant;
+  /** The rewrites of the calls on the current entity that act on the row index. */
+  readonly rowCalls: RowCalls;
   /** The shape key each spawn target the loop guards claims, by the target's node. */
   readonly spawnTargets: ReadonlyMap<Node, string>;
 }
@@ -324,8 +327,8 @@ class Loop {
    *   and rows run from the last to the first, each visited when the matcher flags it when the loop
    *   reaches it. A filter that folds to a skip leaves no loop. A filter resolved at runtime runs
    *   the unfiltered or the filtered row loop, as the resolution says.
-   * @throws Error when the call has no storage or no inline callback, or a use, return, spawn
-   *   target, filter element, or filter resolved at runtime is not in the node table or has no
+   * @throws Error when the call has no storage or no inline callback, or a use, return, row call,
+   *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
    *   lowering, or a filter resolved at runtime has its matcher read before it is resolved.
    */
   build(call: CallExpression, uses: readonly ViewUse[]): Block {
@@ -355,8 +358,8 @@ class Loop {
    *   is positive. A filter resolved at runtime runs the count and the loops only when it resolves
    *   to a matcher, and holds two row loops, each with its own copy of the body: one visiting every
    *   row, taken for a matcher whose masks are 0, and one visiting the rows the matcher flags.
-   * @throws Error when a use, return, or spawn target is not in the node table or has no lowering,
-   *   or a filter resolved at runtime has its matcher read before it is resolved.
+   * @throws Error when a use, return, row call, or spawn target is not in the node table or has no
+   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved.
    */
   #rowPass(pass: RowPass): Statement[] {
     const { call, callback, uses, storage, filter } = pass;
@@ -384,7 +387,15 @@ class Loop {
       applied: this.#applied,
     });
     this.#noteCallback(callback);
-    const rewrites = { lowering, transplant, spawnTargets: this.#spawnTargets() };
+    const { namespace, debug } = this.#guard;
+    const rowCalls = new RowCalls({
+      table: this.#table,
+      planned: this.#inlining.rowCalls,
+      lowering,
+      namespace,
+      debug,
+    });
+    const rewrites = { lowering, transplant, rowCalls, spawnTargets: this.#spawnTargets() };
     const rowLoop = (rowTest: Expression | undefined): Statement =>
       transplant.labeled(rowsFromLast(n, i, this.#rowBody(callback, rewrites), rowTest));
     const loops = filter?.loops(i, rowLoop) ?? [rowLoop(undefined)];
@@ -495,22 +506,26 @@ class Loop {
    *
    * @param callback - The inlined call's callback.
    * @param rewrites - The loop's lowerings of the callback's view uses; its rewrite of the
-   *   callback's returns, `var` declarations, and clashing labels; and the shape key each spawn
-   *   target to guard claims, by node.
-   * @returns The body's statements, with every view use lowered, every spawn target guarded, and
-   *   its own returns, `var` declarations, and clashing labels transplanted, after the `let` that
-   *   binds its `var` names
-   *   afresh. A parameter pattern binds with `let` ahead of the body, which then runs in a block of
-   *   its own, so the bindings stay assignable as parameters are, and their defaults see the
-   *   enclosing scope but not the names the body declares.
-   * @throws Error when a use has no lowering.
+   *   callback's returns, `var` declarations, and clashing labels; its rewrites of the planned calls
+   *   on the current entity; and the shape key each spawn target to guard claims, by node.
+   * @returns The body's statements, with every view use lowered, every planned call on the current
+   *   entity acting on the row, every spawn target guarded, and its own returns, `var` declarations,
+   *   and clashing labels transplanted, after the `let` that binds its `var` names afresh. A
+   *   parameter pattern binds with `let` ahead of the body, which then runs in a block of its own,
+   *   so the bindings stay assignable as parameters are, and their defaults see the enclosing scope
+   *   but not the names the body declares.
+   * @throws Error when a use or an operand of a planned call is not in the node table or has no
+   *   lowering, the plan names no column for a planned call's field, or a planned call has no
+   *   storage, world, or entity argument.
    */
   #rowBody(callback: InlineCallback, rewrites: RowRewrites): Statement[] {
-    const { lowering, transplant, spawnTargets } = rewrites;
+    const { lowering, transplant, rowCalls, spawnTargets } = rewrites;
     const rewrite = (node: Node): Node => {
       transplant.noteBodyRule(node, callback);
       const use = lowering.useOf(node);
       if (use !== undefined) return lowering.lower(node, use, visit);
+      const rowCall = rowCalls.lower(node, visit);
+      if (rowCall !== undefined) return rowCall;
       const list = isVariableDeclarationList(node)
         ? lowering.declarationList(node, visit)
         : undefined;

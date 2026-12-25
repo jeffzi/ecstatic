@@ -1,0 +1,52 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: mode-realloc-safe
+// rewrite-applies: row-despawn
+import { archetype, component, createWorld, despawn, each, register, spawn } from "ecstatic";
+
+const Spot = component("ReapSpot", { x: 0 });
+
+/**
+ * Despawns the current entity, then calls a helper that despawns the oldest one left. The loop then reaches rows
+ * past the storage's count, which still name an entity that is dead or lives in another row.
+ *
+ * @returns The rows visited, and the entities left.
+ */
+export function scenario(): unknown {
+  const storage = register(createWorld(), archetype([Spot]));
+  const ids = Array.from({ length: 7 }, (_, x) => spawn(storage, { ReapSpot: { x } }));
+  const waiting = [...ids];
+  const visited: number[] = [];
+  const dropOldest = (): void => {
+    const oldest = waiting.shift();
+    if (oldest !== undefined && waiting.length > 4) despawn(storage, oldest);
+  };
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:ReapSpot{1:x=n}|");
+      const n = storage_1.n;
+      if (n > 0) {
+          const ReapSpotRecord = storage_1.ReapSpot;
+          for (let i = n - 1; i >= 0; i--) {
+              if (ReapSpotRecord.x[i] !== 3)
+                  ecstatic_internal.despawnRow(storage_1, i);
+              visited.push(ids.indexOf(storage_1.entities[i]));
+              dropOldest();
+          }
+      }
+  }
+
+  const kept: number[] = [];
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:ReapSpot{1:x=n}|");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              kept.push(ids.indexOf(storage_2.entities[i_1]));
+          }
+      }
+  }
+
+  return { visited, kept };
+}
