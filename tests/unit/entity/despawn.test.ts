@@ -13,18 +13,11 @@ import {
   components,
   despawn,
   despawnMany,
-  each,
-  enable,
   get,
-  getSources,
-  getTarget,
-  link,
   ref,
-  relation,
   spawn,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { despawnRow } from "../../../src/ecstatic/internal.js";
 import { createWorld, register } from "../../../src/ecstatic/world.js";
 
 const { DespawnTestPosition: Position } = components({
@@ -33,8 +26,6 @@ const { DespawnTestPosition: Position } = components({
 const { DespawnTestVelocity: Velocity } = components({
   DespawnTestVelocity: { vx: 0, vy: 0 },
 });
-const { DespawnTestStunned: Stunned } = components({ DespawnTestStunned: {} });
-const Follows = relation("DespawnTestFollows");
 
 describe("despawn", () => {
   it("removes entity from archetype", () => {
@@ -463,92 +454,5 @@ describe("an id whose slot is free after the generation wraps", () => {
 
     expect(reissued).toBe(held);
     expect(alive(storage, held)).toBe(true);
-  });
-});
-
-/**
- * World of four entities, the last one stunned, with links between them.
- *
- * The second and the fourth entity are each the source of one link and the target of others.
- *
- * @param removed - Zero-based spawn positions of the entities to despawn after linking.
- * @returns The four spawned ids, any despawned ones included, with their storage and world.
- */
-function createLinkedRows(removed: readonly number[] = []) {
-  const world = createWorld();
-  const storage = register(world, archetype([Position], [Stunned, Follows]));
-  // The first filtered pass registers the matcher whose flags must follow the rows.
-  each(storage, { all: [Stunned] }, () => {});
-  const first = spawn(storage, { DespawnTestPosition: { x: 10 } });
-  const second = spawn(storage, { DespawnTestPosition: { x: 20 } });
-  const third = spawn(storage, { DespawnTestPosition: { x: 30 } });
-  const fourth = spawn(storage, { DespawnTestPosition: { x: 40 } });
-  enable(storage, fourth, Stunned);
-  link(world, first, Follows, second);
-  link(world, second, Follows, fourth);
-  link(world, third, Follows, fourth);
-  link(world, fourth, Follows, second);
-  const ids = [first, second, third, fourth];
-  for (const id of ids.filter((_, position) => removed.includes(position))) despawn(storage, id);
-  return { ids, storage, world };
-}
-
-type LinkedRows = ReturnType<typeof createLinkedRows>;
-
-/** Id held in `row`'s slot, which a despawn leaves in place past the row count. */
-function idInSlot({ ids, storage }: LinkedRows, row: number) {
-  const id = ids.find((spawned) => spawned === storage.entities[row]);
-  assert(id != null);
-  return id;
-}
-
-/** Everything the public API reports about the world, then the entity the next spawn creates. */
-function observe({ ids, storage, world }: LinkedRows) {
-  const living = ids.filter((id) => alive(world, id));
-  const stunned: number[] = [];
-  each(storage, { all: [Stunned] }, (e) => {
-    stunned.push(e.id);
-  });
-  const state = {
-    rows: storage.entities.slice(0, storage.n),
-    living,
-    positions: living.map((id) => get(storage, id, Position.x)),
-    stunned,
-    sources: ids.map((id) => getSources(world, Follows, id)),
-    targets: ids.map((id) => getTarget(world, id, Follows)),
-  };
-  const recycled = spawn(storage);
-  return { ...state, recycled, recycledSources: getSources(world, Follows, recycled) };
-}
-
-describe("despawnRow", () => {
-  it.each([
-    { label: "a middle row", row: 1 },
-    { label: "the last row", row: 3 },
-  ])("leaves the world as despawn of the entity in $label does", ({ row }) => {
-    const byId = createLinkedRows();
-    const byRow = createLinkedRows();
-    despawn(byId.storage, idInSlot(byId, row));
-
-    despawnRow(byRow.storage, row);
-
-    expect(observe(byRow)).toStrictEqual(observe(byId));
-  });
-
-  describe("when earlier despawns left the row past the row count", () => {
-    it.each([
-      { label: "a dead entity's id at the row count", removed: [3], n: 3 },
-      { label: "a living entity's id at the row count", removed: [0], n: 2 },
-      { label: "a living entity's id beyond the row count", removed: [0, 2], n: 1 },
-    ])("does what despawn of the id left in the slot does for $label", ({ removed, n }) => {
-      const byId = createLinkedRows(removed);
-      const byRow = createLinkedRows(removed);
-      despawn(byId.storage, idInSlot(byId, 3));
-
-      despawnRow(byRow.storage, 3);
-
-      expect(byRow.storage.n).toBe(n);
-      expect(observe(byRow)).toStrictEqual(observe(byId));
-    });
   });
 });

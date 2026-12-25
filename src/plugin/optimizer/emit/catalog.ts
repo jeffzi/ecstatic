@@ -96,7 +96,6 @@ export const RULES = [
   "row-set-optional",
   // Evaluates every value of a record, then writes each named field once.
   "row-set-record",
-  "row-despawn",
   // Compares the world a call names with the storage's, and makes the runtime call on another.
   "row-world-form",
 

@@ -3,7 +3,6 @@ import * as ecstatic_internal from "ecstatic/internal";
 // rewrite-applies: row-enable-values
 // rewrite-applies: row-get-required
 // rewrite-applies: row-set-required
-// rewrite-applies: row-despawn
 // rewrite-applies: row-world-form
 import {
   archetype,
@@ -68,10 +67,9 @@ export function scenario(): unknown {
       if (n_1 > 0) {
           const TwinSpotRecord_1 = storage_2.TwinSpot;
           const xColumn_1 = TwinSpotRecord_1.x, entities_1 = storage_2.entities;
-          let world_6;
           for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
               if (xColumn_1[i_1] === 2)
-                  (world_6 = far, (world_6 !== storage_2.world ? despawn(world_6, entities_1[i_1]) : ecstatic_internal.despawnRow(storage_2, i_1)));
+                  despawn(far, entities_1[i_1]);
           }
       }
   }

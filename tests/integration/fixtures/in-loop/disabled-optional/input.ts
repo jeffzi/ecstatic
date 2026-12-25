@@ -1,6 +1,7 @@
 // rewrite-applies: row-get-optional
 // rewrite-applies: row-set-optional
 // rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
 import {
   archetype,
   component,
@@ -13,26 +14,28 @@ import {
   set,
   spawn,
   type Storage,
+  type World,
 } from "ecstatic";
 
 const Spot = component("DozeSpot", { x: 0 });
 const Lamp = component("DozeLamp", { watts: 0, on: false });
 const Doze = archetype([Spot], [Lamp]);
 
-/** A storage of one row whose lamp is disabled, its slot holding 40 watts. */
-function dozing(): Storage<typeof Doze> {
-  const storage = register(createWorld(), Doze);
+/** A world and its storage of one row whose lamp is disabled, its slot holding 40 watts. */
+function dozing(): { world: World; storage: Storage<typeof Doze> } {
+  const world = createWorld();
+  const storage = register(world, Doze);
   const id = spawn(storage, { DozeSpot: { x: 1 }, DozeLamp: { watts: 40, on: true } });
   disable(storage, id, Lamp);
-  return storage;
+  return { world, storage };
 }
 
 /** What `run` leaves in the lamp slot of a fresh storage, with the message it threw. */
-function outcome(run: (storage: Storage<typeof Doze>) => void): unknown {
-  const storage = dozing();
+function outcome(run: (storage: Storage<typeof Doze>, world: World) => void): unknown {
+  const { world, storage } = dozing();
   let error: string | undefined;
   try {
-    run(storage);
+    run(storage, world);
   } catch (caught) {
     error = caught instanceof Error ? caught.message : "thrown";
   }
@@ -53,10 +56,10 @@ function outcome(run: (storage: Storage<typeof Doze>) => void): unknown {
 export function scenario(): unknown {
   let read = "";
   return {
-    get: outcome((given) => {
+    get: outcome((given, world) => {
       const storage = given;
       each(storage, (e) => {
-        read += `${get(storage, e.id, Lamp.watts)},${get(storage, e.id, Lamp.on)};`;
+        read += `${get(world, e.id, Lamp.watts)},${get(world, e.id, Lamp.on)};`;
       });
     }),
     set: outcome((given) => {

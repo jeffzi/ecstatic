@@ -11,10 +11,9 @@ import type {
 import { runtimeCopy, runtimeProject, SPAWN_TIMEOUT_MS } from "../project.js";
 import { CallbackProject, type Located, nodeText, type Summarized } from "./callback-project.js";
 
-/** Opens every case source: the ops, a world, and functions whose calls are hazard points. */
+/** Opens every case source: the ops, a world, and a function. */
 const OPS_PRELUDE = `import { despawn, despawnMany, destroyWorld, disable, enable, get, has, hasAny, query, set } from "../../src/ecstatic/index.js";
 declare function make(): number;
-declare function parts(): { size?: number };
 const world = createWorld();
 `;
 
@@ -57,9 +56,15 @@ interface ReportedCase {
   readonly want: readonly WantCall[];
 }
 
-/** The despawn of the current entity through `handle`. */
-function despawnOf(handle: string, form: RowCall["form"] = "storage"): WantCall {
-  return { op: "despawn", form, handle, call: `despawn(${handle}, e.id)`, operand: {} };
+/** The `disable` of the current entity's Shield through `handle`. */
+function disableOf(handle: string, form: RowCall["form"] = "storage"): WantCall {
+  return {
+    op: "disable",
+    form,
+    handle,
+    call: `disable(${handle}, e.id, Shield)`,
+    operand: { component: { name: "Shield", node: "Shield" } },
+  };
 }
 
 const OPERAND_CASES: readonly ReportedCase[] = [
@@ -216,76 +221,77 @@ const FORM_CASES: readonly ReportedCase[] = [
   {
     name: "a storage and an entity behind parentheses and type assertions",
     source: source(
-      "each((enemies), (e) => {\n\tdespawn(enemies as typeof enemies, ((e.id) as typeof e.id)!);\n});",
+      "each((enemies), (e) => {\n\tdisable(enemies as typeof enemies, ((e.id) as typeof e.id)!, Shield);\n});",
     ),
     want: [
       {
-        op: "despawn",
+        op: "disable",
         handle: "enemies as typeof enemies",
-        call: "despawn(enemies as typeof enemies, ((e.id) as typeof e.id)!)",
-        operand: {},
+        call: "disable(enemies as typeof enemies, ((e.id) as typeof e.id)!, Shield)",
+        operand: { component: { name: "Shield", node: "Shield" } },
       },
     ],
   },
   {
     name: "a storage imported from a const",
     source: source(
-      "each(shared, (e) => {\n\tdespawn(shared, e.id);\n});",
+      "each(shared, (e) => {\n\tdisable(shared, e.id, Shield);\n});",
       `import { shared } from "../stores.js";\n`,
     ),
-    want: [despawnOf("shared")],
+    want: [disableOf("shared")],
   },
   {
     name: "a world, whichever storage the loop iterates",
     source: source(
-      "each([enemies, marked], (e) => {\n\tdespawn(world, e.id);\n\tdespawn(held.world, e.id);\n});",
+      "each([enemies, marked], (e) => {\n\tdisable(world, e.id, Shield);\n\tdisable(held.world, e.id, Shield);\n});",
       "const held = { world };\n",
     ),
-    want: [despawnOf("world", "world"), despawnOf("held.world", "world")],
+    want: [disableOf("world", "world"), disableOf("held.world", "world")],
   },
   {
     name: "the world a query iterates",
-    source: source("query(world, [Position], (e) => {\n\tdespawn(world, e.id);\n});"),
-    want: [despawnOf("world", "world")],
+    source: source("query(world, [Position], (e) => {\n\tdisable(world, e.id, Shield);\n});"),
+    want: [disableOf("world", "world")],
   },
   {
     name: "an op of the loop's package copy beside one of another copy",
     source: inLoop(
-      "vendorDespawn(enemies, e.id);\n\tdespawn(enemies, e.id);",
-      `import { despawn as vendorDespawn } from "../../vendor/ecstatic/src/ecstatic/index.js";\n`,
+      "vendorDisable(enemies, e.id, Shield);\n\tdisable(enemies, e.id, Shield);",
+      `import { disable as vendorDisable } from "../../vendor/ecstatic/src/ecstatic/index.js";\n`,
     ),
-    want: [despawnOf("enemies")],
+    want: [disableOf("enemies")],
   },
 ];
 
 const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
+  { name: "a despawn, which has no rewrite", source: inLoop("despawn(enemies, e.id);") },
   {
     name: "a call on an id local",
-    source: inLoop("const id = e.id;\n\tdespawn(enemies, id);"),
+    source: inLoop("const id = e.id;\n\tdisable(enemies, id, Shield);"),
   },
   {
     name: "a call on a destructured id",
-    source: source("each(enemies, ({ id }) => {\n\tdespawn(enemies, id);\n});"),
+    source: source("each(enemies, ({ id }) => {\n\tdisable(enemies, id, Shield);\n});"),
   },
   {
     name: "a call on the id of a nested loop's view of the same name",
-    source: inLoop("each(marked, (e) => {\n\t\tdespawn(enemies, e.id);\n\t});"),
+    source: inLoop("each(marked, (e) => {\n\t\tdisable(enemies, e.id, Shield);\n\t});"),
   },
   {
     name: "a call on another property of the view",
-    source: inLoop("despawn(enemies, e.Position.x as typeof e.id);"),
+    source: inLoop("disable(enemies, e.Position.x as typeof e.id, Shield);"),
   },
   {
     name: "a storage bound with let",
     source: source(
-      "each(moving, (e) => {\n\tdespawn(moving, e.id);\n});",
+      "each(moving, (e) => {\n\tdisable(moving, e.id, Shield);\n});",
       "let moving = enemies;\n",
     ),
   },
   {
     name: "a storage imported from a let",
     source: source(
-      "each(swapped, (e) => {\n\tdespawn(swapped, e.id);\n});",
+      "each(swapped, (e) => {\n\tdisable(swapped, e.id, Shield);\n});",
       `import { swapped } from "../stores.js";\n`,
     ),
   },
@@ -293,21 +299,21 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     name: "a storage bound as a function parameter",
     source: source(`function run(storage: typeof enemies): void {
 	each(storage, (e) => {
-		despawn(storage, e.id);
+		disable(storage, e.id, Shield);
 	});
 }`),
   },
   {
     name: "a const other than the iterated one",
-    source: inLoop("despawn(other, e.id);", "const other = enemies;\n"),
+    source: inLoop("disable(other, e.id, Shield);", "const other = enemies;\n"),
   },
   {
     name: "a storage iterated through an array",
-    source: source("each([enemies], (e) => {\n\tdespawn(enemies, e.id);\n});"),
+    source: source("each([enemies], (e) => {\n\tdisable(enemies, e.id, Shield);\n});"),
   },
   {
     name: "a handle typed any",
-    source: inLoop("despawn(anything, e.id);", "declare const anything: any;\n"),
+    source: inLoop("disable(anything, e.id, Shield);", "declare const anything: any;\n"),
   },
   {
     name: "a component whose type is a union of components",
@@ -390,7 +396,7 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   {
     name: "a call with an argument the op does not take",
     source: inLoop(
-      "// @ts-expect-error -- the surplus argument still runs\n\tdespawn(enemies, e.id, make());",
+      "// @ts-expect-error -- the surplus argument still runs\n\tdisable(enemies, e.id, Shield, make());",
     ),
   },
   {
@@ -404,168 +410,30 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
       "declare const values: [number];\n",
     ),
   },
-  { name: "an optional call", source: inLoop("despawn?.(enemies, e.id);") },
+  { name: "an optional call", source: inLoop("disable?.(enemies, e.id, Shield);") },
 ];
 
-/** When a row call runs relative to the hazard points and loops of its callback. */
-interface WantRun {
-  readonly hazardBefore: boolean;
-  readonly repeats: boolean;
-  readonly nested: boolean;
-}
-
-/** A row call that runs once per row, with no hazard point before it, with `overrides` applied. */
-function run(overrides: Partial<WantRun> = {}): WantRun {
-  return { hazardBefore: false, repeats: false, nested: false, ...overrides };
-}
-
-/** A source whose first loop callback holds one row call, with when that call runs. */
-interface RunCase {
-  readonly name: string;
-  readonly source: string;
-  readonly want: WantRun;
-}
-
-const RUN_CASES: readonly RunCase[] = [
+/** Sources whose first loop callback holds one row call, with whether the call is nested. */
+const NESTED_CASES: readonly { name: string; source: string; want: boolean }[] = [
   {
-    name: "before the hazard point",
-    source: inLoop("despawn(enemies, e.id);\n\tmake();"),
-    want: run(),
+    name: "the body",
+    source: inLoop("disable(enemies, e.id, Shield);"),
+    want: false,
   },
   {
-    name: "after a hazard point",
-    source: inLoop("make();\n\tdespawn(enemies, e.id);"),
-    want: run({ hazardBefore: true }),
+    name: "a static initializer, which runs with the body",
+    source: inLoop("class Probe {\n\t\tstatic held = has(enemies, e.id, Shield);\n\t}"),
+    want: false,
   },
   {
-    name: "after a hazard point in its own arguments",
-    source: inLoop("set(enemies, e.id, Position.x, make());"),
-    want: run({ hazardBefore: true }),
+    name: "a nested function",
+    source: inLoop("const later = () => {\n\t\tdisable(enemies, e.id, Shield);\n\t};"),
+    want: true,
   },
   {
-    name: "as a hazard point itself, reading values typed any",
-    source: inLoop("enable(enemies, e.id, Shield, loose);", "declare const loose: any;\n"),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "before the hazard call it is an argument of",
-    source: inLoop("visit(has(enemies, e.id, Shield));"),
-    want: run(),
-  },
-  {
-    name: "before the constructor call it is an argument of",
-    source: inLoop("new Box(get(enemies, e.id, Position.x));", "declare const Box: any;\n"),
-    want: run(),
-  },
-  {
-    name: "in the branch the hazard point's branch excludes",
-    source: inLoop("if (e.id > 2) make();\n\telse despawn(enemies, e.id);"),
-    want: run(),
-  },
-  {
-    name: "in a branch after the hazard point of its test",
-    source: inLoop("if (make()) e.id;\n\telse despawn(enemies, e.id);"),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in the conditional operand the hazard point's operand excludes",
-    source: inLoop("e.id > 2 ? make() : despawn(enemies, e.id);"),
-    want: run(),
-  },
-  {
-    name: "in a loop, in the branch the hazard point's branch excludes",
-    source: inLoop(`while (e.id > 0) {
-		if (e.id > 2) make();
-		else despawn(enemies, e.id);
-	}`),
-    want: run({ hazardBefore: true, repeats: true }),
-  },
-  {
-    name: "in a loop's initializer, before the hazard point of its body",
-    source: inLoop("for (let i = get(enemies, e.id, Position.x); i < 2; i++) make();"),
-    want: run(),
-  },
-  {
-    name: "in the source a loop iterates",
-    source: inLoop("for (const c of String(has(enemies, e.id, Shield))) make();"),
-    want: run(),
-  },
-  {
-    name: "in a loop that ends before the hazard point",
-    source: inLoop("for (let i = 0; i < 2; i++) despawn(enemies, e.id);\n\tmake();"),
-    want: run({ repeats: true }),
-  },
-  {
-    name: "in a loop whose earlier turn runs the hazard point written after it",
-    source: inLoop("do {\n\t\tdespawn(enemies, e.id);\n\t\tmake();\n\t} while (e.id > 0);"),
-    want: run({ hazardBefore: true, repeats: true }),
-  },
-  {
-    name: "in a switch clause before the hazard point of a later clause's body",
-    source: inLoop(`switch (e.id) {
-		case 1:
-			despawn(enemies, e.id);
-			break;
-		default:
-			make();
-	}`),
-    want: run(),
-  },
-  {
-    name: "in a default clause, after the hazard point of a later clause's test",
-    source: inLoop(`switch (e.id) {
-		default:
-			despawn(enemies, e.id);
-			break;
-		case make():
-	}`),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in the default of a declared pattern whose source is a hazard point",
-    source: inLoop("const { size = get(enemies, e.id, Position.x) } = parts();"),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in the default of an assigned pattern whose source is a hazard point",
-    source: inLoop("({ size = get(enemies, e.id, Position.x) } = parts());", "let size = 0;\n"),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in the default of an assigned pattern, after the read of its source",
-    source: inLoop(
-      "({ size = get(enemies, e.id, Position.x) } = source);",
-      "let size = 0;\ndeclare const source: { size?: number };\n",
-    ),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in the source of an assigned pattern",
-    source: inLoop("({ size } = { size: get(enemies, e.id, Position.x) });", "let size = 0;\n"),
-    want: run(),
-  },
-  {
-    name: "in the source of a declared pattern whose reads are hazard points",
-    source: inLoop("const { size } = { size: get(enemies, e.id, Position.x) } as any;"),
-    want: run(),
-  },
-  {
-    name: "in a static initializer, after the hazard point of a later member's key",
-    source: inLoop(`class Probe {
-		static held = has(enemies, e.id, Shield);
-		static [String(make())] = 0;
-	}`),
-    want: run({ hazardBefore: true }),
-  },
-  {
-    name: "in a nested function, which runs at a time the callback does not fix",
-    source: inLoop("const later = () => {\n\t\tdespawn(enemies, e.id);\n\t};"),
-    want: run({ hazardBefore: true, nested: true }),
-  },
-  {
-    name: "in an instance field, which runs when the class is constructed",
+    name: "an instance field, which runs when the class is constructed",
     source: inLoop("class Probe {\n\t\theld = has(enemies, e.id, Shield);\n\t}"),
-    want: run({ hazardBefore: true, nested: true }),
+    want: true,
   },
 ];
 
@@ -604,13 +472,13 @@ const NDEBUG_SOURCE = inLoop(
 
 /** Calls whose types take more queries to read the earlier the call is written. */
 const ORDER_SOURCE = inLoop(
-  "set(world, e.id, Shield, { hp: 1 });\n\tenable(enemies, e.id, Shield);\n\tdespawn(enemies, e.id);",
+  "set(world, e.id, Shield, { hp: 1 });\n\tenable(enemies, e.id, Shield);",
 );
 
 const project = new CallbackProject(
   [],
   [
-    ...[...OPERAND_CASES, ...FORM_CASES, ...UNREPORTED_CASES, ...RUN_CASES, ...COUNT_CASES].map(
+    ...[...OPERAND_CASES, ...FORM_CASES, ...UNREPORTED_CASES, ...NESTED_CASES, ...COUNT_CASES].map(
       (row) => row.source,
     ),
     NDEBUG_SOURCE,
@@ -644,7 +512,7 @@ function operandOf(call: RowCall, text: (id: NodeID) => string): object {
       return { component: component(call.component) };
     case "get":
       return { field: field(call.field) };
-    case "set":
+    default:
       return call.argument === "field"
         ? { argument: call.argument, field: field(call.field), value: text(call.value) }
         : {
@@ -652,8 +520,6 @@ function operandOf(call: RowCall, text: (id: NodeID) => string): object {
             component: component(call.component),
             entries: call.entries.map(({ name, value }) => ({ name, value: text(value) })),
           };
-    default:
-      return {};
   }
 }
 
@@ -697,19 +563,16 @@ describe("callback summary, when the body calls ops on the current entity", () =
     expect(callback.rowCalls).toStrictEqual([]);
   });
 
-  it.each(RUN_CASES)("records when a call runs $name", async ({ source: text, want }) => {
-    const located = await project.viewCall(text);
+  it.each(NESTED_CASES)(
+    "records whether a call in $name is nested",
+    async ({ source: text, want }) => {
+      const located = await project.viewCall(text);
 
-    const { callback } = await project.summarize(located);
+      const { callback } = await project.summarize(located);
 
-    expect(
-      callback.rowCalls.map(({ hazardBefore, repeats, nested }) => ({
-        hazardBefore,
-        repeats,
-        nested,
-      })),
-    ).toStrictEqual([want]);
-  });
+      expect(callback.rowCalls.map(({ nested }) => nested)).toStrictEqual([want]);
+    },
+  );
 
   it.each(COUNT_CASES)("counts $name", async ({ source: text, want }) => {
     const located = await project.viewCall(text);
@@ -733,7 +596,7 @@ describe("callback summary, when the body calls ops on the current entity", () =
     const { callback } = await project.summarize(located);
 
     const ids = callback.rowCalls.map(({ node }) => node);
-    expect(ids).toHaveLength(3);
+    expect(ids).toHaveLength(2);
     expect(ids).toStrictEqual(ids.toSorted((a, b) => a - b));
   });
 

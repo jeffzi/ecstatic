@@ -490,10 +490,6 @@ interface SetRecordOperands {
   readonly entries: readonly RowEntry[];
 }
 
-interface DespawnOperands {
-  readonly op: "despawn";
-}
-
 /** The op of a {@link RowCall} and the arguments it takes after the entity. */
 export type RowOperands =
   | PresenceOperands
@@ -501,8 +497,7 @@ export type RowOperands =
   | DisableOperands
   | GetOperands
   | SetFieldOperands
-  | SetRecordOperands
-  | DespawnOperands;
+  | SetRecordOperands;
 
 /**
  * What the first argument of a {@link RowCall} is: `storage` names the `const` binding the `each`
@@ -519,15 +514,6 @@ interface RowCallBase {
   /** The storage or world argument. */
   readonly handle: NodeID;
   readonly context: StmtContext;
-  /**
-   * Whether one of the callback's `hazards` can run before the call acts, in the same row: one
-   * inside its own arguments counts, and so does the call itself when it is one. Set where the
-   * order is not fixed, as it is for every call in a nested function, whose own hazards the
-   * callback does not list.
-   */
-  readonly hazardBefore: boolean;
-  /** Whether a loop of the callback can run the call more than once per row. */
-  readonly repeats: boolean;
   /** Whether the call sits in code that runs only when called, or when an instance is built. */
   readonly nested: boolean;
   /**

@@ -137,9 +137,8 @@ export class RowCalls {
    *
    * @param node - A node of the body.
    * @param visit - Visits the operands of the call.
-   * @returns `(<temps>, <runtime call needed> ? <runtime call> : <row access>)`, without the
-   *   conditional for a call that never needs the runtime call; undefined when `node` is no planned
-   *   call.
+   * @returns `(<temps>, <runtime call needed> ? <runtime call> : <row access>)`; undefined when
+   *   `node` is no planned call.
    * @throws Error when an operand of the call is not in the node table or has no lowering, the plan
    *   names no column for a field, or the call has no storage, world, or entity argument.
    */
@@ -152,7 +151,6 @@ export class RowCalls {
     if (world !== undefined) this.#lowering.note("row-world-form");
     const { components, args, row } = this.#branches(planned, operands, isValueUsed(node));
     const test = this.#runtimeTest(world, components);
-    if (test === undefined) return commaList(...operands.steps, row);
     const runtime = runtimeCall(node, world, args, visit);
     return commaList(...operands.steps, conditional(test, runtime, row));
   }
@@ -181,11 +179,8 @@ export class RowCalls {
         return this.#toggle(site, operands);
       case "get":
         return this.#get(site, fields, operands);
-      case "set":
-        return this.#set(site, fields, operands, valueUsed);
       default:
-        this.#lowering.note("row-despawn");
-        return { components: [], args: [], row: this.#rowOp("despawnRow", []) };
+        return this.#set(site, fields, operands, valueUsed);
     }
   }
 
@@ -194,13 +189,10 @@ export class RowCalls {
    * component is not the storage's own of its name.
    *
    * @param world - The temp holding the world of the world form; undefined in the storage form.
-   * @param components - The components the call names.
-   * @returns The test, or undefined when the call always acts on the row.
+   * @param components - The components the call names, at least one.
+   * @returns The test.
    */
-  #runtimeTest(
-    world: string | undefined,
-    components: readonly HeldComponent[],
-  ): Expression | undefined {
+  #runtimeTest(world: string | undefined, components: readonly HeldComponent[]): Expression {
     const { namespace } = this.#parts;
     const storage = (): Expression => createIdentifier(this.#lowering.storage);
     const foreign = components.map(({ name, local }) =>
@@ -212,25 +204,18 @@ export class RowCalls {
         ]),
       ),
     );
-    const tests: Expression[] = [];
-    if (world !== undefined) {
-      tests.push(
-        binary(
-          createIdentifier(world),
-          SyntaxKind.ExclamationEqualsEqualsToken,
-          member(storage(), "world"),
-        ),
-      );
-    }
-    if (foreign.length > 0) {
-      const mismatch = anyOf(foreign);
-      const check = debugGated(
-        this.#lowering.checks(),
-        foreign.length > 1 ? parenthesized(mismatch) : mismatch,
-      );
-      tests.push(world === undefined ? check : parenthesized(check));
-    }
-    return tests.length === 0 ? undefined : anyOf(tests);
+    const mismatch = anyOf(foreign);
+    const check = debugGated(
+      this.#lowering.checks(),
+      foreign.length > 1 ? parenthesized(mismatch) : mismatch,
+    );
+    if (world === undefined) return check;
+    const elsewhere = binary(
+      createIdentifier(world),
+      SyntaxKind.ExclamationEqualsEqualsToken,
+      member(storage(), "world"),
+    );
+    return anyOf([elsewhere, parenthesized(check)]);
   }
 
   /**

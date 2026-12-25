@@ -12,6 +12,7 @@ import {
   set,
   spawn,
   type Storage,
+  type World,
 } from "ecstatic";
 
 const Spot = component("MaskedSpot", { x: 0 });
@@ -38,11 +39,12 @@ export interface Outcome {
   readonly hp: number;
 }
 
-/** A storage of one ship whose hull is enabled with 1 hp and whose sail is disabled, with the ship's id. */
-function setup(): { ships: Storage<typeof Ship>; id: EntityId } {
-  const ships = register(createWorld(), Ship);
+/** A world and its storage of one ship whose hull is enabled with 1 hp and whose sail is disabled, with the ship's id. */
+function setup(): { world: World; ships: Storage<typeof Ship>; id: EntityId } {
+  const world = createWorld();
+  const ships = register(world, Ship);
   const id = spawn(ships, { MaskedHull: { hp: 1 } });
-  return { ships, id };
+  return { world, ships, id };
 }
 
 /**
@@ -98,12 +100,12 @@ export function disableThroughLie(lie: keyof typeof LIES): Outcome {
 
 /** Reads a field of the component named through `lie` on the current entity. */
 export function getThroughLie(lie: keyof typeof LIES): Outcome {
-  const { ships, id } = setup();
+  const { world, ships, id } = setup();
   const claimed = LIES[lie];
   return outcome(ships, id, () => {
     let read = "";
     each(ships, (e) => {
-      read += `${get(ships, e.id, claimed.hp)}`;
+      read += `${get(world, e.id, claimed.hp)}`;
     });
     return read;
   });

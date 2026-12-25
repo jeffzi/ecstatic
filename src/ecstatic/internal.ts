@@ -8,7 +8,6 @@
  */
 
 export { throwNotEnabled } from "./entity/access.js";
-export { despawnRow } from "./entity/despawn.js";
 export { throwInvalidEachArguments } from "./entity/each.js";
 export { disableOne, enableOne } from "./entity/optional.js";
 export { isArray, resolveFilterMasks } from "./filter.js";

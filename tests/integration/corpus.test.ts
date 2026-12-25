@@ -442,23 +442,24 @@ function rowCallKeys(planned: PlanResult | undefined): string[] {
   );
 }
 
-/** Every key of {@link rowCallKeys}: each op variant, in storage form and in world form. */
-const ROW_CALL_KEYS = ["storage", "world"].flatMap((form) =>
-  [
-    "has component",
-    "has array",
-    "hasAny array",
-    "enable bare",
-    "enable values",
-    "disable plain",
-    "get plain",
-    "get plain optional",
-    "set field",
-    "set field optional",
-    "set record",
-    "despawn plain",
-  ].map((variant) => `${form} ${variant}`),
-);
+/** Every key of {@link rowCallKeys}: each op variant in both forms, but `get` in world form only. */
+const ROW_CALL_KEYS = [
+  ...["storage", "world"].flatMap((form) =>
+    [
+      "has component",
+      "has array",
+      "hasAny array",
+      "enable bare",
+      "enable values",
+      "disable plain",
+      "set field",
+      "set field optional",
+      "set record",
+    ].map((variant) => `${form} ${variant}`),
+  ),
+  "world get plain",
+  "world get plain optional",
+];
 
 /** The 1-based line of `index` in `text`. */
 function lineOf(text: string, index: number): number {
@@ -592,7 +593,7 @@ describe("fixture corpus", () => {
     expect({ gaps, uncovered }).toStrictEqual({ gaps: [], uncovered: [] });
   });
 
-  it("rewrites every variant of the in-loop ops in storage form and in world form", () => {
+  it("rewrites every variant of the in-loop ops in each form that has a rewrite", () => {
     const keys = new Set([...run.planned.values()].flatMap(rowCallKeys));
 
     expect([...keys].toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());
@@ -664,7 +665,7 @@ describe("benchmarks", () => {
     expect(modes).toStrictEqual(["realloc-safe"]);
   });
 
-  it("rewrite the one op call of every in-loop benchmark", () => {
+  it("rewrite the op call of every in-loop benchmark whose op and form have a rewrite", () => {
     const keys = rowCallKeys(run.planned.get(inLoopFile));
 
     expect(keys.toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());

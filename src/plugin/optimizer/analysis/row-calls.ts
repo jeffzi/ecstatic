@@ -6,27 +6,14 @@
 import {
   type CallExpression,
   type Expression,
-  type ForInStatement,
-  type ForOfStatement,
   type Node,
   NodeFlags,
   type ObjectLiteralElementLike,
 } from "typescript/ast";
 import {
   isArrayLiteralExpression,
-  isBindingElement,
   isCallExpression,
-  isCaseBlock,
-  isCaseClause,
-  isClassLikeDeclaration,
-  isConditionalExpression,
-  isExpression,
-  isForInStatement,
-  isForOfStatement,
-  isForStatement,
   isIdentifier,
-  isIfStatement,
-  isIterationStatement,
   isObjectLiteralExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
@@ -44,7 +31,7 @@ import { stringLiteralValue } from "./checker-fields.js";
 import { bindingOwner, componentName, consultedProperty, consultedType } from "./consulted.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import { bindsNdebug } from "./hazard.js";
-import { isDestructuringAssignment, isViewReference, statementContext } from "./roles.js";
+import { isViewReference, statementContext } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
 import { resolvedAll } from "./shape.js";
 
@@ -67,10 +54,9 @@ export interface RowCallReading {
    * Registers the nodes of the calls on the current entity in source order and gives their facts.
    *
    * @param table - The file's node table.
-   * @param hazards - The callback's hazard points.
    * @returns The calls in source order.
    */
-  readonly register: (table: NodeTable, hazards: readonly Node[]) => RowCall[];
+  readonly register: (table: NodeTable) => RowCall[];
 }
 
 /** The argument counts the overloads of each op that acts on one entity's row accept. */
@@ -81,7 +67,6 @@ const ROW_ARG_COUNTS: ReadonlyMap<Op, readonly number[]> = new Map<Op, readonly 
   ["disable", [3]],
   ["get", [3]],
   ["set", [4]],
-  ["despawn", [2]],
 ]);
 
 /** The ops that remove entities. */
@@ -125,8 +110,7 @@ export async function prepareRowCalls(
     despawnCalls: recognized.filter((callee) => callee !== undefined && DESPAWNS.has(callee.op))
       .length,
     declarationFiles: [...files].toSorted(),
-    register: (table, hazards) =>
-      registrations.flatMap((register) => register?.(table, hazards) ?? []),
+    register: (table) => registrations.flatMap((register) => register?.(table) ?? []),
   };
 }
 
@@ -134,20 +118,10 @@ export async function prepareRowCalls(
 // Where a call runs
 // ---------------------------------------------------------------------------
 
-/** Where code sits in a callback, which decides when it runs. */
-interface Place {
+interface PlacedCall {
+  readonly call: CallExpression;
   /** Whether it runs only when a nested function is called or an instance is built. */
   readonly nested: boolean;
-  /** Whether a loop can run it more than once. */
-  readonly repeats: boolean;
-  /** The nodes written around or after it that can still run before it. */
-  readonly early: readonly Node[];
-  /** The nodes written before it that run after it or not at all, unless a loop repeats both. */
-  readonly late: readonly Node[];
-}
-
-interface PlacedCall extends Place {
-  readonly call: CallExpression;
 }
 
 /** A call of one of the ops that act on a row, of the iteration call's copy of the package. */
@@ -163,137 +137,26 @@ interface Candidate extends PlacedCall {
  */
 function placedCalls(fn: InlineCallback): PlacedCall[] {
   const calls: PlacedCall[] = [];
-  const walk = (node: Node, place: Place): void => {
-    if (isCallExpression(node)) calls.push({ ...place, call: node });
-    const nested: Place = { ...place, nested: true };
+  const walk = (node: Node, nested: boolean): void => {
+    if (isCallExpression(node)) calls.push({ call: node, nested });
     if (isNestedFunction(node)) {
       node.forEachChild((child) => {
-        if (!isTypeOnly(child)) walk(child, nested);
+        if (!isTypeOnly(child)) walk(child, true);
       });
       return;
     }
     forEachEvaluated(node, (child) => {
-      walk(child, placeIn(node, child, place));
+      walk(child, nested);
     });
     forEachDeferred(node, (part) => {
-      walk(part, nested);
+      walk(part, true);
     });
   };
   for (const part of [...fn.parameters, fn.body]) {
-    walk(part, { nested: false, repeats: false, early: [], late: [] });
+    walk(part, false);
   }
   // A member's decorators and computed name are walked before the rest of it.
   return calls.toSorted((a, b) => a.call.pos - b.call.pos);
-}
-
-/**
- * Where a child of a node sits, given where the node does.
- *
- * @param parent - The node.
- * @param child - A child of `parent` that runs when it runs.
- * @param place - The place of `parent`.
- * @returns The place of `child`.
- */
-function placeIn(parent: Node, child: Node, place: Place): Place {
-  if (runsBeforeTurns(parent, child)) return place;
-  const early = earlyNodes(parent, child);
-  const late = lateNode(parent, child);
-  if (early.length === 0 && late === undefined) return place;
-  return {
-    ...place,
-    repeats: place.repeats || isIterationStatement(parent, false),
-    early: [...place.early, ...early],
-    late: late === undefined ? place.late : [...place.late, late],
-  };
-}
-
-/** Whether a child of a loop runs once, before its first turn: an initializer or iterated value. */
-function runsBeforeTurns(parent: Node, child: Node): boolean {
-  if (isForStatement(parent)) return parent.initializer === child;
-  return isIteratingLoop(parent) && parent.expression === child;
-}
-
-function isIteratingLoop(node: Node): node is ForInStatement | ForOfStatement {
-  return isForInStatement(node) || isForOfStatement(node);
-}
-
-/**
- * The node written before a child of a node that does not run before it: the branch that runs only
- * when the child does not, or the pattern that destructures the child's value.
- *
- * @param parent - The node.
- * @param child - The child of `parent` holding the code whose order is asked.
- * @returns The node, or undefined when all that is written before `child` runs before it.
- */
-function lateNode(parent: Node, child: Node): Node | undefined {
-  if (isIfStatement(parent) && parent.elseStatement === child) return parent.thenStatement;
-  if (isConditionalExpression(parent) && parent.whenFalse === child) return parent.whenTrue;
-  if (isVariableDeclaration(parent) || isBindingElement(parent)) {
-    return parent.initializer === child ? parent.name : undefined;
-  }
-  return isDestructuringAssignment(parent) && parent.right === child ? parent.left : undefined;
-}
-
-/**
- * The nodes that can run before a child of a node although they are written after it: a loop runs
- * all it holds again on its next turn, a class evaluates every computed name before any static
- * initializer, a switch every clause's test before its default clause, and a destructuring its
- * source before the defaults of its pattern.
- *
- * @param parent - The node.
- * @param child - The child of `parent` holding the code whose order is asked.
- * @returns The nodes, which can hold `child` itself; empty when `parent` runs in source order.
- */
-function earlyNodes(parent: Node, child: Node): readonly Node[] {
-  if (isIterationStatement(parent, false) || isClassLikeDeclaration(parent)) return [parent];
-  if (isCaseBlock(parent)) {
-    return parent.clauses.flatMap((clause) => (isCaseClause(clause) ? [clause.expression] : []));
-  }
-  if (isVariableDeclaration(parent) || isBindingElement(parent)) {
-    return parent.name === child && parent.initializer !== undefined ? [parent.initializer] : [];
-  }
-  return isDestructuringAssignment(parent) && parent.left === child ? [parent.right] : [];
-}
-
-/**
- * Whether a hazard point can run before a call acts. The hazard points leave out those inside a
- * nested function, so a call in one counts as preceded by some. Where the order is not told apart, a
- * point written before the call counts as running before it.
- *
- * @param placed - The call and its place.
- * @param hazards - The callback's hazard points.
- * @returns Whether some hazard point runs before the call, is the call, or has no fixed order with
- *   it.
- */
-function hazardPrecedes(placed: PlacedCall, hazards: readonly Node[]): boolean {
-  const { call, nested, early, late } = placed;
-  if (nested) return true;
-  return hazards.some((point) => {
-    if (early.some((node) => holds(node, point))) return true;
-    if (late.some((node) => holds(node, point))) return false;
-    return point.pos < call.end && !runsAfterOperand(point, call);
-  });
-}
-
-/**
- * Whether a hazard point acts only after a call inside it has run: an expression evaluates its
- * operands first, and a `for-of` or `for-in` loop the value it iterates. A pattern reads its source
- * before its defaults, so it does not run after a call in one.
- *
- * @param point - The hazard point.
- * @param call - The call.
- * @returns Whether `call` is inside `point` and runs before it acts; false when it is `point`.
- */
-function runsAfterOperand(point: Node, call: CallExpression): boolean {
-  if (point === call) return false;
-  if (isIteratingLoop(point)) return holds(point.expression, call);
-  const { parent } = point;
-  if (isDestructuringAssignment(parent) && parent.left === point) return false;
-  return isExpression(point) && holds(point, call);
-}
-
-function holds(outer: Node, inner: Node): boolean {
-  return outer.pos <= inner.pos && inner.end <= outer.end;
 }
 
 // ---------------------------------------------------------------------------
@@ -383,14 +246,13 @@ class RowCallReader {
   /**
    * Reads a call as one on the current entity.
    *
-   * @param candidate - The call, its op, and its place.
+   * @param candidate - The call, its op, and whether it is nested.
    * @returns The registration of its fact, or undefined when it acts on another entity or its types
    *   do not pin what it names.
    * @throws When a consulted declaration's source file is no longer available, or the compiler
    *   process has exited.
    */
-  async read(candidate: Candidate): Promise<RowCallReading["register"] | undefined> {
-    const { call, op, repeats, nested } = candidate;
+  async read({ call, op, nested }: Candidate): Promise<RowCallReading["register"] | undefined> {
     const [handle, entity, ...rest] = call.arguments;
     if (handle === undefined || entity === undefined) return undefined;
     if (!(await this.#isCurrentEntity(entity))) return undefined;
@@ -400,14 +262,12 @@ class RowCallReader {
       bindsNdebug(this.#scope.checker, call),
     ]);
     if (form === undefined || operands === undefined) return undefined;
-    return (table, hazards) => [
+    return (table) => [
       {
         node: table.register(call),
         form,
         handle: table.register(handle),
         context: statementContext(call),
-        hazardBefore: hazardPrecedes(candidate, hazards),
-        repeats,
         nested,
         ndebugBound,
         ...operands(table),
@@ -459,7 +319,6 @@ class RowCallReader {
     op: Op,
     [first, second]: readonly Expression[],
   ): Promise<Register<RowOperands> | undefined> {
-    if (op === "despawn") return () => ({ op });
     if (first === undefined) return undefined;
     switch (op) {
       case "has":

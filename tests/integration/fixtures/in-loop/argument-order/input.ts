@@ -40,8 +40,8 @@ export function scenario(): unknown {
     given += `${get(((order += "w"), world), e.id, ((order += "c;"), Badge).stars)};`;
     set(((order += "w"), world), e.id, ((order += "c"), Badge).shiny, ((order += "v;"), true));
     set(((order += "w"), world), e.id, ((order += "c"), Spot), {
-      y: ((order += "y"), get(storage, e.id, Spot.x)),
-      x: ((order += "x;"), get(storage, e.id, Spot.y)),
+      y: ((order += "y"), get(world, e.id, Spot.x)),
+      x: ((order += "x;"), get(world, e.id, Spot.y)),
     });
   });
 

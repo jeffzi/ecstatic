@@ -4,6 +4,7 @@
 // rewrite-applies: row-get-optional
 // rewrite-applies: row-set-required
 // rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
 import {
   archetype,
   component,
@@ -28,7 +29,8 @@ const Knot = archetype([Spot], [Loop]);
  * @returns Each row's fields after both passes.
  */
 export function scenario(): unknown {
-  const storage = register(createWorld(), Knot);
+  const world = createWorld();
+  const storage = register(world, Knot);
   const ids = [
     spawn(storage, { KnotSpot: { x: 1, y: 2 }, KnotLoop: { turns: 5 } }),
     spawn(storage, { KnotSpot: { x: 3, y: 4 } }),
@@ -39,15 +41,14 @@ export function scenario(): unknown {
   for (const filter of [every, looped]) {
     each(storage, filter, (e) => {
       set(storage, e.id, Spot, {
-        x: get(storage, e.id, Spot.y),
-        y: get(storage, e.id, Spot.x) + get(storage, e.id, Spot.y),
+        x: get(world, e.id, Spot.y),
+        y: get(world, e.id, Spot.x) + get(world, e.id, Spot.y),
       });
       set(
         storage,
         e.id,
         Spot.x,
-        get(storage, e.id, Spot.x) +
-          (has(storage, e.id, Loop) ? get(storage, e.id, Loop.turns) : 100),
+        get(world, e.id, Spot.x) + (has(storage, e.id, Loop) ? get(world, e.id, Loop.turns) : 100),
       );
     });
   }

@@ -24,7 +24,7 @@ afterAll(() => closeProject(project.session));
  * live row of a Guarded storage from its columns as `[x, y, on, mask, hp, up, level]`. The mask bit
  * of Shield is 1 and that of Boost 2. No archetype holds Ghost.
  */
-const ROW_PRELUDE = `import { component, despawn, type EachFilter, hasAny, set } from "../src/ecstatic/index.js";
+const ROW_PRELUDE = `import { component, type EachFilter, hasAny, set } from "../src/ecstatic/index.js";
 import { Boost, Guarded } from "./schema.js";
 
 const Ghost = component("Ghost", { hp: 0 });
@@ -281,42 +281,6 @@ const ACCESS_CASES: readonly RowCase[] = [
   },
 ];
 
-/** A scenario despawning rows of odd x among four through an each call taking `filter` before its callback. */
-function despawnOdd(filter: string): string {
-  return `export function scenario(): unknown {
-    const { world, storage } = guarded();
-    spawn(storage, { Position: { x: 3, y: 0 } });
-    spawn(storage, { Position: { x: 4, y: 0 } });
-    let trace = "";
-    each(storage, ${filter}(e) => {
-        trace += \`\${e.Position.x}\`;
-        if (e.Position.x % 2 === 1) trace += despawn(HANDLE, e.id) === undefined ? "-;" : "?;";
-        else trace += ";";
-    });
-    const kept: number[] = [];
-    each(storage, (e) => {
-        kept.push(e.Position.x);
-    });
-    return { trace, kept };
-}
-`;
-}
-
-const DESPAWN_CASES: readonly RowCase[] = [
-  {
-    name: "despawn removes the current entity and the pass visits every other one once",
-    source: despawnOdd(""),
-    rules: ["row-despawn"],
-    expected: { trace: "4;3-;2;1-;", kept: [2, 4] },
-  },
-  {
-    name: "despawn in a filtered pass visits every other matching entity once",
-    source: despawnOdd("{ none: [Boost] }, "),
-    rules: ["row-despawn"],
-    expected: { trace: "4;3-;2;", kept: [4, 2, 1] },
-  },
-];
-
 const VALUE_CASES: readonly RowCase[] = [
   {
     name: "set, enable, and disable used as a value give undefined",
@@ -344,12 +308,7 @@ const VALUE_CASES: readonly RowCase[] = [
   },
 ];
 
-const FORM_CASES: readonly RowCase[] = [
-  ...PRESENCE_CASES,
-  ...ACCESS_CASES,
-  ...DESPAWN_CASES,
-  ...VALUE_CASES,
-];
+const FORM_CASES: readonly RowCase[] = [...PRESENCE_CASES, ...ACCESS_CASES, ...VALUE_CASES];
 
 /** A scenario whose loop throws or finishes: the body runs `line`, and `trace` is whatever it left. */
 function throwing(line: string): string {
@@ -429,7 +388,7 @@ const DISABLED_CASES: readonly DisabledCase[] = [
   },
 ];
 
-/** The statements naming each op variant but despawn's, on the world `target`. */
+/** The statements naming each op variant, on the world `target`. */
 function everyOpOn(target: string): string {
   return `        trace += \`\${has(${target}, e.id, Shield)},\${has(${target}, e.id, [Shield, Boost])},\${hasAny(${target}, e.id, [Shield, Boost])};\`;
         enable(${target}, e.id, Boost);
@@ -442,7 +401,7 @@ function everyOpOn(target: string): string {
 `;
 }
 
-/** The rules of every op variant but despawn's. */
+/** The rules of every op variant. */
 const OP_RULES: readonly Rule[] = [
   "row-has",
   "row-has-array",
@@ -504,20 +463,9 @@ ${everyOpOn("(own ? world : other)")}    });
       ],
     },
   },
-  {
-    name: "a despawn on another world removes that world's entity of the same id",
-    source: `${TWO_WORLDS}    each(storage, (e) => {
-        if (e.Position.x === 1) despawn(other, e.id);
-    });
-    return { rows: dump(storage), others: dump(others) };
-}
-`,
-    rules: ["row-despawn"],
-    expected: { rows: [FIRST_ROW, SECOND_ROW], others: [[23, 0, 0, 1, 24, 0, 0]] },
-  },
 ];
 
-/** Each op variant but despawn's with every argument recording its evaluation in `trace`, the first being `target`. */
+/** Each op variant with every argument recording its evaluation in `trace`, the first being `target`. */
 function orderedOps(target: string): readonly string[] {
   return [
     `has(${target}, e.id, ((trace += "c"), Shield));`,
@@ -540,28 +488,6 @@ function orderedTrace(handle: string): string {
   return operands.map((operand) => `${handle}${operand};`).join("");
 }
 
-/** Despawns every row it visits, each followed by a helper that despawns the oldest entity left. */
-const HELPER_SOURCE = `export function scenario(): unknown {
-    const { world, storage, ids } = guarded();
-    for (let x = 3; x <= 6; x++) ids.push(spawn(storage, { Position: { x, y: 0 } }));
-    const dropOldest = (): void => {
-        const oldest = ids.shift();
-        if (oldest !== undefined && ids.length > 3) despawn(storage, oldest);
-    };
-    let trace = "";
-    each(storage, (e) => {
-        trace += \`\${e.Position.x};\`;
-        despawn(HANDLE, e.id);
-        dropOldest();
-    });
-    const kept: number[] = [];
-    each(storage, (e) => {
-        kept.push(e.Position.x);
-    });
-    return { trace, kept };
-}
-`;
-
 /** What one loop over lying calls leaves: how it ended, its trace, and each row as `mask:hp`. */
 type LyingOutcome = readonly [outcome: string, trace: string, rows: string];
 
@@ -572,6 +498,8 @@ interface LyingCall {
   readonly real: LyingOutcome;
   /** What the rewrite leaves with checks stripped, acting on the storage's Shield. */
   readonly stripped: LyingOutcome;
+  /** Set when the storage form keeps its runtime call. */
+  readonly worldOnly?: true;
 }
 
 /** The descriptor a cast hides behind Shield's type, the calls through it, and their rules. */
@@ -646,10 +574,15 @@ const LYING_CASES: readonly LyingCase[] = [
         "disable(HANDLE, e.id, lie);": ["returned", "", UNTOUCHED],
       }),
       ...rejected("component Ghost not on this archetype", {
-        "trace += `${get(HANDLE, e.id, lie.hp)};`;": ["returned", "0;5;", UNTOUCHED],
         "set(HANDLE, e.id, lie.hp, 9);": ["returned", "", "2:9 0:9"],
         "set(HANDLE, e.id, lie, { hp: 9 });": ["returned", "", "2:9 0:9"],
       }),
+      {
+        line: "trace += `${get(HANDLE, e.id, lie.hp)};`;",
+        real: ["component Ghost not on this archetype", "", UNTOUCHED],
+        stripped: ["returned", "0;5;", UNTOUCHED],
+        worldOnly: true,
+      },
     ],
   },
   {
@@ -721,12 +654,12 @@ export function scenario(): unknown {
 /** Counts the reads of the global `NDEBUG` in a pass over two rows, then over three, and returns whether they are equal. */
 const GATE_READS_SOURCE = `export function scenario(): unknown {
     const { world, storage } = guarded();
-    let reads = 0, sum = 0;
+    let reads = 0;
     const pass = () => {
         reads = 0;
         each(storage, (e) => {
             enable(HANDLE, e.id, Shield);
-            sum += get(HANDLE, e.id, Shield.hp);
+            set(HANDLE, e.id, Shield.hp, 1);
         });
         return reads;
     };
@@ -745,9 +678,11 @@ function inBothForms<T extends object>(cases: readonly T[]) {
   return cases.flatMap((row) => FORMS.map((form) => ({ ...row, ...form })));
 }
 
-/** `rules` as a call in `form` applies them: the world form adds its own. */
+/** `rules` as calls in `form` apply them: only the world form rewrites `get`, and it adds its own rule. */
 function rulesIn(form: "storage" | "world", rules: readonly Rule[]): readonly Rule[] {
-  return form === "world" ? [...rules, "row-world-form"] : rules;
+  return form === "world"
+    ? [...rules, "row-world-form"]
+    : rules.filter((rule) => !rule.startsWith("row-get-"));
 }
 
 /** The result of a run whose runtime and rewritten scenarios differ. */
@@ -840,24 +775,8 @@ describe("EmitFile", () => {
           const applied = await rowRules(text);
           const results = await project.runEverySetting(text);
 
-          expect(applied).toStrictEqual(rulesIn(form, ["row-enable", "row-get-optional"]));
+          expect(applied).toStrictEqual(rulesIn(form, ["row-enable", "row-set-optional"]));
           expect(results).toStrictEqual(everyRun(true));
-        },
-        RUN_TIMEOUT_MS,
-      );
-
-      it.each(FORMS)(
-        "leaves what the runtime leaves when a helper called after the despawn despawns another entity, in $form form",
-        async ({ form, handle }) => {
-          const text = rowSource(HELPER_SOURCE, handle);
-
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text, ["realloc-safe"]);
-
-          expect(applied).toStrictEqual(rulesIn(form, ["row-despawn"]));
-          expect(results).toStrictEqual(
-            everyRun({ trace: "6;5;4;3;3;3;", kept: [] }, ["realloc-safe"]),
-          );
         },
         RUN_TIMEOUT_MS,
       );
@@ -882,7 +801,9 @@ describe("EmitFile", () => {
             checked: everyMode(real),
             stripped: runtimeAndModes(
               real,
-              calls.map((call) => call.stripped),
+              calls.map((call) =>
+                form === "storage" && call.worldOnly === true ? call.real : call.stripped,
+              ),
             ),
           });
         },
@@ -903,7 +824,7 @@ describe("EmitFile", () => {
           );
           expect(results).toStrictEqual({
             checked: everyMode(real),
-            stripped: runtimeAndModes(real, ["1", 5, 6, 3, 4]),
+            stripped: runtimeAndModes(real, [form === "world" ? "1" : "3", 5, 6, 3, 4]),
           });
         },
         RUN_TIMEOUT_MS,

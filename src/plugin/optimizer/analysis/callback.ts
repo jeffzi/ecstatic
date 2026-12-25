@@ -122,7 +122,7 @@ export async function prepareCallback(
       .map((decl) => table.register(decl)),
     hazards: hazards.points.map((node) => table.register(node)),
     spawnTargets: hazards.spawns.map(({ target, key }) => ({ node: table.register(target), key })),
-    rowCalls: rowCalls.register(table, hazards.points),
+    rowCalls: rowCalls.register(table),
     despawnCalls: rowCalls.despawnCalls,
     params: binding.params,
     firstParam: binding.firstParam,

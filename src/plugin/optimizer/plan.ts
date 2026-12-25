@@ -162,8 +162,7 @@ type RowVariant =
   | "get-optional"
   | "set-required"
   | "set-optional"
-  | "set-record"
-  | "despawn";
+  | "set-record";
 
 /** Whether the rewrite of each variant ships, per form: one ships only when it beats its runtime call. */
 const SHIPPED: { readonly [V in RowVariant]: { readonly [F in RowForm]: boolean } } = {
@@ -173,12 +172,11 @@ const SHIPPED: { readonly [V in RowVariant]: { readonly [F in RowForm]: boolean 
   enable: { storage: true, world: true },
   "enable-values": { storage: true, world: true },
   disable: { storage: true, world: true },
-  "get-required": { storage: true, world: true },
-  "get-optional": { storage: true, world: true },
+  "get-required": { storage: false, world: true },
+  "get-optional": { storage: false, world: true },
   "set-required": { storage: true, world: true },
   "set-optional": { storage: true, world: true },
   "set-record": { storage: true, world: true },
-  despawn: { storage: true, world: true },
 };
 
 /** The column holding the target of a relation, which {@link Component.fields} leaves out. */
@@ -350,11 +348,8 @@ function rowRewrite(call: RowCall, shape: ArchShape): RowRewrite | undefined {
       const withValues = call.op === "enable" && call.values !== undefined;
       return { variant: withValues ? "enable-values" : call.op, fields: [] };
     }
-    case "get":
-    case "set":
-      return accessRewrite(call, shape);
     default:
-      return { variant: call.op, fields: [] };
+      return accessRewrite(call, shape);
   }
 }
 
@@ -377,19 +372,14 @@ function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | unde
 /**
  * Whether the current entity is still in the loop's row when a row call runs. A nested function can
  * be stored and run after the pass, when the row holds another entity. Elsewhere only code that
- * removes entities, or a hazard point, which can run such code, empties the row; a `despawn` may be
- * that one removal itself.
+ * removes entities, or a hazard point, which can run such code, empties the row.
  *
  * @param call - Call to check.
  * @param callback - The callback that reports the call.
  * @returns Whether the call can act on the row index.
  */
 function entityInRow(call: RowCall, callback: Callback): boolean {
-  if (call.nested) return false;
-  if (call.op === "despawn") {
-    return callback.despawnCalls === 1 && !call.repeats && !call.hazardBefore;
-  }
-  return callback.despawnCalls === 0 && callback.hazards.length === 0;
+  return !call.nested && callback.despawnCalls === 0 && callback.hazards.length === 0;
 }
 
 class Planner {

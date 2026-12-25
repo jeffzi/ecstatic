@@ -13,6 +13,7 @@ import {
   set,
   spawn,
   type Storage,
+  type World,
 } from "ecstatic";
 
 const Spot = component("MaskedSpot", { x: 0 });
@@ -39,11 +40,12 @@ export interface Outcome {
   readonly hp: number;
 }
 
-/** A storage of one ship whose hull is enabled with 1 hp and whose sail is disabled, with the ship's id. */
-function setup(): { ships: Storage<typeof Ship>; id: EntityId } {
-  const ships = register(createWorld(), Ship);
+/** A world and its storage of one ship whose hull is enabled with 1 hp and whose sail is disabled, with the ship's id. */
+function setup(): { world: World; ships: Storage<typeof Ship>; id: EntityId } {
+  const world = createWorld();
+  const ships = register(world, Ship);
   const id = spawn(ships, { MaskedHull: { hp: 1 } });
-  return { ships, id };
+  return { world, ships, id };
 }
 
 /**
@@ -120,7 +122,7 @@ export function disableThroughLie(lie: keyof typeof LIES): Outcome {
 
 /** Reads a field of the component named through `lie` on the current entity. */
 export function getThroughLie(lie: keyof typeof LIES): Outcome {
-  const { ships, id } = setup();
+  const { world, ships, id } = setup();
   const claimed = LIES[lie];
   return outcome(ships, id, () => {
     let read = "";
@@ -132,9 +134,9 @@ export function getThroughLie(lie: keyof typeof LIES): Outcome {
             const MaskedHullRecord = storage_2.MaskedHull;
             const hpColumn = MaskedHullRecord.hp, entities_2 = storage_2.entities, mask_1 = storage_2.mask;
             const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
-            let component_3;
+            let world_1, component_3;
             for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-                read += `${(component_3 = claimed, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MaskedHull", component_3) ? get(ships, entities_2[i_2], component_3.hp) : (debug_2 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn[i_2])))}`;
+                read += `${(world_1 = world, component_3 = claimed, (world_1 !== storage_2.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MaskedHull", component_3)) ? get(world_1, entities_2[i_2], component_3.hp) : (debug_2 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn[i_2])))}`;
             }
         }
     }

@@ -2,7 +2,6 @@
 // rewrite-applies: row-enable-values
 // rewrite-applies: row-get-required
 // rewrite-applies: row-set-required
-// rewrite-applies: row-despawn
 // rewrite-applies: row-world-form
 import {
   archetype,

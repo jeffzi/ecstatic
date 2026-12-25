@@ -4,8 +4,6 @@
 // rewrite-applies: row-enable
 // rewrite-applies: row-enable-values
 // rewrite-applies: row-disable
-// rewrite-applies: row-get-required
-// rewrite-applies: row-get-optional
 // rewrite-applies: row-set-required
 // rewrite-applies: row-set-optional
 // rewrite-applies: row-set-record
@@ -30,7 +28,7 @@ const Nest = component("PerchNest", { eggs: 0, warm: false });
 const Song = component("PerchSong");
 const Mate = relation("PerchMate");
 
-/** Calls every op but despawn on the current entity of the storage the loop iterates. */
+/** Calls every op but despawn on the current entity of the storage the loop iterates. Each `get` stays as written. */
 export function scenario(): unknown {
   const world = createWorld();
   const anchor = spawn(register(world, archetype([Song])));
