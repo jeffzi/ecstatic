@@ -262,13 +262,17 @@ export interface Callback {
   readonly paramRedeclarations: readonly NodeID[];
   /**
    * In source order, every node the callback evaluates that lies outside the allowlist of nodes
-   * unable to run user code that grows a storage.
+   * unable to run user code or grow an iterated storage. A spawn into another shape is listed when a
+   * declaration of the file captures `NDEBUG` at its target: the run-time guard that checks the
+   * target's shape would read that declaration in place of the global `NDEBUG`.
    */
   readonly hazards: readonly NodeID[];
   /**
    * In source order, the `spawn` and `spawnMany` calls the callback evaluates that the hazard
-   * analysis accepted as hazard-free because their target's static type claims a shape other than
-   * every iterated one. Only that type backs the acceptance, so a cast can forge it.
+   * analysis accepted as hazard-free: their target's static type claims a shape other than every
+   * iterated one, and no non-ambient declaration of the file captures `NDEBUG` at the target. A cast
+   * can forge the type, so the emitted loop guards each target's shape at run time, and that guard
+   * reads the global `NDEBUG`.
    */
   readonly spawnTargets: readonly SpawnTarget[];
   /** Declared parameters; a TypeScript `this` parameter is a type annotation and is not counted. */
@@ -401,7 +405,10 @@ interface DirectEscape extends EscapeBase {
 /** One reference to the view, or to an alias of one of its slots, that does not lower. */
 export type ViewEscape = NestedLoopEscape | DirectEscape;
 
-/** A spawn accepted as adding to another shape than every iterated one. */
+/**
+ * A spawn accepted as adding to another shape than every iterated one, where the guard that checks
+ * the shape at run time reads the global `NDEBUG`.
+ */
 export interface SpawnTarget {
   /** The spawn's storage argument. */
   readonly node: NodeID;
