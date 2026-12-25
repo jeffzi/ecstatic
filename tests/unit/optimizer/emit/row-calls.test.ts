@@ -718,6 +718,28 @@ export function scenario(): unknown {
 }
 `;
 
+/** Counts the reads of the global `NDEBUG` in a pass over two rows, then over three, and returns whether they are equal. */
+const GATE_READS_SOURCE = `export function scenario(): unknown {
+    const { world, storage } = guarded();
+    let reads = 0, sum = 0;
+    const pass = () => {
+        reads = 0;
+        each(storage, (e) => {
+            enable(HANDLE, e.id, Shield);
+            sum += get(HANDLE, e.id, Shield.hp);
+        });
+        return reads;
+    };
+    const value: unknown = Reflect.get(globalThis, "NDEBUG");
+    Object.defineProperty(globalThis, "NDEBUG", { configurable: true, get: () => { reads += 1; return false; } });
+    const overTwo = pass();
+    spawn(storage, { Position: { x: 3 } });
+    const same = pass() === overTwo;
+    Object.defineProperty(globalThis, "NDEBUG", { value });
+    return same;
+}
+`;
+
 /** Both forms of every one of `cases`. */
 function inBothForms<T extends object>(cases: readonly T[]) {
   return cases.flatMap((row) => FORMS.map((form) => ({ ...row, ...form })));
@@ -806,6 +828,20 @@ describe("EmitFile", () => {
               ],
             }),
           );
+        },
+        RUN_TIMEOUT_MS,
+      );
+
+      it.each(FORMS)(
+        "reads NDEBUG as often over three rows as over two, in $form form",
+        async ({ form, handle }) => {
+          const text = rowSource(GATE_READS_SOURCE, handle);
+
+          const applied = await rowRules(text);
+          const results = await project.runEverySetting(text);
+
+          expect(applied).toStrictEqual(rulesIn(form, ["row-enable", "row-get-optional"]));
+          expect(results).toStrictEqual(everyRun(true));
         },
         RUN_TIMEOUT_MS,
       );

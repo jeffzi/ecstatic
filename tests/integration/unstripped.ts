@@ -102,7 +102,9 @@ const GUARD_KINDS: ReadonlyMap<string, GuardKind> = new Map(
 interface Gate {
   /** The expression, inside any parentheses. */
   readonly expression: Expression;
-  /** The identifiers the expression reads that the file binds, at its top level or in a scope around the guard. */
+  /** What the expression evaluates: the initializer when it names a `const` of a block, and otherwise the expression itself. */
+  readonly value: Expression;
+  /** The identifiers the value reads that the file binds, at its top level or in a scope around the guard. */
   readonly bound: readonly string[];
 }
 
@@ -129,21 +131,35 @@ interface GuardWalk {
 interface Scope {
   readonly outer: Scope | undefined;
   readonly names: ReadonlySet<string>;
+  /**
+   * The initializer of each `const` a block declares alone, by name. The file's top level gives none:
+   * a circular import can run a guard before the top-level `const` that gates it is initialized.
+   */
+  readonly consts: ReadonlyMap<string, Expression>;
 }
 
-/** Whether `scope`, or a scope around it, binds `name`. */
-function binds(scope: Scope | undefined, name: string): boolean {
-  for (let inner = scope; inner !== undefined; inner = inner.outer) {
-    if (inner.names.has(name)) return true;
-  }
-  return false;
+/** The innermost scope from `scope` outwards that binds `name`; undefined when none does. */
+function scopeBinding(scope: Scope | undefined, name: string): Scope | undefined {
+  let inner = scope;
+  while (inner !== undefined && !inner.names.has(name)) inner = inner.outer;
+  return inner;
 }
 
 /** The scope the children of `node` run in: `scope` itself when `node` binds no name for them. */
 function enter(scope: Scope | undefined, node: Node): Scope | undefined {
   const names = new Set<string>();
   scopeBindings(node, names);
-  return names.size === 0 ? scope : { outer: scope, names };
+  return names.size === 0 ? scope : { outer: scope, names, consts: blockConsts(node) };
+}
+
+/** The initializer of each `const` that `node` declares alone, by name, when `node` is a block. */
+function blockConsts(node: Node): Map<string, Expression> {
+  const consts = new Map<string, Expression>();
+  for (const statement of isBlock(node) ? node.statements : []) {
+    const found = soleConst(statement);
+    if (found !== undefined) consts.set(found.name, found.initializer);
+  }
+  return consts;
 }
 
 function isClass(node: Node): node is ClassDeclaration | ClassExpression {
@@ -274,7 +290,7 @@ function fileScope(file: SourceFile): Scope {
   lexicalBindings(file.statements, names);
   hoistedVars(file, names);
   importBindings(file.statements, names);
-  return { outer: undefined, names };
+  return { outer: undefined, names, consts: new Map() };
 }
 
 /** Every local name through which `file` can call a guard of {@link INTERNAL_ENTRY}. */
@@ -345,9 +361,15 @@ function readNames(node: Node, names: Set<string>): void {
 
 /** `expression` as a gate of code that runs in `scope`. */
 function gateOf(expression: Expression, scope: Scope | undefined): Gate {
+  const name = identifierName(expression);
+  const owner = scopeBinding(scope, name);
+  const initializer = owner?.consts.get(name);
+  const value = initializer === undefined ? expression : unparenthesized(initializer);
+  const from = initializer === undefined ? scope : owner;
   const names = new Set<string>();
-  readNames(expression, names);
-  return { expression, bound: [...names].filter((name) => binds(scope, name)) };
+  readNames(value, names);
+  const bound = [...names].filter((read) => scopeBinding(from, read) !== undefined);
+  return { expression, value, bound };
 }
 
 /** The gates `test`, run in `scope`, puts on code that runs only when it is true: one per operand of its `&&` chain. */
@@ -415,13 +437,13 @@ function collectGuards(
  */
 function guardProblem(guard: Guard, file: SourceFile, runtime: Expression): string | undefined {
   const { gates, kind } = guard;
-  if (gates.some((gate) => gate.bound.length === 0 && sameTree(gate.expression, runtime))) {
+  if (gates.some((gate) => gate.bound.length === 0 && sameTree(gate.value, runtime))) {
     return undefined;
   }
   if (gates.length === 0) return `the ${kind.label} runs without a DEBUG gate`;
-  const texts = gates.map(({ expression, bound }) => {
+  const texts = gates.map(({ expression, value, bound }) => {
     const text = expression.getText(file);
-    const shadowed = bound.length > 0 && sameTree(expression, runtime);
+    const shadowed = bound.length > 0 && sameTree(value, runtime);
     return shadowed ? `${text} (reading the file's own ${bound.join(", ")})` : text;
   });
   return `the ${kind.label} is gated by ${texts.join(", ")}, not by the runtime's DEBUG initializer`;

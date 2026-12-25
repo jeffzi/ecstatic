@@ -48,8 +48,6 @@ export interface RowCallParts {
   readonly lowering: Lowering;
   /** The name of the file's namespace import of the internal entry. */
   readonly namespace: string;
-  /** The runtime's `DEBUG` initializer, which gates every check. */
-  readonly debug: Expression;
 }
 
 /** A component argument held in a temp. */
@@ -203,7 +201,7 @@ export class RowCalls {
     world: string | undefined,
     components: readonly HeldComponent[],
   ): Expression | undefined {
-    const { namespace, debug } = this.#parts;
+    const { namespace } = this.#parts;
     const storage = (): Expression => createIdentifier(this.#lowering.storage);
     const foreign = components.map(({ name, local }) =>
       negate(
@@ -226,7 +224,10 @@ export class RowCalls {
     }
     if (foreign.length > 0) {
       const mismatch = anyOf(foreign);
-      const check = debugGated(debug, foreign.length > 1 ? parenthesized(mismatch) : mismatch);
+      const check = debugGated(
+        this.#lowering.checks(),
+        foreign.length > 1 ? parenthesized(mismatch) : mismatch,
+      );
       tests.push(world === undefined ? check : parenthesized(check));
     }
     return tests.length === 0 ? undefined : anyOf(tests);
@@ -385,19 +386,19 @@ export class RowCalls {
    *
    * @param component - The component accessed.
    * @param access - The access.
-   * @returns `((<DEBUG initializer>) && (mask[i] & bit) === 0 ? <throw> : access)`, or `access` alone
+   * @returns `(<checks> && (mask[i] & bit) === 0 ? <throw> : access)`, or `access` alone
    *   for a required component.
    */
   #whenEnabled({ name }: HeldComponent, access: Expression): Expression {
     const lowering = this.#lowering;
     if (!lowering.isOptional(name)) return access;
-    const { namespace, debug } = this.#parts;
+    const { namespace } = this.#parts;
     const bit = binary(
       lowering.rowMask(),
       SyntaxKind.AmpersandToken,
       lowering.presenceBits([name]),
     );
-    const disabled = debugGated(debug, isZero(parenthesized(bit)));
+    const disabled = debugGated(lowering.checks(), isZero(parenthesized(bit)));
     return conditional(
       disabled,
       namespaceCall(namespace, "throwNotEnabled", [string(name)]),

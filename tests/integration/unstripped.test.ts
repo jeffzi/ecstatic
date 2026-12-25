@@ -461,6 +461,10 @@ describe("unstrippedProblems", () => {
         name: "the gated right operand of an || test",
         guard: `void (held !== storage.world || ((${CHECKER_GATE}) && !${STORAGE_COMPONENT_CALL}) ? mask[i] : col[i]);`,
       },
+      {
+        name: "a loop gated by a const of the block around it",
+        guard: `{ const debug = (${CHECKER_GATE}); for (;;) { debug && ${NOT_ENABLED_CALL}; } }`,
+      },
     ])("reports nothing for a guard in $name", async ({ guard }) => {
       const problems = await guardProblems(guard);
 
@@ -626,6 +630,36 @@ describe("unstrippedProblems", () => {
       });
     },
   );
+
+  describe("when a local gates a guard without holding the runtime's DEBUG initializer", () => {
+    it.each([
+      {
+        name: "a let holding the initializer",
+        guard: `{ let debug = (${CHECKER_GATE}); debug && ${NOT_ENABLED_CALL}; }`,
+        gate: "debug",
+      },
+      {
+        name: "a const holding another expression",
+        guard: `{ const debug = enabled; debug && ${NOT_ENABLED_CALL}; }`,
+        gate: "debug",
+      },
+      {
+        name: "a const whose initializer reads a binding of the file",
+        declarations: "const NDEBUG = false;",
+        guard: `{ const debug = (${CHECKER_GATE}); debug && ${NOT_ENABLED_CALL}; }`,
+        gate: "debug (reading the file's own NDEBUG)",
+      },
+      {
+        name: "a parameter that shadows a const holding the initializer",
+        guard: `{ const debug = (${CHECKER_GATE}); void ((debug: boolean) => debug && ${NOT_ENABLED_CALL}); }`,
+        gate: "debug",
+      },
+    ])("names a guard gated by $name", async ({ declarations, guard, gate }) => {
+      const problems = await guardProblems(guard, declarations);
+
+      expect(problems).toStrictEqual([gatedOtherwise(gate, "not-enabled guard")]);
+    });
+  });
 
   describe("when a conditional's test leaves a guard without a gate", () => {
     it.each([

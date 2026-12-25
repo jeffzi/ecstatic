@@ -33,6 +33,7 @@ import {
   binary,
   commaList,
   constStatement,
+  debugGate,
   debugGated,
   declaration,
   elementAt,
@@ -290,7 +291,7 @@ export class FilterPass implements RowFilter {
     );
     const last = checks.pop();
     if (last === undefined) return [];
-    return [createExpressionStatement(debugGated(debug, commaList(...checks, last)))];
+    return [createExpressionStatement(debugGated(debugGate(debug), commaList(...checks, last)))];
   }
 
   /**

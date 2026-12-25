@@ -58,6 +58,7 @@ import {
   binary,
   commaList,
   constStatement,
+  debugGate,
   debugGated,
   declaration,
   letStatement,
@@ -369,6 +370,7 @@ class Loop {
     const i = this.#names.unique(LOOP_LOCALS.row);
     const { shape, mode } = this.#inlining;
     this.#applied.add(mode === "hoisted" ? "mode-hoisted" : "mode-realloc-safe");
+    const { namespace, debug } = this.#guard;
     const lowering = new Lowering({
       shape,
       mode,
@@ -376,6 +378,7 @@ class Loop {
       applied: this.#applied,
       storage,
       row: i,
+      debug,
     });
     for (const use of uses) lowering.collect(this.#table, use);
     const transplant = new Transplant({
@@ -387,13 +390,11 @@ class Loop {
       applied: this.#applied,
     });
     this.#noteCallback(callback);
-    const { namespace, debug } = this.#guard;
     const rowCalls = new RowCalls({
       table: this.#table,
       planned: this.#inlining.rowCalls,
       lowering,
       namespace,
-      debug,
     });
     const rewrites = { lowering, transplant, rowCalls, spawnTargets: this.#spawnTargets() };
     const rowLoop = (rowTest: Expression | undefined): Statement =>
@@ -449,7 +450,10 @@ class Loop {
    */
   #shapeGuard(storage: Expression, key: string): Expression {
     const { namespace, debug } = this.#guard;
-    return debugGated(debug, namespaceCall(namespace, "assertShape", [storage, string(key)]));
+    return debugGated(
+      debugGate(debug),
+      namespaceCall(namespace, "assertShape", [storage, string(key)]),
+    );
   }
 
   /**

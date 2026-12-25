@@ -51,6 +51,7 @@ import {
   binary,
   call,
   constStatement,
+  debugGate,
   declaration,
   decode,
   elementAt,
@@ -93,6 +94,8 @@ export interface LoopFrame {
   readonly storage: string;
   /** The name of the row index. */
   readonly row: string;
+  /** The runtime's `DEBUG` initializer. */
+  readonly debug: Expression;
 }
 
 /**
@@ -122,15 +125,19 @@ export class Lowering {
   readonly #bases: string[] = [];
   #entities: string | undefined;
   #mask: string | undefined;
+  readonly #debug: Expression;
+  /** The local holding whether the runtime's `DEBUG` holds. */
+  #checks: string | undefined;
 
   /** @param frame - The loop. */
-  constructor({ shape, mode, names, applied, storage, row }: LoopFrame) {
+  constructor({ shape, mode, names, applied, storage, row, debug }: LoopFrame) {
     this.#shape = shape;
     this.mode = mode;
     this.#names = names;
     this.#applied = applied;
     this.storage = storage;
     this.row = row;
+    this.#debug = debug;
   }
 
   /**
@@ -165,8 +172,9 @@ export class Lowering {
   /**
    * The statements declaring, once per call, the record of every component the body touched, read
    * through the storage's per-component alias; in hoisted mode every touched column, the entity
-   * array, and the presence mask; the component descriptors the row calls pass; and the temps the
-   * lowerings hold values in. Call it once the body is lowered.
+   * array, and the presence mask; the component descriptors the row calls pass; whether the
+   * runtime's `DEBUG` holds, when a row call checks it; and the temps the lowerings hold values in.
+   * Call it once the body is lowered.
    *
    * @returns The statements, in that order.
    */
@@ -190,7 +198,9 @@ export class Lowering {
         call(member(this.#storageMember("componentByName"), "get"), [string(comp)]),
       ),
     );
-    for (const declarations of [records, hoisted, descriptors]) {
+    const checks =
+      this.#checks === undefined ? [] : [declaration(this.#checks, debugGate(this.#debug))];
+    for (const declarations of [records, hoisted, descriptors, checks]) {
       if (declarations.length > 0) statements.push(constStatement(declarations));
     }
     if (this.#temps.length > 0) {
@@ -471,6 +481,17 @@ export class Lowering {
    */
   descriptorOf(comp: string): Expression {
     return createIdentifier(this.#componentLocal(this.#descriptors, comp, "Component"));
+  }
+
+  /**
+   * Whether the runtime's `DEBUG` holds, read once per call: a read of the `NDEBUG` global on every
+   * row can cost more than the runtime call a row call replaces.
+   *
+   * @returns The local holding it.
+   */
+  checks(): Expression {
+    this.#checks ??= this.#local("debug");
+    return createIdentifier(this.#checks);
   }
 
   /**

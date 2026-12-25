@@ -224,16 +224,24 @@ export function namespaceCall(
 }
 
 /**
- * A check that runs only where the runtime's `DEBUG` holds. The gate is a parenthesized copy of
- * the runtime's `DEBUG` initializer, which reads no binding of the file, so the check runs even
- * before the module's body has.
+ * A copy of the runtime's `DEBUG` initializer. It reads no binding of the file, so it can be
+ * evaluated even before the module's body has run.
  *
  * @param debug - The runtime's `DEBUG` initializer.
- * @param check - The check.
- * @returns `(<DEBUG initializer>) && check`.
+ * @returns `(<DEBUG initializer>)`.
  */
-export function debugGated(debug: Expression, check: Expression): Expression {
-  const gate = parenthesized(getSynthesizedDeepClone(debug));
+export function debugGate(debug: Expression): Expression {
+  return parenthesized(getSynthesizedDeepClone(debug));
+}
+
+/**
+ * A check that runs only where the runtime's `DEBUG` holds.
+ *
+ * @param gate - A {@link debugGate}, or a local of the loop holding one.
+ * @param check - The check.
+ * @returns `gate && check`.
+ */
+export function debugGated(gate: Expression, check: Expression): Expression {
   return binary(gate, SyntaxKind.AmpersandAmpersandToken, check);
 }
 

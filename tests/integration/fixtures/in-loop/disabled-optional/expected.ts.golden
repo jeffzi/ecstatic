@@ -70,9 +70,10 @@ export function scenario(): unknown {
           if (n_1 > 0) {
               const DozeLampRecord = storage_2.DozeLamp;
               const wattsColumn = DozeLampRecord.watts, onColumn = DozeLampRecord.on, entities = storage_2.entities, mask = storage_2.mask;
+              const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
               let component_1, component_2;
               for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
-                  read += `${(component_1 = Lamp, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_1) ? get(storage, entities[i_1], component_1.watts) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn[i_1])))},${(component_2 = Lamp, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_2) ? get(storage, entities[i_1], component_2.on) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn[i_1] !== 0))))};`;
+                  read += `${(component_1 = Lamp, (debug && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_1) ? get(storage, entities[i_1], component_1.watts) : (debug && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn[i_1])))},${(component_2 = Lamp, (debug && !ecstatic_internal.isStorageComponent(storage_2, "DozeLamp", component_2) ? get(storage, entities[i_1], component_2.on) : (debug && ((mask[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn[i_1] !== 0))))};`;
               }
           }
       }
@@ -86,9 +87,10 @@ export function scenario(): unknown {
           if (n_2 > 0) {
               const DozeLampRecord_1 = storage_3.DozeLamp;
               const wattsColumn_1 = DozeLampRecord_1.watts, entities_1 = storage_3.entities, mask_1 = storage_3.mask;
+              const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
               let component_3, value;
               for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-                  (component_3 = Lamp, value = 60, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_3, "DozeLamp", component_3) ? set(storage, entities_1[i_2], component_3.watts, value) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_1[i_2] = value)));
+                  (component_3 = Lamp, value = 60, (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "DozeLamp", component_3) ? set(storage, entities_1[i_2], component_3.watts, value) : (debug_1 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_1[i_2] = value)));
               }
           }
       }
@@ -102,9 +104,10 @@ export function scenario(): unknown {
           if (n_3 > 0) {
               const DozeLampRecord_2 = storage_4.DozeLamp;
               const onColumn_1 = DozeLampRecord_2.on, wattsColumn_2 = DozeLampRecord_2.watts, entities_2 = storage_4.entities, mask_2 = storage_4.mask;
+              const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
               let component_4, value_1, value_2;
               for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
-                  (component_4 = Lamp, value_1 = false, value_2 = 25, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_4, "DozeLamp", component_4) ? set(storage, entities_2[i_3], component_4, { on: value_1, watts: value_2 }) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn_1[i_3] = (value_1 === true ? 1 : 0), wattsColumn_2[i_3] = value_2))));
+                  (component_4 = Lamp, value_1 = false, value_2 = 25, (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "DozeLamp", component_4) ? set(storage, entities_2[i_3], component_4, { on: value_1, watts: value_2 }) : (debug_2 && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : (onColumn_1[i_3] = (value_1 === true ? 1 : 0), wattsColumn_2[i_3] = value_2))));
               }
           }
       }
@@ -117,9 +120,10 @@ export function scenario(): unknown {
           const n_4 = storage_5.n;
           if (n_4 > 0) {
               const entities_3 = storage_5.entities;
+              const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
               let component_5;
               for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
-                  (component_5 = Lamp, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_5, "DozeLamp", component_5) ? set(storage, entities_3[i_4], component_5, {}) : void 0));
+                  (component_5 = Lamp, (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "DozeLamp", component_5) ? set(storage, entities_3[i_4], component_5, {}) : void 0));
               }
           }
       }
@@ -134,10 +138,11 @@ export function scenario(): unknown {
               const DozeLampRecord_3 = storage_6.DozeLamp;
               const wattsColumn_3 = DozeLampRecord_3.watts, entities_4 = storage_6.entities, mask_3 = storage_6.mask;
               const DozeLampComponent = storage_6.componentByName.get("DozeLamp");
+              const debug_4 = (typeof NDEBUG === "undefined" || !NDEBUG);
               let component_6, component_7, value_3, component_8;
               for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
-                  (component_6 = Lamp, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_6) ? enable(storage, entities_4[i_5], component_6) : ecstatic_internal.enableOne(storage_6, i_5, DozeLampComponent)));
-                  (component_7 = Lamp, value_3 = ((component_8 = Lamp, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_8) ? disable(storage, entities_4[i_5], component_8) : ecstatic_internal.disableOne(storage_6, i_5, DozeLampComponent))), 75), ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_7) ? set(storage, entities_4[i_5], component_7.watts, value_3) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask_3[i_5] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_3[i_5] = value_3)));
+                  (component_6 = Lamp, (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_6) ? enable(storage, entities_4[i_5], component_6) : ecstatic_internal.enableOne(storage_6, i_5, DozeLampComponent)));
+                  (component_7 = Lamp, value_3 = ((component_8 = Lamp, (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_8) ? disable(storage, entities_4[i_5], component_8) : ecstatic_internal.disableOne(storage_6, i_5, DozeLampComponent))), 75), (debug_4 && !ecstatic_internal.isStorageComponent(storage_6, "DozeLamp", component_7) ? set(storage, entities_4[i_5], component_7.watts, value_3) : (debug_4 && ((mask_3[i_5] & 1) === 0) ? ecstatic_internal.throwNotEnabled("DozeLamp") : wattsColumn_3[i_5] = value_3)));
               }
           }
       }

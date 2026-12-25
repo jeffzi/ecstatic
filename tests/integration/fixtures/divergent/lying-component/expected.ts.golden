@@ -84,9 +84,10 @@ export function hasThroughLie(lie: keyof typeof LIES): Outcome {
         const n = storage.n;
         if (n > 0) {
             const entities = storage.entities, mask = storage.mask;
+            const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
             let component_1;
             for (let i = n - 1; i >= 0; i--) {
-                read += `${(component_1 = claimed, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage, "MaskedHull", component_1) ? has(ships, entities[i], component_1) : ((mask[i] & 1) !== 0)))}`;
+                read += `${(component_1 = claimed, (debug && !ecstatic_internal.isStorageComponent(storage, "MaskedHull", component_1) ? has(ships, entities[i], component_1) : ((mask[i] & 1) !== 0)))}`;
             }
         }
     }
@@ -106,9 +107,10 @@ export function disableThroughLie(lie: keyof typeof LIES): Outcome {
         if (n_1 > 0) {
             const entities_1 = storage_1.entities;
             const MaskedHullComponent = storage_1.componentByName.get("MaskedHull");
+            const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
             let component_2;
             for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
-                (component_2 = claimed, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_1, "MaskedHull", component_2) ? disable(ships, entities_1[i_1], component_2) : ecstatic_internal.disableOne(storage_1, i_1, MaskedHullComponent)));
+                (component_2 = claimed, (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MaskedHull", component_2) ? disable(ships, entities_1[i_1], component_2) : ecstatic_internal.disableOne(storage_1, i_1, MaskedHullComponent)));
             }
         }
     }
@@ -129,9 +131,10 @@ export function getThroughLie(lie: keyof typeof LIES): Outcome {
         if (n_2 > 0) {
             const MaskedHullRecord = storage_2.MaskedHull;
             const hpColumn = MaskedHullRecord.hp, entities_2 = storage_2.entities, mask_1 = storage_2.mask;
+            const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
             let component_3;
             for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-                read += `${(component_3 = claimed, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_2, "MaskedHull", component_3) ? get(ships, entities_2[i_2], component_3.hp) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn[i_2])))}`;
+                read += `${(component_3 = claimed, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MaskedHull", component_3) ? get(ships, entities_2[i_2], component_3.hp) : (debug_2 && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn[i_2])))}`;
             }
         }
     }
@@ -151,9 +154,10 @@ export function setThroughLie(lie: keyof typeof LIES): Outcome {
         if (n_3 > 0) {
             const MaskedHullRecord_1 = storage_3.MaskedHull;
             const hpColumn_1 = MaskedHullRecord_1.hp, entities_3 = storage_3.entities, mask_2 = storage_3.mask;
+            const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
             let component_4, value;
             for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
-                (component_4 = claimed, value = 9, ((typeof NDEBUG === "undefined" || !NDEBUG) && !ecstatic_internal.isStorageComponent(storage_3, "MaskedHull", component_4) ? set(ships, entities_3[i_3], component_4.hp, value) : ((typeof NDEBUG === "undefined" || !NDEBUG) && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn_1[i_3] = value)));
+                (component_4 = claimed, value = 9, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MaskedHull", component_4) ? set(ships, entities_3[i_3], component_4.hp, value) : (debug_3 && ((mask_2[i_3] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MaskedHull") : hpColumn_1[i_3] = value)));
             }
         }
     }
