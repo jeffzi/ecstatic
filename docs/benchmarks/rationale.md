@@ -14,7 +14,7 @@ which. The goal is catching performance regressions between ecstatic releases, n
 ecstatic against other ECS frameworks.
 
 Each benchmark targets a specific ecstatic code path. A regression rarely moves a single number (a
-slowdown in `each()` moves all ten iteration benchmarks), but the set that moves narrows where it
+slowdown in `each()` moves every iteration benchmark), but the set that moves narrows where it
 lives. A change confined to `deferred_despawn` and `many/despawn_half` points at the batch despawn
 path; one that moves every `soa_*` benchmark points at the iteration view.
 

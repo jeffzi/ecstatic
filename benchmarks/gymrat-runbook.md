@@ -40,7 +40,7 @@ information. Launch a benchmark command only when none is running.
 `gymrat.toml` defines two envs. `plain` runs `task bench`, the suite with no optimizer rewrite;
 `optimized` runs `task bench-optimized`, the suite as the build-time optimizer rewrites it. Only
 `gymrat compare` takes `--env`. Every other command runs the plain suite unless `BENCH_SCRIPT` is
-set: when the change targets the optimizer's loops, put `BENCH_SCRIPT=bench:optimized` in front of
+set: when the change targets the optimizer's loops, put `BENCH_SCRIPT=bench-optimized` in front of
 each `gymrat iterate`, `gymrat measure` and `gymrat supervise` of the session. A change to the
 runtime that the optimizer's loops do not reach is judged on the plain suite. Never mix the two in
 one session.
@@ -266,7 +266,7 @@ measures the optimized suite). A benchmark that reads slower on either is a regr
 | Start a session          | `gymrat start`                                             |
 | Supervised session       | `gymrat supervise`                                         |
 | Measure + verdict        | `gymrat iterate`                                           |
-| Same, optimized suite    | `BENCH_SCRIPT=bench:optimized gymrat iterate`              |
+| Same, optimized suite    | `BENCH_SCRIPT=bench-optimized gymrat iterate`              |
 | Plain against optimized  | `gymrat compare HEAD --env plain --env optimized`          |
 | Keep iteration           | `gymrat keep -m "describe the change"`                     |
 | Discard iteration        | `gymrat discard`                                           |
