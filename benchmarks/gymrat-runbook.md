@@ -37,13 +37,12 @@ confirmation rerun. Launch it, then wait for the completion notification and not
 polling the process, no tailing its output, no other commands. Every poll spends context for zero
 information. Launch a benchmark command only when none is running.
 
-`gymrat.toml` defines two envs. `plain` runs `task bench`, the suite with no optimizer rewrite;
-`optimized` runs `task bench-optimized`, the suite as the build-time optimizer rewrites it. Only
-`gymrat compare` takes `--env`. Every other command runs the plain suite unless `BENCH_SCRIPT` is
-set: when the change targets the optimizer's loops, put `BENCH_SCRIPT=bench:optimized` in front of
-each `gymrat iterate`, `gymrat measure` and `gymrat supervise` of the session. A change to the
-runtime that the optimizer's loops do not reach is judged on the plain suite. Never mix the two in
-one session.
+The suite comes in two builds. The plain suite, `task bench`, has no optimizer rewrite; the
+optimized suite, `task bench-optimized`, is the same benchmarks as the build-time optimizer rewrites
+them. Every gymrat command runs the plain suite unless `BENCH_SCRIPT` is set: when the change
+targets the optimizer's loops, put `BENCH_SCRIPT=bench-optimized` in front of each `gymrat iterate`,
+`gymrat measure` and `gymrat supervise` of the session. A change to the runtime that the optimizer's
+loops do not reach is judged on the plain suite. Never mix the two in one session.
 
 repset is linked from the directory beside this checkout, and `prepare` links gymrat's worktrees to
 the same one. Build it there (`task build` in `../repset`) before a session, and leave it alone
@@ -266,8 +265,7 @@ measures the optimized suite). A benchmark that reads slower on either is a regr
 | Start a session          | `gymrat start`                                             |
 | Supervised session       | `gymrat supervise`                                         |
 | Measure + verdict        | `gymrat iterate`                                           |
-| Same, optimized suite    | `BENCH_SCRIPT=bench:optimized gymrat iterate`              |
-| Plain against optimized  | `gymrat compare HEAD --env plain --env optimized`          |
+| Same, optimized suite    | `BENCH_SCRIPT=bench-optimized gymrat iterate`              |
 | Keep iteration           | `gymrat keep -m "describe the change"`                     |
 | Discard iteration        | `gymrat discard`                                           |
 | Session status           | `gymrat status`                                            |
