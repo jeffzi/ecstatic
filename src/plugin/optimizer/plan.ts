@@ -210,7 +210,8 @@ function callbackVerdict(callback: Callback | undefined): Reason | Callback {
 }
 
 /**
- * The first reason that applies to a site, in this order: argument count, statement context, the
+ * The first reason that applies to a site, in this order: argument count, a call form analysis
+ * recorded as having no rewrite, which leaves nothing to report on the call, statement context, the
  * callback of an iteration op, the first reason analysis recorded on the site, and the call form
  * having no rewrite: every op but `each`, and `each` over an array literal.
  *
@@ -220,6 +221,7 @@ function callbackVerdict(callback: Callback | undefined): Reason | Callback {
  */
 function siteReason(site: Site): Reason | Callback {
   if (site.reasons.includes("ARG_COUNT")) return "ARG_COUNT";
+  if (site.reasons.includes("OP_NOT_REWRITTEN")) return "OP_NOT_REWRITTEN";
   if (site.context === "other-expression") return "NOT_STATEMENT";
   const recorded = site.reasons[0];
   if (!iterates(site.op)) return recorded ?? "OP_NOT_REWRITTEN";

@@ -7,7 +7,6 @@ import {
   type CallExpression,
   type Expression,
   type Node,
-  NodeFlags,
   type ObjectLiteralElementLike,
 } from "typescript/ast";
 import {
@@ -45,7 +44,7 @@ import {
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import { bindsNdebug } from "./hazard.js";
 import { refersTo, statementContext } from "./roles.js";
-import { type PackageRoots, recognize } from "./roots.js";
+import { hasDroppableCallee, type PackageRoots, recognize } from "./roots.js";
 import { resolvedAll } from "./shape.js";
 
 /** The iteration call whose callback is searched. */
@@ -113,12 +112,16 @@ export async function prepareRowCalls(
   const recognized = await Promise.all(
     placed.map(async ({ call }) => await recognize(checker, roots, call)),
   );
-  const candidates: Candidate[] = placed.flatMap((place, i) => {
+  const onRow: Candidate[] = placed.flatMap((place, i) => {
     const callee = recognized[i];
     return callee?.root === site.root && isRowOp(callee.op) && takesRow(place.call, callee.op)
       ? [{ ...place, op: callee.op }]
       : [];
   });
+  const droppable = await Promise.all(
+    onRow.map(async ({ call }) => await hasDroppableCallee(checker, call)),
+  );
+  const candidates = onRow.filter((_, i) => droppable[i] === true);
   const view = await scope.view;
   const files = new Set<string>();
   const iterated =
@@ -186,8 +189,7 @@ function placedCalls(fn: InlineCallback): PlacedCall[] {
 // ---------------------------------------------------------------------------
 
 /**
- * Whether a call has the arguments of an op that acts on one entity's row, each written out. An
- * optional call is left out: it is part of a chain that a replacement would have to keep.
+ * Whether a call has the arguments of an op that acts on one entity's row, each written out.
  *
  * @param call - The call.
  * @param op - The op it invokes.
@@ -196,8 +198,7 @@ function placedCalls(fn: InlineCallback): PlacedCall[] {
 function takesRow(call: CallExpression, op: RowOp): boolean {
   return (
     ROW_ARG_COUNTS[op].includes(call.arguments.length) &&
-    !call.arguments.some((arg) => isSpreadElement(arg)) &&
-    (call.flags & NodeFlags.OptionalChain) === 0
+    !call.arguments.some((arg) => isSpreadElement(arg))
   );
 }
 

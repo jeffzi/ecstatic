@@ -225,6 +225,19 @@ describe("plan", () => {
         want: "ARG_COUNT",
       },
       {
+        name: "recorded call form with no rewrite before not statement",
+        site: {
+          ...statement("each", viewCallback(), "OP_NOT_REWRITTEN"),
+          context: "other-expression",
+        },
+        want: "OP_NOT_REWRITTEN",
+      },
+      {
+        name: "recorded call form with no rewrite before async",
+        site: statement("each", callback({ async: true }), "OP_NOT_REWRITTEN"),
+        want: "OP_NOT_REWRITTEN",
+      },
+      {
         name: "not statement before callback not inline",
         site: { ...statement("each", undefined), context: "other-expression" },
         want: "NOT_STATEMENT",

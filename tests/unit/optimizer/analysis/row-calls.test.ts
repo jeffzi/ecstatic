@@ -17,6 +17,13 @@ declare function make(): number;
 const world = createWorld();
 `;
 
+/** Declares the runtime's namespace as `ecs`, and other values that hold it. */
+const NAMESPACE_DECL = `import * as ecs from "../../src/ecstatic/index.js";
+declare const apis: Record<number, typeof ecs>;
+declare const maybe: typeof ecs | undefined;
+let n = 0;
+`;
+
 /** The second ecstatic package root of the project, beside the project's own. */
 const VENDOR_ROOT = "vendor/ecstatic";
 
@@ -64,13 +71,17 @@ interface ReportedCase {
   readonly want: readonly WantCall[];
 }
 
-/** The `disable` of the current entity's Shield through `handle`. */
-function disableOf(handle: string, form: RowCall["form"] = "storage"): WantCall {
+/** The `disable` of the current entity's Shield through `handle`, called as `callee`. */
+function disableOf(
+  handle: string,
+  form: RowCall["form"] = "storage",
+  callee = "disable",
+): WantCall {
   return {
     op: "disable",
     form,
     handle,
-    call: `disable(${handle}, e.id, Shield)`,
+    call: `${callee}(${handle}, e.id, Shield)`,
     operand: { component: { name: "Shield", node: "Shield" } },
   };
 }
@@ -272,6 +283,16 @@ const FORM_CASES: readonly ReportedCase[] = [
     ),
     want: [disableOf("enemies")],
   },
+  {
+    name: "an op of a namespace import, bare, parenthesized, and non-null-asserted",
+    source: inLoop(
+      "ecs.disable(enemies, e.id, Shield);\n\t(ecs).disable(enemies, e.id, Shield);\n\tecs!.disable(enemies, e.id, Shield);",
+      NAMESPACE_DECL,
+    ),
+    want: ["ecs", "(ecs)", "ecs!"].map((receiver) =>
+      disableOf("enemies", "storage", `${receiver}.disable`),
+    ),
+  },
 ];
 
 const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
@@ -393,6 +414,18 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     ),
   },
   { name: "an optional call", source: inLoop("disable?.(enemies, e.id, Shield);") },
+  {
+    name: "an op of an element read by a counted index",
+    source: inLoop("apis[n++]!.disable(enemies, e.id, Shield);", NAMESPACE_DECL),
+  },
+  {
+    name: "an op of a non-null-asserted variable",
+    source: inLoop("maybe!.disable(enemies, e.id, Shield);", NAMESPACE_DECL),
+  },
+  {
+    name: "an op in an optional chain",
+    source: inLoop("ecs?.disable(enemies, e.id, Shield);", NAMESPACE_DECL),
+  },
 ];
 
 /** Sources whose first loop callback holds one row call, with whether the call is nested. */
@@ -433,6 +466,11 @@ const COUNT_CASES: readonly { name: string; source: string; want: number }[] = [
   {
     name: "a despawn in a callback that binds no view",
     source: source("each(enemies, () => {\n\tdespawn(world, xs.length as never);\n});"),
+    want: 1,
+  },
+  {
+    name: "a despawn through a receiver that is no namespace import",
+    source: inLoop("apis[n++]!.despawn(enemies, e.id);", NAMESPACE_DECL),
     want: 1,
   },
   {

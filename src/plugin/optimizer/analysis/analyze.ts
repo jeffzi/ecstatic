@@ -17,7 +17,7 @@ import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
 import { type FilterReading, readFilter } from "./filter.js";
 import { statementContext } from "./roles.js";
-import { type PackageRoots, type Recognized, recognize } from "./roots.js";
+import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
 import { resolveShapes, type ShapeResolution } from "./shape.js";
 
 /** The ecstatic call sites of one source file, with the node table their node IDs index. */
@@ -150,8 +150,9 @@ async function prepareTree(scope: CallbackScope, draft: Draft): Promise<Prepared
 const FILTERED_EACH_ARG_COUNT = 3;
 
 /**
- * Gathers the facts of one site: its argument count, how an `each` passes its storages and filter
- * and what they resolve to, and the queries its inline callback needs.
+ * Gathers the facts of one site: its argument count, whether an `each` keeps its runtime form for
+ * its callee, how an `each` passes its storages and filter and what they resolve to, and the queries
+ * its inline callback needs.
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
@@ -167,11 +168,14 @@ async function prepareSite(
   const { call, op } = draft;
   const args = call.arguments;
   const mismatch = iterates(op) && !matchesArgCount(op, args.length);
+  const wellFormedEach = op === "each" && !mismatch;
+  const kept = wellFormedEach && !(await hasDroppableCallee(scope.checker, call));
   // A call that keeps its runtime form never needs its shapes.
-  const storages = op === "each" && !mismatch ? args[0] : undefined;
+  const storages = wellFormedEach && !kept ? args[0] : undefined;
   const filterArg = args.length === FILTERED_EACH_ARG_COUNT ? args[1] : undefined;
   const each = storages === undefined ? NO_EACH : await readEach(scope, storages, filterArg);
   const reasons: Reason[] = mismatch ? ["ARG_COUNT"] : [];
+  if (kept) reasons.push("OP_NOT_REWRITTEN");
   if (each.reason !== undefined) reasons.push(each.reason);
   const site: Site = {
     callback: undefined,

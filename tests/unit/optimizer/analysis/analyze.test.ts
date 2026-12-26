@@ -61,6 +61,17 @@ const INSTALLED_REEXPORT = "installed/app/reexport.ts";
 /** A case file of the project's own runtime, the one under `src/ecstatic/`. */
 const RUNTIME_CASE = "app/runtime-case.ts";
 
+/** Opens every receiver case file: the runtime under each name a call reaches it by, and a storage. */
+const RECEIVER_PRELUDE = `import * as ecs from "../src/ecstatic/index.js";
+import { each, type Storage } from "../src/ecstatic/index.js";
+import { Ship } from "./ecs.js";
+import { runtime } from "./reexport.js";
+declare const s: Storage<Ship>;
+declare const maybe: typeof ecs | undefined;
+declare function load(): typeof ecs;
+const held = ecs;
+`;
+
 /** Opens every runtime case file: the runtime API and the shared archetypes. */
 const RUNTIME_PRELUDE = `import { createWorld, each, register, type Storage } from "../src/ecstatic/index.js";
 import { Enemy, Position, Ship } from "./ecs.js";
@@ -94,6 +105,7 @@ function runtimeCall(specifier: string): string {
 function analysisProject(): Record<string, string> {
   return runtimeProject({
     "app/ecs.ts": ECS_SOURCE,
+    "app/reexport.ts": 'export * as runtime from "../src/ecstatic/index.js";\n',
     [RUNTIME_CASE]: "export {};\n",
     "installed/node_modules/ecstatic/package.json": `{"name": "ecstatic", "type": "module", "types": "dist/index.d.ts"}`,
     "installed/node_modules/ecstatic/dist/index.d.ts": INDEX_DECLARATIONS,
@@ -431,6 +443,42 @@ each(s, (e) => {
       filtered: site?.filter !== undefined,
       arrayLiteral: site?.arrayLiteral,
     }).toStrictEqual({ op: "each", ...expected });
+  });
+
+  it.each<{ name: string; callee: string; expected: Reason[] }>([
+    { name: "a namespace import", callee: "ecs.each", expected: [] },
+    { name: "a parenthesized namespace import", callee: "(ecs).each", expected: [] },
+    { name: "a non-null-asserted namespace import", callee: "ecs!.each", expected: [] },
+    { name: "a namespace re-export", callee: "runtime.each", expected: [] },
+    { name: "a call result", callee: "load().each", expected: ["OP_NOT_REWRITTEN"] },
+    {
+      name: "a variable holding the namespace",
+      callee: "held.each",
+      expected: ["OP_NOT_REWRITTEN"],
+    },
+    {
+      name: "a non-null-asserted variable",
+      callee: "maybe!.each",
+      expected: ["OP_NOT_REWRITTEN"],
+    },
+    {
+      name: "an optional chain on a namespace import",
+      callee: "ecs?.each",
+      expected: ["OP_NOT_REWRITTEN"],
+    },
+    {
+      name: "an optional call of a named import",
+      callee: "each?.",
+      expected: ["OP_NOT_REWRITTEN"],
+    },
+  ])("records whether an each call has no rewrite through $name", async ({ callee, expected }) => {
+    const { sites } = await analyzeServed(RUNTIME_CASE, {
+      [RUNTIME_CASE]: `${RECEIVER_PRELUDE}${callee}(s, () => {});\n`,
+    });
+
+    expect(sites.map(({ op, reasons }) => ({ op, reasons }))).toStrictEqual([
+      { op: "each", reasons: expected },
+    ]);
   });
 
   it.each<{ name: string; file: string; texts: Record<string, string> }>([
