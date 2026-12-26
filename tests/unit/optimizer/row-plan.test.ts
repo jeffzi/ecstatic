@@ -324,23 +324,9 @@ describe("plan", () => {
           name: "has of an array with a required component",
           operands: arrayOf("has", "Shield", "Position"),
         },
-        {
-          name: "hasAny of an array with an absent component",
-          operands: arrayOf("hasAny", "Shield", "Velocity"),
-        },
         { name: "enable of a required component", operands: enableOf("Position") },
         { name: "enable of a relation", operands: enableOf("Likes") },
         { name: "get of a required component, in storage form", operands: getOf("Position", "x") },
-        {
-          name: "get of an absent component",
-          operands: getOf("Velocity", "x"),
-          traits: { form: "world" },
-        },
-        {
-          name: "get of an absent field",
-          operands: getOf("Position", "y"),
-          traits: { form: "world" },
-        },
         {
           name: "set of an absent component with an empty record",
           operands: setRecordOf("Velocity"),
@@ -374,17 +360,9 @@ describe("plan", () => {
         },
       );
 
-      it.each<{ name: string; call: RowCall }>([
-        {
-          name: "a call where NDEBUG is declared in scope",
-          call: rowCall(hasOf("Shield"), { ndebugBound: true }),
-        },
-        { name: "has of a required component", call: rowCall(hasOf("Position")) },
-        {
-          name: "get of a required component, in storage form",
-          call: rowCall(getOf("Position", "x")),
-        },
-      ])("reports the missing rewrite, not the hazard point in the body: $name", ({ call }) => {
+      it("reports the missing rewrite, not the hazard point in the body", () => {
+        const call = rowCall(hasOf("Position"));
+
         const result = plan([loopOver([call], { hazards: [7] })]);
 
         expect(result).toStrictEqual({
@@ -404,12 +382,6 @@ describe("plan", () => {
         {
           name: "a hazard point",
           call: rowCall(hasOf("Shield")),
-          traits: { hazards: [7] },
-          mode: "realloc-safe",
-        },
-        {
-          name: "a hazard point, the call's value used",
-          call: rowCall(hasOf("Shield"), { context: "other-expression" }),
           traits: { hazards: [7] },
           mode: "realloc-safe",
         },

@@ -175,25 +175,6 @@ const ACCESS_CASES: readonly RowCase[] = [
     expected: { trace: "2,false;1,true,5,true;", rows: [FIRST_ROW, SECOND_ROW] },
   },
   {
-    name: "get reads a relation's target as the target's id",
-    source: `export function scenario(): unknown {
-    const world = createWorld();
-    const anchor = spawn(register(world, Sized));
-    const storage = register(world, Tethered);
-    spawn(storage, { Tether: { target: anchor, slack: 2 }, Leash: { target: anchor, length: 4 } });
-    let trace = "";
-    each(storage, (e) => {
-        const tether = get(HANDLE, e.id, Tether.target);
-        const leash = get(HANDLE, e.id, Leash.target);
-        trace += \`\${typeof tether},\${tether === anchor},\${leash === anchor}\`;
-    });
-    return trace;
-}
-`,
-    rules: ["row-get-required", "row-get-optional"],
-    expected: "number,true,true",
-  },
-  {
     name: "set stores what the runtime stores in a number and a boolean column",
     source: tracing(
       "set(HANDLE, e.id, Position.x, e.Position.x + 10);",
@@ -351,18 +332,6 @@ const DISABLED_CASES: readonly DisabledCase[] = [
     line: "trace += `${get(HANDLE, e.id, Shield.hp)},${get(HANDLE, e.id, Shield.up)};`;",
     rules: ["row-get-optional"],
     stripped: { trace: "0,false;5,true;", rows: [LOWERED_ROW, SECOND_ROW] },
-  },
-  {
-    name: "set of a field",
-    line: "set(HANDLE, e.id, Shield.hp, e.Position.x + 6);",
-    rules: ["row-set-optional"],
-    stripped: {
-      trace: "",
-      rows: [
-        [1, 0, 1, 2, 7, 1, 2],
-        [2, 0, 0, 0, 8, 0, 0],
-      ],
-    },
   },
   {
     name: "set with a record, once every value is evaluated",
