@@ -111,6 +111,17 @@ const NARROWED_TYPE_CASES: readonly ListedCase[] = [
     },
   ),
   dependencyGuardCase(
+    "an alias of a union",
+    { type: "Shape", imports: 'import type { Shape } from "./shape.js";\n' },
+    {
+      texts: {
+        ...SHAPE_TEXTS,
+        "app/shape.ts": `${SHAPE_IMPORTS}export type Shape = Circle | Square;\n`,
+      },
+      lists: [...SHAPE_FILES, "app/shape.ts"],
+    },
+  ),
+  dependencyGuardCase(
     "a union",
     { type: "Circle | Square", imports: SHAPE_IMPORTS },
     { texts: SHAPE_TEXTS, lists: SHAPE_FILES },

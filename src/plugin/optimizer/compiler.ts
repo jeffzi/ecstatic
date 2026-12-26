@@ -672,6 +672,17 @@ export async function typeSymbol(type: Type): Promise<CheckerSymbol | undefined>
 }
 
 /**
+ * The symbol of the type alias `type` was read through.
+ *
+ * @param type - Type to inspect.
+ * @returns The alias's symbol, or undefined for a type no alias names.
+ * @throws When the compiler process has exited.
+ */
+export async function typeAlias(type: Type): Promise<CheckerSymbol | undefined> {
+  return await type.getAliasSymbol();
+}
+
+/**
  * Whether `expr` is an identifier that refers to the global value named `name`, not to a local
  * binding that shadows it.
  *

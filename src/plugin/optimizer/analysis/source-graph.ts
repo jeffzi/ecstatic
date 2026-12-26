@@ -26,6 +26,7 @@ import {
   resolveAlias,
   SymbolFlags,
   type Type,
+  typeAlias,
   typeSymbol,
   unionMembers,
   valueSymbolAt,
@@ -157,12 +158,16 @@ class SourceGraph {
     });
   }
 
-  /** The declarations of a type, or of each member of a union or intersection. */
+  /** The declarations of a type and its alias, or of each member of a union or intersection. */
   type(type: Type): Part {
     return shared(this.#types, type, async () => {
+      const alias = this.#declaredBy(await declarationsOf(await typeAlias(type)));
       const members = (await unionMembers(type)) ?? (await intersectionMembers(type));
-      if (members !== undefined) return partsOnly(members.map((member) => this.type(member)));
-      return this.#declaredBy(await declarationsOf(await typeSymbol(type)));
+      const own =
+        members === undefined
+          ? this.#declaredBy(await declarationsOf(await typeSymbol(type)))
+          : partsOnly(members.map((member) => this.type(member)));
+      return joined([alias, own]);
     });
   }
 
