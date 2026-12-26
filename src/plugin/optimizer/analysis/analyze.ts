@@ -15,6 +15,7 @@ import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
+import { calleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
 import { statementContext } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
@@ -50,12 +51,14 @@ export async function analyze(
   const table = new NodeTable();
   if (roots.runtimeRoot(sourceFileName(file)) !== undefined) return { sites: [], table };
   const calls = callsIn(file);
-  const recognized = await Promise.all(calls.map(async (call) => recognize(checker, roots, call)));
   const found = new Map<Node, RecognizedCall>();
-  for (const [i, call] of calls.entries()) {
-    const site = recognized[i];
-    if (site !== undefined) found.set(call, { ...site, call });
-  }
+  await Promise.all(
+    calls.map(async (call) => {
+      const site = await recognize(checker, roots, call);
+      if (site === undefined) return;
+      found.set(call, { ...site, call, files: await calleeFiles(checker, call.expression, roots) });
+    }),
+  );
   const drafts: Draft[] = [];
   collect(file, found, table, drafts);
   const scope: CallbackScope = { checker, roots, table, file };
@@ -66,6 +69,8 @@ export async function analyze(
 /** A call into an ecstatic runtime, with its node. */
 interface RecognizedCall extends Recognized {
   readonly call: CallExpression;
+  /** The app files its callee is read through. */
+  readonly files: readonly string[];
 }
 
 /** A recognized call, its node registered, before its facts are gathered. */
@@ -152,7 +157,8 @@ const FILTERED_EACH_ARG_COUNT = 3;
 /**
  * Gathers the facts of one site: its argument count, whether an `each` keeps its runtime form for
  * its callee, how an `each` passes its storages and filter and what they resolve to, and the queries
- * its inline callback needs.
+ * its inline callback needs. Its declaration files leave out the file holding the call, and take in
+ * those its callee, and that of every ecstatic call inside the callback, is read through.
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
@@ -166,6 +172,7 @@ async function prepareSite(
   draft: Draft,
 ): Promise<Omit<PreparedSite, "nested">> {
   const { call, op } = draft;
+  const pos = nodePosition(scope.file, call);
   const args = call.arguments;
   const mismatch = iterates(op) && !matchesArgCount(op, args.length);
   const wellFormedEach = op === "each" && !mismatch;
@@ -184,7 +191,7 @@ async function prepareSite(
     shapes: each.shapes,
     declarationFiles: [...each.declarationFiles],
     root: draft.root,
-    pos: nodePosition(scope.file, call),
+    pos,
     call: draft.id,
     op,
     context: statementContext(call),
@@ -192,7 +199,21 @@ async function prepareSite(
   };
   const registerCallback =
     draft.callback === undefined ? undefined : await prepareCallback(scope, site, draft.callback);
-  return { site, registerFilter: each.filter?.register, registerCallback };
+  const consulted = new Set([
+    ...site.declarationFiles,
+    ...withNested(draft).flatMap(({ files }) => files),
+  ]);
+  consulted.delete(pos.file);
+  return {
+    site: { ...site, declarationFiles: [...consulted].toSorted() },
+    registerFilter: each.filter?.register,
+    registerCallback,
+  };
+}
+
+/** Lists a draft and every draft inside its inline callback, at any depth. */
+function withNested(draft: Draft): Draft[] {
+  return [draft, ...draft.nested.flatMap(withNested)];
 }
 
 /** What the storages and filter arguments of an `each` call resolve to. */

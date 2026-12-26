@@ -31,9 +31,10 @@ import {
 } from "../facts.js";
 import type { NodeTable } from "../nodes.js";
 import { isAnyOrUnknown, typeId } from "./checker-fields.js";
-import { consultedType, consultTypeDeclarations, pinnedComponentName } from "./consulted.js";
+import { consultedType } from "./consulted.js";
 import type { PackageRoots } from "./roots.js";
 import { resolvedAll } from "./shape.js";
+import { consultTypeDeclarations, pinnedComponentName } from "./type-declarations.js";
 import { isPrimitiveType } from "./type-reads.js";
 
 /** An `each` call's filter argument, read, its nodes not yet registered. */

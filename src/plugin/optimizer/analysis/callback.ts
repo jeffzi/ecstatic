@@ -77,8 +77,8 @@ export function inlineCallback(call: CallExpression, op: Op): InlineCallback | u
  * Runs every query a callback summary needs, leaving its nodes unregistered until the returned
  * function is called. Callbacks prepared concurrently resolve in no fixed order; registering them
  * afterwards in source order keeps a file's node IDs the same from one run to the next. The
- * declaration files that resolving spawn targets and the calls on the current entity consults are
- * added to the site before it returns.
+ * declaration files consulted for the hazard points, the spawn targets, and the calls on the current
+ * entity are added to the site before it returns.
  *
  * @param scope - The callback's file, with the checker, root cache, and node table.
  * @param site - The site of the call passing `fn`, its shapes already resolved.
@@ -239,8 +239,9 @@ async function classifyReferences(
  * @param shapes - The site's resolved shapes.
  * @param fn - The callback.
  * @param view - The view's symbol, resolving; undefined when the callback binds no view symbol.
- * @returns The hazard points and the declaration files resolving spawn targets consulted.
- * @throws When a consulted declaration's source file is no longer available.
+ * @returns The hazard points, the accepted spawns, and the declaration files consulted.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
  */
 async function hazardsOf(
   scope: CallbackScope,

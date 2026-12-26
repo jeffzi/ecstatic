@@ -11,7 +11,6 @@ import {
 import {
   declarationFileNames,
   declarationsOf,
-  foreignValueFileName,
   isGlobalValue,
   nodeFileName,
   propertiesOfType,
@@ -171,28 +170,6 @@ describe("resolveSymbol", () => {
 
     expect(symbols.get(read)).toBe("local");
     expect(types.get(await typeOfSymbol(view.checker, read))).toBe("local");
-  });
-});
-
-describe("foreignValueFileName", () => {
-  it("names the file declaring an imported value", async () => {
-    const expr = await identifierIn("uses.ts", "fromImport = origin", "origin");
-
-    const fileName = await foreignValueFileName(view.checker, expr);
-
-    expect(fileName).toBe(appFile("schema.ts"));
-  });
-
-  it.each([
-    { reference: "a local value", text: "fromLocal = local", word: "local" },
-    { reference: "a type with no value", text: "v: Velocity", word: "Velocity" },
-    { reference: "an undeclared name", text: "= missing", word: "missing" },
-  ])("returns undefined for $reference", async ({ text, word }) => {
-    const expr = await identifierIn("uses.ts", text, word);
-
-    const fileName = await foreignValueFileName(view.checker, expr);
-
-    expect(fileName).toBeUndefined();
   });
 });
 

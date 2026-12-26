@@ -465,9 +465,14 @@ export async function printTree(api: API, node: Node): Promise<string> {
  *
  * @param checker - Checker of the program holding `name`.
  * @param name - Identifier to look up.
- * @returns The symbol read, or undefined when `name` refers to nothing.
+ * @returns The symbol read, an import or export alias not followed, or undefined when `name` refers to
+ *   nothing.
+ * @throws When the compiler process has exited.
  */
-async function valueSymbolAt(checker: Checker, name: Node): Promise<CheckerSymbol | undefined> {
+export async function valueSymbolAt(
+  checker: Checker,
+  name: Node,
+): Promise<CheckerSymbol | undefined> {
   const { parent } = name;
   if (isShorthandPropertyAssignment(parent) && parent.name === name) {
     return await checker.getShorthandAssignmentValueSymbol(parent);
@@ -487,28 +492,59 @@ export async function resolveSymbol(
   checker: Checker,
   name: Node,
 ): Promise<CheckerSymbol | undefined> {
-  const symbol = await valueSymbolAt(checker, name);
+  return await resolveAlias(checker, await valueSymbolAt(checker, name));
+}
+
+/**
+ * The declaring symbol behind a symbol, following every import and export alias.
+ *
+ * @param checker - Checker that produced `symbol`.
+ * @param symbol - Symbol to follow; undefined stands for none.
+ * @returns The declaring symbol: `symbol` itself when it is no alias.
+ * @throws When the compiler process has exited.
+ */
+export async function resolveAlias(
+  checker: Checker,
+  symbol: CheckerSymbol | undefined,
+): Promise<CheckerSymbol | undefined> {
   if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return symbol;
   return await checker.getAliasedSymbol(symbol);
 }
 
 /**
- * The name of the file declaring the value `expr` refers to, following import aliases.
+ * The symbol an import or export alias names, one step along its chain: an alias too when the module
+ * it names re-exports it from another. An `export *` is no step, since it declares no alias: the
+ * target is then declared in a module further along.
  *
- * @param checker - Checker of the program holding `expr`.
- * @param expr - Identifier to resolve.
- * @returns The declaring file's name, or undefined when `expr` names no value or one declared in its
- *   own file.
+ * @param checker - Checker that produced `symbol`.
+ * @param symbol - Symbol to follow; undefined names nothing.
+ * @returns The symbol named, or undefined when `symbol` is no alias or names nothing.
  * @throws When the compiler process has exited.
  */
-export async function foreignValueFileName(
+export async function aliasTarget(
   checker: Checker,
-  expr: Node,
-): Promise<string | undefined> {
-  const declaration = await (await resolveSymbol(checker, expr))?.valueDeclaration?.resolve();
-  if (declaration === undefined) return undefined;
-  const file = nodeFileName(declaration);
-  return file === nodeFileName(expr) ? undefined : file;
+  symbol: CheckerSymbol | undefined,
+): Promise<CheckerSymbol | undefined> {
+  if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return undefined;
+  return await checker.getImmediateAliasedSymbol(symbol);
+}
+
+/**
+ * The export of a module named `name`, one an `export *` brings in included.
+ *
+ * @param checker - Checker that produced `module`.
+ * @param module - The module's symbol.
+ * @param name - The name it exports.
+ * @returns The exported symbol, an alias not followed, or undefined when the module exports no such
+ *   name.
+ * @throws When the compiler process has exited.
+ */
+export async function moduleExport(
+  checker: Checker,
+  module: CheckerSymbol,
+  name: string,
+): Promise<CheckerSymbol | undefined> {
+  return await checker.getMemberInModuleExports(module, name);
 }
 
 /**

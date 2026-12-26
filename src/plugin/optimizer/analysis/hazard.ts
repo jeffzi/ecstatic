@@ -34,10 +34,11 @@ import {
   isGlobalValue,
   nodeFileName,
   resolveValueAt,
-  typeAtLocation,
+  type Type,
 } from "../compiler.js";
 import { type ArchShape, type Op, shapeKey } from "../facts.js";
 import { declarationKind, type InlineCallback, skipErased, skipWrappers } from "../syntax.js";
+import { type ReadWalk, walkedType } from "./consulted.js";
 import { forEachEvaluated } from "./evaluated.js";
 import { isDestructuringAssignment, literalElementKey, patternKey, refersTo } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
@@ -89,7 +90,10 @@ export interface Hazards {
    * must guard each target's shape.
    */
   readonly spawns: readonly AcceptedSpawn[];
-  /** The declaration files spawn targets' shapes consulted, sorted and without duplicates. */
+  /**
+   * The declaration files consulted for spawn targets' shapes and for the types that decide whether a
+   * node is a hazard point, sorted and without duplicates.
+   */
   readonly declarationFiles: readonly string[];
 }
 
@@ -104,13 +108,12 @@ export interface Hazards {
  *
  * @param scope - The call the callback belongs to.
  * @param fn - The callback.
- * @returns The hazard points, the accepted spawns, and the declaration files resolving spawn targets
- *   consulted.
+ * @returns The hazard points, the accepted spawns, and the declaration files consulted.
  * @throws When a consulted declaration's source file is no longer available, or the compiler process
  *   has exited.
  */
 export async function hazardPoints(scope: HazardScope, fn: InlineCallback): Promise<Hazards> {
-  const walker = new HazardWalker(scope);
+  const walker = new HazardWalker(scope, fn);
   const walked = [...fn.parameters, fn.body];
   const found = await Promise.all(walked.map(async (node) => await walker.walk(node)));
   const points = found.flatMap((part) => part.points);
@@ -257,14 +260,18 @@ const NOTHING: Found = { points: [], spawns: [] };
 
 class HazardWalker {
   readonly files = new Set<string>();
+  /** The walk every type read shares. */
+  readonly #reads: ReadWalk;
   /** The spawns accepted as hazard-free, keyed by their call. */
   readonly #spawns = new Map<Node, AcceptedSpawn>();
   readonly #scope: HazardScope;
   readonly #checker: Checker;
 
-  constructor(scope: HazardScope) {
+  constructor(scope: HazardScope, callback: InlineCallback) {
+    const { checker, roots } = scope;
     this.#scope = scope;
-    this.#checker = scope.checker;
+    this.#checker = checker;
+    this.#reads = { checker, roots, files: this.files, followed: new Set(), callback };
   }
 
   /**
@@ -275,7 +282,8 @@ class HazardWalker {
    *
    * @param node - The node to walk.
    * @returns The hazard points and the accepted spawns, each in source order.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async walk(node: Node): Promise<Found> {
     if (isTokenKind(node.kind)) return NOTHING;
@@ -299,7 +307,8 @@ class HazardWalker {
    *
    * @param node - The node to classify; not a token.
    * @returns The points, or undefined when the node is part of a view use.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #classify(node: Node): Promise<Node[] | undefined> {
     if (isPropertyAccessExpression(node) || isElementAccessExpression(node)) {
@@ -317,7 +326,8 @@ class HazardWalker {
    * @param node - The node to classify; not a token.
    * @returns The node recorded: `node` itself or the operand it converts, or undefined when it
    *   records none.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #point(node: Node): Promise<Node | undefined> {
     if (isCallExpression(node)) return unless(node, await this.#safeCall(node));
@@ -339,6 +349,8 @@ class HazardWalker {
    *
    * @param node - The unary expression.
    * @returns `node`, or undefined when it records none.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #unaryPoint(
     node: PrefixUnaryExpression | PostfixUnaryExpression,
@@ -356,6 +368,7 @@ class HazardWalker {
    *
    * @param access - The access to test.
    * @returns Whether `access` is part of a view use.
+   * @throws When the compiler process has exited.
    */
   async #isViewPart(access: PropertyAccessExpression | ElementAccessExpression): Promise<boolean> {
     const inner = skipWrappers(access.expression);
@@ -391,6 +404,8 @@ class HazardWalker {
    *
    * @param access - The access to test.
    * @returns Whether the access can run user code.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #accessRuns(access: PropertyAccessExpression | ElementAccessExpression): Promise<boolean> {
     if (isPropertyAccessExpression(access)) {
@@ -418,6 +433,8 @@ class HazardWalker {
    * @param node - The binary expression.
    * @returns The node it records: itself or its assignment pattern, or undefined when it records
    *   none.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #binaryPoint(node: BinaryExpression): Promise<Node | undefined> {
     const operator = node.operatorToken.kind;
@@ -435,6 +452,8 @@ class HazardWalker {
    * @param loose - Whether the operator is `==` or `!=`, which compares a nullish operand without
    *   converting the other.
    * @returns `node`, or undefined when no operand is converted or probed through user code.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #conversionPoint(node: BinaryExpression, loose: boolean): Promise<Node | undefined> {
     const [leftNullish, rightNullish, leftPrimitive, rightPrimitive] = await Promise.all([
@@ -453,6 +472,8 @@ class HazardWalker {
    *
    * @param element - The binding element.
    * @returns Whether reading the element's property can run user code.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #bindingReadRuns(element: BindingElement): Promise<boolean> {
     const pattern = element.parent;
@@ -460,7 +481,7 @@ class HazardWalker {
     if (element.dotDotDotToken !== undefined) return true;
     const key = patternKey(element);
     if (key === undefined) return true;
-    return await typeReadRuns(this.#checker, await typeAtLocation(this.#checker, pattern), key);
+    return await typeReadRuns(this.#checker, await this.#typeOf(pattern), key);
   }
 
   /**
@@ -521,7 +542,8 @@ class HazardWalker {
    *
    * @param call - The call to test.
    * @returns Whether no argument can convert through user code.
-   * @throws When the compiler process has exited.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #primitiveArguments(call: CallExpression): Promise<boolean> {
     const primitive = await Promise.all(
@@ -531,7 +553,7 @@ class HazardWalker {
   }
 
   async #argumentSafe(reads: Reads, arg: Expression): Promise<boolean> {
-    const type = await typeAtLocation(this.#checker, arg);
+    const type = await this.#typeOf(arg);
     if (reads.clone) return await cloneSafe(this.#checker, type, new Set());
     return await dataOnly(this.#checker, type, reads.depth);
   }
@@ -566,12 +588,24 @@ class HazardWalker {
       : undefined;
   }
 
+  /**
+   * The static type of an expression or binding pattern, the files that decide it consulted.
+   *
+   * @param node - The node to type.
+   * @returns Its static type.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
+   */
+  async #typeOf(node: Node): Promise<Type> {
+    return await walkedType(this.#reads, node);
+  }
+
   async #readRuns(receiver: Expression, name: string): Promise<boolean> {
-    return await typeReadRuns(this.#checker, await typeAtLocation(this.#checker, receiver), name);
+    return await typeReadRuns(this.#checker, await this.#typeOf(receiver), name);
   }
 
   async #anyReadRuns(receiver: Expression): Promise<boolean> {
-    return await anyReadRuns(this.#checker, await typeAtLocation(this.#checker, receiver));
+    return await anyReadRuns(this.#checker, await this.#typeOf(receiver));
   }
 
   /**
@@ -582,10 +616,11 @@ class HazardWalker {
    *
    * @param expr - The expression to test.
    * @returns Whether every value of `expr` is a primitive.
-   * @throws When the compiler process has exited.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #primitive(expr: Expression): Promise<boolean> {
-    return await isPrimitiveType(await typeAtLocation(this.#checker, skipErased(expr)));
+    return await isPrimitiveType(await this.#typeOf(skipErased(expr)));
   }
 
   /**
@@ -593,9 +628,11 @@ class HazardWalker {
    *
    * @param expr - The expression to test.
    * @returns Whether `expr` is nullish.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #nullish(expr: Expression): Promise<boolean> {
-    return await isNullishType(await typeAtLocation(this.#checker, expr));
+    return await isNullishType(await this.#typeOf(expr));
   }
 }
 

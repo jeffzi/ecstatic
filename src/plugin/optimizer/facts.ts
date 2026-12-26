@@ -151,8 +151,9 @@ export interface Site {
   /** One shape for a single storage, one per element for an array literal of storages. */
   readonly shapes: readonly ArchShape[];
   /**
-   * The declaration files shape resolution consulted, sorted and without duplicates; the build
-   * reports them as dependencies. Add to it with {@link addDeclarationFile}.
+   * The files whose edit can change how the site is rewritten, sorted and without duplicates: those
+   * declaring what analysis consulted, and the modules re-exporting it. The build reports them as
+   * dependencies. Add to it with {@link addDeclarationFile}.
    */
   readonly declarationFiles: string[];
   /**
@@ -218,7 +219,7 @@ export type Filter = LiteralFilter | NonLiteralFilter;
  * Adds a declaration file to a site, keeping its list sorted and free of duplicates.
  *
  * @param site - Site whose `declarationFiles` grows.
- * @param file - Declaration file shape resolution consulted.
+ * @param file - File the site's facts depend on.
  */
 export function addDeclarationFile(site: Site, file: string): void {
   if (site.declarationFiles.includes(file)) return;

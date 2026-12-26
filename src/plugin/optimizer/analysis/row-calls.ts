@@ -35,17 +35,14 @@ import type {
 import type { NodeTable } from "../nodes.js";
 import { declarationKind, type InlineCallback, isTypeOnly, skipErased } from "../syntax.js";
 import { stringLiteralValue } from "./checker-fields.js";
-import {
-  bindingOwner,
-  consultedProperty,
-  consultedType,
-  pinnedComponentName,
-} from "./consulted.js";
+import { consultedType } from "./consulted.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import { bindsNdebug } from "./hazard.js";
 import { refersTo, statementContext } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, recognize } from "./roots.js";
 import { resolvedAll } from "./shape.js";
+import { consultedProperty, pinnedComponentName } from "./type-declarations.js";
+import { bindingOwner } from "./type-sources.js";
 
 /** The iteration call whose callback is searched. */
 export interface RowCallScope {
@@ -318,9 +315,12 @@ class RowCallReader {
    */
   async #form(handle: Expression): Promise<RowForm | undefined> {
     const { checker, files, roots, iterated } = this.#scope;
-    const name = skipErased(handle);
-    if (await refersTo(checker, iterated, name)) return "storage";
-    const type = await consultedType(checker, handle, files, roots);
+    // Consulted for a storage too: another module can export the iterated one under this name.
+    const [type, isIterated] = await Promise.all([
+      consultedType(checker, handle, files, roots),
+      refersTo(checker, iterated, skipErased(handle)),
+    ]);
+    if (isIterated) return "storage";
     const brand = await consultedProperty(checker, type, "__brand", files);
     return stringLiteralValue(brand) === "World" ? "world" : undefined;
   }
