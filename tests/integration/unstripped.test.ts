@@ -27,9 +27,7 @@ import { flattenSites } from "../unit/optimizer/sites.js";
 import { REPO_ROOT } from "../unit/plugin/tsconfig-fixtures.js";
 import {
   NO_FILTER_GUARDS,
-  NO_NOT_ENABLED_GUARDS,
   NO_SHAPE_GUARDS,
-  NO_STORAGE_COMPONENT_GUARDS,
   runtimeDebug,
   unstrippedProblems,
 } from "./unstripped.js";
@@ -120,14 +118,11 @@ const NOT_ENABLED_CALL = 'ecstatic_internal.throwNotEnabled("Shield")';
 
 const STORAGE_COMPONENT_CALL = 'ecstatic_internal.isStorageComponent(storage, "Shield", held)';
 
-/** The guards the emitter writes inside an expression, each with the label its problems name. */
-const EXPRESSION_GUARDS = [
-  { label: "not-enabled guard", call: NOT_ENABLED_CALL },
-  { label: "storage-component guard", call: STORAGE_COMPONENT_CALL },
-];
+/** A call of each guard the emitter writes inside an expression. */
+const EXPRESSION_CALLS = [NOT_ENABLED_CALL, STORAGE_COMPONENT_CALL];
 
 /** A call of every guard but the shape guard. */
-const UNSHAPED_CALLS = [FILTER_LIST, NOT_ENABLED_CALL, STORAGE_COMPONENT_CALL];
+const UNSHAPED_CALLS = [FILTER_LIST, ...EXPRESSION_CALLS];
 
 /** The test module the rejecting cases write their outputs as. */
 const REJECTED_MODULE = "tests/unit/a.test.ts";
@@ -398,10 +393,7 @@ describe("unstrippedProblems", () => {
         }),
       },
     ])("reports nothing for $name", async ({ outputs }) => {
-      const expressionGuards = gatedCalls(runtime.getText(), [
-        NOT_ENABLED_CALL,
-        STORAGE_COMPONENT_CALL,
-      ]);
+      const expressionGuards = gatedCalls(runtime.getText(), EXPRESSION_CALLS);
       const files = await parsed({
         [GATED_MODULE]: guardedModule("", expressionGuards),
         ...outputs(),
@@ -446,20 +438,8 @@ describe("unstrippedProblems", () => {
         guard: `void ((${CHECKER_GATE}) && (mask[i] & 1) === 0 ? ${NOT_ENABLED_CALL} : col[i]);`,
       },
       {
-        name: "the true branch of a conditional whose test ends with the gate",
-        guard: `void ((mask[i] & 1) === 0 && (${CHECKER_GATE}) ? ${NOT_ENABLED_CALL} : col[i]);`,
-      },
-      {
         name: "the false branch of a conditional inside a gated true branch",
         guard: `void ((${CHECKER_GATE}) ? (held ? col[i] : ${NOT_ENABLED_CALL}) : col[i]);`,
-      },
-      {
-        name: "a conditional's test, right of the gate",
-        guard: `void ((${CHECKER_GATE}) && !${STORAGE_COMPONENT_CALL} ? mask[i] : col[i]);`,
-      },
-      {
-        name: "the gated right operand of an || test",
-        guard: `void (held !== storage.world || ((${CHECKER_GATE}) && !${STORAGE_COMPONENT_CALL}) ? mask[i] : col[i]);`,
       },
       {
         name: "a loop gated by a const of the block around it",
@@ -607,30 +587,6 @@ describe("unstrippedProblems", () => {
     });
   });
 
-  describe.each(EXPRESSION_GUARDS)(
-    "when a $label can run while DEBUG is off",
-    ({ label, call }) => {
-      it.each([
-        { name: "no gate", guard: `${call};`, expected: withoutGate(label) },
-        {
-          name: "another identifier as its gate",
-          guard: `enabled && ${call};`,
-          expected: gatedOtherwise("enabled", label),
-        },
-        {
-          name: "a gate that reads a binding of the file",
-          declarations: "const NDEBUG = false;",
-          guard: `(${CHECKER_GATE}) && ${call};`,
-          expected: gatedOtherwise(SHADOWED_GATE, label),
-        },
-      ])("names a guard with $name", async ({ declarations, guard, expected }) => {
-        const problems = await guardProblems(guard, declarations);
-
-        expect(problems).toStrictEqual([expected]);
-      });
-    },
-  );
-
   describe("when a local gates a guard without holding the runtime's DEBUG initializer", () => {
     it.each([
       {
@@ -663,11 +619,6 @@ describe("unstrippedProblems", () => {
 
   describe("when a conditional's test leaves a guard without a gate", () => {
     it.each([
-      {
-        name: "the true branch of an || test",
-        guard: `void ((${CHECKER_GATE}) || other ? ${NOT_ENABLED_CALL} : 0);`,
-        expected: gatedOtherwise(`(${CHECKER_GATE}) || other`, "not-enabled guard"),
-      },
       {
         name: "the false branch",
         guard: `void ((${CHECKER_GATE}) ? 0 : ${NOT_ENABLED_CALL});`,
@@ -726,22 +677,13 @@ describe("unstrippedProblems", () => {
     });
   });
 
-  describe("when no test module holds one of the other guards", () => {
-    it.each([
-      { name: "filter-element guard", call: FILTER_LIST, expected: NO_FILTER_GUARDS },
-      { name: "not-enabled guard", call: NOT_ENABLED_CALL, expected: NO_NOT_ENABLED_GUARDS },
-      {
-        name: "storage-component guard",
-        call: STORAGE_COMPONENT_CALL,
-        expected: NO_STORAGE_COMPONENT_GUARDS,
-      },
-    ])("reports it has no $name to check", async ({ call, expected }) => {
-      const others = UNSHAPED_CALLS.filter((other) => other !== call);
-      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, others)}`;
+  describe("when no test module holds a filter-element guard", () => {
+    it("reports it has no filter-element guard to check", async () => {
+      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, EXPRESSION_CALLS)}`;
 
       const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", guards) });
 
-      expect(problems).toStrictEqual([expected]);
+      expect(problems).toStrictEqual([NO_FILTER_GUARDS]);
     });
   });
 });

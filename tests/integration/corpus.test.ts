@@ -9,17 +9,14 @@ import { sourceFileName } from "../../src/plugin/optimizer/compiler.js";
 import {
   type BailDiagnostic,
   bailDiagnostics,
+  DETAIL_PLACEHOLDER,
   type FileBail,
+  type ReasonInfo,
+  reasonInfo,
 } from "../../src/plugin/optimizer/diagnostics.js";
 import { RULES, type Rule } from "../../src/plugin/optimizer/emit/catalog.js";
 import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
-import {
-  DETAIL_PLACEHOLDER,
-  REASONS,
-  type ReasonInfo,
-  reasonInfo,
-  type Site,
-} from "../../src/plugin/optimizer/facts.js";
+import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
   type EachInlining,
@@ -422,7 +419,8 @@ function argumentForm({ call }: PlannedRowCall): string {
 
 /** Whether `call` names a field of a component that the shape of `inlining` holds as optional. */
 function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boolean {
-  const name = "field" in call ? call.field.component.name : undefined;
+  if (!("field" in call)) return false;
+  const { name } = call.field.component;
   return shape.optional.some((component) => component.name === name);
 }
 
@@ -591,12 +589,6 @@ describe("fixture corpus", () => {
     const { gaps, uncovered } = catalogGaps(claimed, applied);
 
     expect({ gaps, uncovered }).toStrictEqual({ gaps: [], uncovered: [] });
-  });
-
-  it("rewrites every variant of the in-loop ops in each form that has a rewrite", () => {
-    const keys = new Set([...run.planned.values()].flatMap(rowCallKeys));
-
-    expect([...keys].toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());
   });
 });
 

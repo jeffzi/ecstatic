@@ -278,6 +278,27 @@ export async function componentName(
 }
 
 /**
+ * The component name the static type of an expression pins.
+ *
+ * @param checker - Checker of the program holding `expr`.
+ * @param expr - The expression naming a component.
+ * @param files - The consulted declaration files, which those {@link consultedType} and
+ *   {@link componentName} read join.
+ * @param roots - The package roots, which locate the ecstatic runtime.
+ * @returns The name, or undefined when the type does not pin one.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
+ */
+export async function pinnedComponentName(
+  checker: Checker,
+  expr: Expression,
+  files: Set<string>,
+  roots: PackageRoots,
+): Promise<string | undefined> {
+  return componentName(checker, await consultedType(checker, expr, files, roots), files);
+}
+
+/**
  * The type of a property, whose declarations are consulted.
  *
  * @param checker - Checker that produced `type`.

@@ -51,13 +51,14 @@ function outcome(run: (storage: Storage<typeof Doze>, world: World) => void): un
  * Reads and writes a disabled component: the call throws with checks on and reaches the stored slot without them. A
  * value that disables the component runs before the check, and an empty record has nothing to check.
  *
+ * A storage-form call on a parameter stays as written, so loops that make one iterate a `const`.
+ *
  * @returns What each loop read, threw, and left in the slot.
  */
 export function scenario(): unknown {
   let read = "";
   return {
-    get: outcome((given, world) => {
-      const storage = given;
+    get: outcome((storage, world) => {
       each(storage, (e) => {
         read += `${get(world, e.id, Lamp.watts)},${get(world, e.id, Lamp.on)};`;
       });

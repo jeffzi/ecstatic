@@ -343,6 +343,5 @@ export function nodeOffset(table: NodeTable, id: NodeID): number {
 
 /** The source text of the node `id` names in `table`, a node of the file of `located`. */
 export function nodeText({ file }: Located, table: NodeTable, id: NodeID): string {
-  const node = registered(table, id);
-  return file.text.slice(node.getStart(), node.end);
+  return registered(table, id).getText(file);
 }

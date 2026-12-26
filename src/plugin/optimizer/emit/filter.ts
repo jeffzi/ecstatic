@@ -18,7 +18,6 @@ import {
   createExpressionStatement,
   createIdentifier,
   createIfStatement,
-  createObjectLiteralExpression,
   createVariableDeclarationList,
   createVariableStatement,
 } from "typescript/ast/factory";
@@ -42,7 +41,7 @@ import {
   member,
   namespaceCall,
   numeric,
-  propertyAssignment,
+  recordLiteral,
   undefinedValue,
 } from "./expressions.js";
 import type { NameGenerator } from "./names.js";
@@ -128,10 +127,7 @@ export interface RowFilter {
  * @returns `site ??= { key: void 0, ... };`.
  */
 export function slotInit(site: string, keys: readonly string[]): Statement {
-  const empty = createObjectLiteralExpression(
-    keys.map((key) => propertyAssignment(createIdentifier(key), undefinedValue())),
-    false,
-  );
+  const empty = recordLiteral(keys.map((key) => [key, undefinedValue()] as const));
   return createExpressionStatement(
     binary(createIdentifier(site), SyntaxKind.QuestionQuestionEqualsToken, empty),
   );

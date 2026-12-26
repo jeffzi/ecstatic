@@ -92,6 +92,8 @@ function resolveFieldColumn(
     const bit = storage.optionalBitLookup.get(comp);
     const maskVal = storage.mask[di];
     if (bit !== undefined && maskVal !== undefined && (maskVal & bit) === 0) {
+      // Thrown here, not through `throwNotEnabled`: with that call, four `get` and `set` benchmarks
+      // of the `in-loop` suite measured slower.
       throw new Error(errorNotEnabled(name));
     }
   }
@@ -107,8 +109,8 @@ function resolveFieldColumn(
 }
 
 /**
- * The failure path of `get`'s check for a disabled optional component, exported so code generated
- * for an inlined field access fails the same way.
+ * Throws the error `get` and `set` throw for a disabled optional component, for generated code that
+ * accesses the column itself.
  *
  * @param name - Declared name of the optional component that is not enabled on the entity.
  * @throws Error naming the component, always.

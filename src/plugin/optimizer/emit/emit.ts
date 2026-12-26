@@ -330,7 +330,9 @@ class Loop {
    *   the unfiltered or the filtered row loop, as the resolution says.
    * @throws Error when the call has no storage or no inline callback, or a use, return, row call,
    *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
-   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved.
+   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
+   *   plan names no column for a planned call's field, or a planned call has no storage, world, or
+   *   entity argument.
    */
   build(call: CallExpression, uses: readonly ViewUse[]): Block {
     const [storageArgument] = call.arguments;
@@ -360,7 +362,9 @@ class Loop {
    *   to a matcher, and holds two row loops, each with its own copy of the body: one visiting every
    *   row, taken for a matcher whose masks are 0, and one visiting the rows the matcher flags.
    * @throws Error when a use, return, row call, or spawn target is not in the node table or has no
-   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved.
+   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
+   *   plan names no column for a planned call's field, or a planned call has no storage, world, or
+   *   entity argument.
    */
   #rowPass(pass: RowPass): Statement[] {
     const { call, callback, uses, storage, filter } = pass;

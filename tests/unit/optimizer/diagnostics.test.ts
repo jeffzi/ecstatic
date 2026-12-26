@@ -4,8 +4,14 @@ import {
   type BailDiagnostic,
   bailDiagnostics,
   type FileBail,
+  reasonInfo,
 } from "../../../src/plugin/optimizer/diagnostics.js";
-import type { Op, Position, Reason } from "../../../src/plugin/optimizer/facts.js";
+import {
+  type Op,
+  type Position,
+  type Reason,
+  REASONS,
+} from "../../../src/plugin/optimizer/facts.js";
 import type { Bail } from "../../../src/plugin/optimizer/plan.js";
 
 /** The position in `file` at `offset`, on `line` and `column`. */
@@ -75,6 +81,26 @@ function ndebugBoundMessage(suffix: string): string {
     "check reads the global `NDEBUG`."
   );
 }
+
+describe("reason catalog", () => {
+  it("returns the catalog entry with the reason as its id", () => {
+    const info = reasonInfo("SHAPE_UNRESOLVED");
+
+    expect(info).toStrictEqual({
+      id: "SHAPE_UNRESOLVED",
+      code: 99_910,
+      category: "strict",
+      text: "the storage's archetype shape is not known statically",
+      hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
+    });
+  });
+
+  it("gives no two reasons the same code", () => {
+    const codes = REASONS.flatMap((reason) => reasonInfo(reason).code ?? []);
+
+    expect(new Set(codes).size).toBe(codes.length);
+  });
+});
 
 describe("bailDiagnostics", () => {
   const shape = at("main.ts", 14, 3, 5);

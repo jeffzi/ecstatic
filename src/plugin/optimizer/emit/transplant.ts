@@ -23,7 +23,6 @@ import {
   type VariableDeclarationList,
 } from "typescript/ast";
 import {
-  createArrayLiteralExpression,
   createBlock,
   createBreakStatement,
   createContinueStatement,
@@ -74,6 +73,7 @@ import { boundNames } from "../syntax.js";
 import { bodyRule, inDeadZone, inOwnCode, isCodeBoundary, outerReferences } from "./body-rules.js";
 import type { Rule } from "./catalog.js";
 import {
+  arrayLiteral,
   assignTo,
   commaList,
   declaration,
@@ -482,10 +482,7 @@ export class Transplant {
         false,
       );
     }
-    return createArrayLiteralExpression(
-      elements.map((element) => this.#arrayTarget(element, visit)),
-      false,
-    );
+    return arrayLiteral(elements.map((element) => this.#arrayTarget(element, visit)));
   }
 
   /**

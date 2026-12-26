@@ -261,8 +261,11 @@ function maskChecksum(storage: Storage): number {
 }
 
 /**
- * Each storage's population, a row-weighted checksum of every live value, and one of every live
- * row's enabled optional components, in world order.
+ * Digests every storage of a world, so that two worlds or two states of one can be compared.
+ *
+ * @param world - The world to digest.
+ * @returns For each storage, in world order: its population, a row-weighted checksum of every live
+ *   value, and a row-weighted checksum of every live row's enabled optional components.
  */
 function worldDigest(world: World): [number, number, number][] {
   return [...world.storages.values()].map((storage) => [

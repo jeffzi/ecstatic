@@ -1,6 +1,7 @@
-/** Builds the call sites a test hands the planner, and the positions and bails it expects back. */
+/** Builds the call sites a test hands the planner, and what it expects back. */
 
 import type {
+  ArchShape,
   Callback,
   NodeID,
   Op,
@@ -8,7 +9,25 @@ import type {
   Reason,
   Site,
 } from "../../../src/plugin/optimizer/facts.js";
-import type { Bail } from "../../../src/plugin/optimizer/plan.js";
+import type { Bail, EachInlining } from "../../../src/plugin/optimizer/plan.js";
+
+/** An `each` site over the one shape `shape` running `cb`, yet to be {@link placed}. */
+export function eachOver(shape: ArchShape, cb: Callback): Site {
+  return { ...statement("each", cb), shapes: [shape] };
+}
+
+/** The hoisted inlining over `shape` of the each call `call` at `offset`, every list empty. */
+export function inliningOver(shape: ArchShape, call: NodeID, offset: number): EachInlining {
+  return {
+    call,
+    pos: at(offset),
+    shape,
+    mode: "hoisted",
+    continues: [],
+    varToLet: [],
+    spawnTargets: [],
+  };
+}
 
 /** The position of a call starting at `offset` on the first line of main.ts. */
 export function at(offset: number): Position {

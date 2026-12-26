@@ -39,12 +39,7 @@ import {
 import { type ArchShape, type Op, shapeKey } from "../facts.js";
 import { declarationKind, type InlineCallback, skipErased, skipWrappers } from "../syntax.js";
 import { forEachEvaluated } from "./evaluated.js";
-import {
-  isDestructuringAssignment,
-  isViewReference,
-  literalElementKey,
-  patternKey,
-} from "./roles.js";
+import { isDestructuringAssignment, literalElementKey, patternKey, refersTo } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
 import { resolveStorageShape } from "./shape.js";
 import {
@@ -384,7 +379,7 @@ class HazardWalker {
    */
   async #isViewKey(access: PropertyAccessExpression | ElementAccessExpression): Promise<boolean> {
     const { view, shapes } = this.#scope;
-    const onView = await isViewReference(this.#checker, view, skipWrappers(access.expression));
+    const onView = await refersTo(this.#checker, view, skipWrappers(access.expression));
     return viewKey(access, onView, shapes) !== undefined;
   }
 

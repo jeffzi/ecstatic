@@ -23,6 +23,10 @@ const Seal = component("HoldSeal");
 const Tie = relation("HoldTie");
 const Bond = relation("HoldBond", { pull: 0 });
 const Absent = component("HoldAbsent", { x: 0 });
+/**
+ * `Spot` through a cast that claims a field `z` it does not declare, so a call can name a field
+ * the storage lacks.
+ */
 const Stretched = Spot as typeof Spot & { readonly z: typeof Spot.x };
 const Hold = archetype([Spot, Bond], [Mark, Seal, Tie]);
 
@@ -32,7 +36,13 @@ interface Held {
   readonly held: Storage<typeof Hold>;
 }
 
-/** What `run` leaves in a fresh storage: the message it threw, and the entity's fields. */
+/**
+ * Runs loops over a fresh storage holding one entity.
+ *
+ * @param run - Runs the loops; what it throws is caught.
+ * @returns The message `run` threw, if any, then what it left of the entity: its x, whether its bond still targets the
+ * anchor, the bond's pull, whether `Mark` is enabled, the mark's ink when it is, and whether `Seal` is enabled.
+ */
 function outcome(run: (held: Held) => void): unknown {
   const world = createWorld();
   const anchor = spawn(register(world, archetype([Absent])));
@@ -48,7 +58,9 @@ function outcome(run: (held: Held) => void): unknown {
     error,
     get(held, id, Spot.x),
     get(held, id, Bond.target) === anchor,
+    get(held, id, Bond.pull),
     has(held, id, Mark),
+    has(held, id, Mark) ? get(held, id, Mark.ink) : undefined,
     has(held, id, Seal),
   ];
 }
@@ -107,7 +119,7 @@ function toggles(): unknown[] {
         enable(world, e.id, { HoldMark: { ink: 3 }, HoldSeal: true });
       });
       each(held, (e) => {
-        disable(world, e.id, [Mark]);
+        disable(world, e.id, [Seal]);
       });
     }),
   ];
@@ -150,7 +162,7 @@ function access(): unknown[] {
  * Runs every loop whose in-loop call the rewrite leaves as written because of what the storage's shape says of the
  * component or field it names.
  *
- * @returns What each loop threw, and the entity's fields after it.
+ * @returns What each loop threw, and what `outcome` read of the entity after it.
  */
 export function scenario(): unknown {
   return [presence(), toggles(), access()];

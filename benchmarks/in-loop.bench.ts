@@ -1,6 +1,6 @@
 /**
- * Entity ops on the current entity of an `each` pass: one op call per row, each in a storage form
- * and a world form (`_world`).
+ * Entity ops on the current entity of an `each` pass: one op call per row (every second row for
+ * `despawn` and `despawn_world`), each in a storage form and a world form (`_world`).
  *
  * Every world is a bare one over `tagArch`, so the numbers measure the op call and the pass around
  * it rather than world size. Each body binds its storage with `const`: the optimizer matches a
@@ -35,7 +35,15 @@ function makeEnabledWorld(): TagCtx {
   return ctx;
 }
 
-/** A bare world of `tagArch` entities whose storage one `each` pass has already run over. */
+/**
+ * Build a warm world: one empty `each` pass runs over its storage before any timing.
+ *
+ * The first pass over a storage builds its pooled view. Running that pass here keeps the build out
+ * of the timed call, which `manualBench` gives a fresh world each time.
+ *
+ * @returns A bare world of `tagArch` entities and their storage, both optionals disabled on every
+ *   row.
+ */
 function makeWarmTagWorld(): TagCtx {
   const ctx = makeBareWorld(tagArch);
   each(ctx.storage, () => {});

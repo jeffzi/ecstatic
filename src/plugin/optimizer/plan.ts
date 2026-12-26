@@ -6,15 +6,15 @@
 import {
   type ArchShape,
   type Callback,
-  type Component,
   componentField,
   type EscapeKind,
   type Field,
-  type FilterElement,
   type FilterForm,
   iterates,
+  type NamedComponent,
   type NodeID,
   type Op,
+  optionalComponent,
   type Position,
   type Reason,
   type Return,
@@ -67,7 +67,7 @@ export interface FoldedPlannedFilter {
    * to `fold.present`. The emitter evaluates them in source order, which an object filter's key
    * order can make differ from this one.
    */
-  readonly elements: readonly FilterElement[];
+  readonly elements: readonly NamedComponent[];
   readonly fold: FoldedFilter;
 }
 
@@ -179,7 +179,7 @@ const SHIPPED: { readonly [V in RowVariant]: { readonly [F in RowForm]: boolean 
   "set-record": { storage: true, world: true },
 };
 
-/** The column holding the target of a relation, which {@link Component.fields} leaves out. */
+/** The column holding the target of a relation, which `Component.fields` leaves out. */
 const TARGET_FIELD: Field = { name: "target", kind: "number" };
 
 /** The outcome of a site that keeps its runtime call, before its call and position are attached. */
@@ -282,15 +282,6 @@ function filterKeepsCall(site: Site): boolean {
 interface RowRewrite {
   readonly variant: RowVariant;
   readonly fields: readonly Field[];
-}
-
-/**
- * @param shape - Shape whose optional components are searched.
- * @param name - Component name.
- * @returns The optional component, or `undefined` when the shape requires or lacks it.
- */
-function optionalComponent(shape: ArchShape, name: string): Component | undefined {
-  return shape.optional.find((component) => component.name === name);
 }
 
 /**
@@ -412,6 +403,7 @@ class Planner {
    * @param site - Site to plan.
    * @returns The site's inlining when it is eligible, and otherwise its bail: an `INTERNAL` one
    *   carrying the thrown value's message when reading its nested sites or deciding it throws.
+   * @throws Whatever reading the site's call, op, or position throws.
    */
   #planSite(site: Site): Bail | EachInlining {
     const placement = { call: site.call, op: site.op, pos: site.pos };

@@ -7,8 +7,8 @@ import { createWorld, register } from "../../../src/ecstatic/world.js";
 import type {
   ArchShape,
   Component,
-  FilterElement,
   LiteralFilter,
+  NamedComponent,
 } from "../../../src/plugin/optimizer/facts.js";
 import { type FoldedFilter, foldFilter } from "../../../src/plugin/optimizer/fold.js";
 
@@ -45,7 +45,7 @@ function shapeOf(arch: ArchetypeDescriptor): ArchShape {
 /** The literal filter fact for `axes`, numbering element nodes in source order. */
 function literalFilter(axes: Axes): LiteralFilter {
   let node = 0;
-  const elements = (comps: readonly ComponentDescriptor[] = []): FilterElement[] =>
+  const elements = (comps: readonly ComponentDescriptor[] = []): NamedComponent[] =>
     comps.map((comp) => ({ node: (node += 1), name: comp.__ecstatic_name }));
   return {
     kind: "literal",

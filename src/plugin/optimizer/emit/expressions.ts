@@ -46,7 +46,7 @@ import {
   isPropertyAccessExpression,
 } from "typescript/ast/is";
 
-import type { ViewUse } from "../facts.js";
+import type { Field, ViewUse } from "../facts.js";
 import { outermostParens, skipParens } from "../syntax.js";
 
 /** Visits a node of the body, returning what it becomes. */
@@ -170,7 +170,7 @@ export function propertyAssignment(key: PropertyName, value: Expression): Object
 }
 
 /**
- * An array literal.
+ * An array literal printed on one line.
  *
  * @param elements - Its elements.
  * @returns `[...elements]`.
@@ -180,7 +180,7 @@ export function arrayLiteral(elements: readonly Expression[]): Expression {
 }
 
 /**
- * An object literal.
+ * An object literal printed on one line.
  *
  * @param entries - The name and value of each property, in order.
  * @returns `{ name: value, ... }`, a name that is no identifier spelled as a string.
@@ -291,7 +291,7 @@ export function decode(element: Expression): Expression {
 }
 
 /**
- * A test that a number is 0.
+ * A strict test against 0, parenthesized to stand as an operand.
  *
  * @param value - The number.
  * @returns `(value === 0)`.
@@ -301,7 +301,7 @@ export function isZero(value: Expression): Expression {
 }
 
 /**
- * A negation.
+ * A logical not, with no parentheses of its own.
  *
  * @param operand - What is negated.
  * @returns `!operand`.
@@ -320,6 +320,39 @@ export function negate(operand: Expression): Expression {
 export function encode(value: Expression): Expression {
   const isTrue = binary(value, SyntaxKind.EqualsEqualsEqualsToken, keyword(SyntaxKind.TrueKeyword));
   return conditional(isTrue, numeric("1"), numeric("0"));
+}
+
+/**
+ * A stored element as the field's getter yields it.
+ *
+ * @param field - The field the element belongs to.
+ * @param element - The stored element.
+ * @returns `(element !== 0)` for a boolean field, else `element`.
+ */
+export function decodeField(field: Field, element: Expression): Expression {
+  return field.kind === "boolean" ? decode(element) : element;
+}
+
+/**
+ * A value as the field's setter stores it.
+ *
+ * @param field - The field written.
+ * @param value - The value assigned.
+ * @returns `(value === true ? 1 : 0)` for a boolean field, else `value`.
+ */
+export function encodeField(field: Field, value: Expression): Expression {
+  return field.kind === "boolean" ? encode(value) : value;
+}
+
+/**
+ * The bits of a row's mask that some presence bits select.
+ *
+ * @param mask - The mask, or its complement.
+ * @param bits - The presence bits.
+ * @returns `(mask & bits)`.
+ */
+export function maskBits(mask: Expression, bits: Expression): Expression {
+  return parenthesized(binary(mask, SyntaxKind.AmpersandToken, bits));
 }
 
 /**

@@ -74,18 +74,22 @@ export function scenario(): unknown {
       }
   }
 
-  const left: number[] = [];
+  const left: unknown[] = [];
   {
       const storage_3 = others;
       (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:TwinSpot{1:x=n}|c8:TwinHalo{4:glow=n}");
       const n_2 = storage_3.n;
       if (n_2 > 0) {
-          const TwinSpotRecord_2 = storage_3.TwinSpot;
+          const TwinSpotRecord_2 = storage_3.TwinSpot, TwinHaloRecord = storage_3.TwinHalo;
           for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-              left.push(ids.indexOf(storage_3.entities[i_2]), TwinSpotRecord_2.x[i_2]);
+              left.push(ids.indexOf(storage_3.entities[i_2]), TwinSpotRecord_2.x[i_2], (((storage_3.mask[i_2] & 1) !== 0) ? TwinHaloRecord.glow[i_2] : void 0));
           }
       }
   }
 
-  return { trace, left, spots: ids.map((id) => get(storage, id, Spot.x)) };
+  return {
+    trace,
+    left,
+    rows: ids.map((id) => [get(storage, id, Spot.x), get(storage, id, Halo.glow)]),
+  };
 }

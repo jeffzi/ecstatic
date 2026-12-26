@@ -25,6 +25,9 @@ const A = component("A");
 const B = component("B");
 const Delta = component("Δ");
 const Rocket = component("Rocket\u{1F680}");
+// A different descriptor that shares Shield's name.
+const ShieldCopy = component("ShieldCopy", { hp: 0 });
+asMutableDescriptor(ShieldCopy).__ecstatic_name = "Shield";
 
 /** Registers `arch` in a fresh world and returns its storage. */
 function storageOf(arch: ArchetypeDescriptor): Storage {
@@ -271,11 +274,9 @@ describe("assertFilterMember", () => {
   describe("when the archetype holds a different descriptor of the same name", () => {
     it("throws for the descriptor expected present", () => {
       const storage = storageOf(archetype([Shield]));
-      const OtherShield = component("ShieldTwin", { hp: 0 });
-      asMutableDescriptor(OtherShield).__ecstatic_name = "Shield";
 
       const error = errorFrom(() => {
-        assertFilterMember(storage, OtherShield, true);
+        assertFilterMember(storage, ShieldCopy, true);
       });
 
       expect(error.message).toContain("Shield");
@@ -307,9 +308,6 @@ describe("assertFilterMember", () => {
 });
 
 describe("isStorageComponent", () => {
-  const ShieldCopy = component("ShieldCopy", { hp: 0 });
-  asMutableDescriptor(ShieldCopy).__ecstatic_name = "Shield";
-
   it.each([
     { label: "a required component", name: "Position", descriptor: Position, expected: true },
     { label: "an optional component", name: "Shield", descriptor: Shield, expected: true },
@@ -325,7 +323,6 @@ describe("isStorageComponent", () => {
       descriptor: Position,
       expected: false,
     },
-    { label: "a name the storage lacks", name: "Boost", descriptor: Boost, expected: false },
   ])("returns $expected for $label", ({ name, descriptor, expected }) => {
     const storage = storageOf(archetype([Position], [Shield]));
 

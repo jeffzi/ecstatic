@@ -27,6 +27,7 @@ import {
   commaList,
   decode,
   encode,
+  encodeField,
   isValueUsed,
   orUndefined,
   parenthesized,
@@ -73,7 +74,7 @@ export function lowerAssign(
     boolean: lowering.field(use).kind === "boolean",
     valueUsed: isValueUsed(node),
   };
-  lowering.noteSlot(use, "write-required-field", "write-optional-field");
+  lowering.noteSlot(use.comp, "write-required-field", "write-optional-field");
   lowering.noteNonNull(assigned.slot);
   if (assigned.boolean) {
     lowering.note("write-boolean-field");
@@ -158,7 +159,7 @@ function assignHoisted(lowering: Lowering, assigned: Assigned, visit: Visit): Ex
  *   used.
  * @param visit - Visits the right-hand side.
  * @returns The lowered assignment.
- * @throws Error when the operator is no assignment.
+ * @throws Error when the operator is no assignment, or the loop's shape has no such field.
  */
 function assignInOrder(lowering: Lowering, assigned: Assigned, visit: Visit): Expression {
   const { node, use, slot, boolean, valueUsed } = assigned;
@@ -183,7 +184,7 @@ function assignInOrder(lowering: Lowering, assigned: Assigned, visit: Visit): Ex
     );
   }
   const hold = assignTo(heldName(), value);
-  const write = assignTo(field(), boolean ? encode(heldName()) : heldName());
+  const write = assignTo(field(), encodeField(lowering.field(use), heldName()));
   const yieldsHeld = boolean && valueUsed;
   const store = (...before: Expression[]): Expression =>
     yieldsHeld ? commaList(...before, hold, write, heldName()) : commaList(...before, hold, write);

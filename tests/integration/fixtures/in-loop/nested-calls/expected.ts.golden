@@ -28,7 +28,7 @@ const Knot = archetype([Spot], [Loop]);
  * Nests calls in the values of others, in a body that runs in the unfiltered and the filtered loop of a filter known
  * only at run time.
  *
- * @returns Each row's fields after both passes.
+ * @returns Each row's x and y after both passes.
  */
 export function scenario(): unknown {
   const world = createWorld();

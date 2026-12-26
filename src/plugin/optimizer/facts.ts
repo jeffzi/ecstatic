@@ -101,8 +101,8 @@ export function iterates(op: Op): boolean {
 }
 
 /**
- * The argument counts the runtime's overloads of each iteration op accept. Only iteration ops carry
- * overload data.
+ * The argument counts the runtime's overloads of each iteration op accept. The counts of the ops
+ * that act on one entity's row are kept apart, in `analysis/row-calls.ts`.
  */
 const ITERATION_ARG_COUNTS: Readonly<Partial<Record<Op, readonly number[]>>> = {
   each: [2, 3],
@@ -110,8 +110,8 @@ const ITERATION_ARG_COUNTS: Readonly<Partial<Record<Op, readonly number[]>>> = {
 };
 
 /**
- * Whether `count` arguments match one of the op's declared overloads. Only `each` and `query`
- * carry overload data; every other op matches no count.
+ * Whether `count` arguments match one of an iteration op's declared overloads. This matches `each`
+ * and `query` alone; every other op matches no count.
  *
  * @param op - Op whose overloads are matched.
  * @param count - Number of arguments a call passes.
@@ -170,10 +170,10 @@ export interface Site {
   readonly arrayLiteral: boolean;
 }
 
-/** One element of a literal filter's axis. */
-export interface FilterElement {
+/** An expression whose static type pins one component: an argument, or an element of an array. */
+export interface NamedComponent {
   readonly node: NodeID;
-  /** The component name the element's type pins. */
+  /** The component name the type pins. */
   readonly name: string;
 }
 
@@ -191,7 +191,7 @@ export type FilterAxis = (typeof FILTER_AXES)[number];
  * element's type pinning one component name. Each axis lists its elements in source order; an
  * omitted axis is empty.
  */
-export interface LiteralFilter extends Readonly<Record<FilterAxis, readonly FilterElement[]>> {
+export interface LiteralFilter extends Readonly<Record<FilterAxis, readonly NamedComponent[]>> {
   readonly kind: "literal";
 }
 
@@ -423,19 +423,11 @@ export interface SpawnTarget {
   readonly key: string;
 }
 
-/** A component argument whose static type pins one component. */
-export interface RowComponent {
-  /** The argument, or the array element, naming the component. */
-  readonly node: NodeID;
-  readonly name: string;
-}
-
 /** A field argument written `C.f`, where the static type of `C` pins one component. */
 export interface RowField {
   /** The access `C.f`. */
   readonly node: NodeID;
-  /** The component `C`. */
-  readonly component: RowComponent;
+  readonly component: NamedComponent;
   readonly name: string;
 }
 
@@ -447,18 +439,24 @@ export interface RowEntry {
   readonly value: NodeID;
 }
 
-/** A presence test of one component, or of a non-empty array literal of them, in source order. */
-interface PresenceOperands {
+/** A `has` of one component. */
+interface HasOperands {
+  readonly op: "has";
+  readonly argument: "component";
+  readonly components: readonly [NamedComponent];
+}
+
+/** A presence test of a non-empty array literal of components, in source order. */
+interface PresenceArrayOperands {
   readonly op: "has" | "hasAny";
-  /** `component` lists exactly one component; `hasAny` only takes an `array`. */
-  readonly argument: "component" | "array";
-  readonly components: readonly RowComponent[];
+  readonly argument: "array";
+  readonly components: readonly NamedComponent[];
 }
 
 /** An `enable` of a single component; the record form is not reported. */
 interface EnableOperands {
   readonly op: "enable";
-  readonly component: RowComponent;
+  readonly component: NamedComponent;
   /** The values argument, whatever its form; undefined when the call passes none. */
   readonly values: NodeID | undefined;
 }
@@ -466,7 +464,7 @@ interface EnableOperands {
 /** A `disable` of a single component; the array form is not reported. */
 interface DisableOperands {
   readonly op: "disable";
-  readonly component: RowComponent;
+  readonly component: NamedComponent;
 }
 
 interface GetOperands {
@@ -485,14 +483,15 @@ interface SetFieldOperands {
 interface SetRecordOperands {
   readonly op: "set";
   readonly argument: "record";
-  readonly component: RowComponent;
+  readonly component: NamedComponent;
   /** In source order; empty for an empty record. */
   readonly entries: readonly RowEntry[];
 }
 
 /** The op of a {@link RowCall} and the arguments it takes after the entity. */
 export type RowOperands =
-  | PresenceOperands
+  | HasOperands
+  | PresenceArrayOperands
   | EnableOperands
   | DisableOperands
   | GetOperands
@@ -506,7 +505,6 @@ export type RowOperands =
  */
 export type RowForm = "storage" | "world";
 
-/** The facts every {@link RowCall} carries, whatever its op. */
 interface RowCallBase {
   /** The call. */
   readonly node: NodeID;
@@ -588,6 +586,30 @@ export function shapeComponent(shape: ArchShape, name: string): Component | unde
   return [...shape.required, ...shape.optional].find((component) => component.name === name);
 }
 
+/**
+ * Finds an optional component of a shape by name.
+ *
+ * @param shape - Shape whose optional components are searched.
+ * @param name - Component name.
+ * @returns The component, or `undefined` when the shape requires or lacks it.
+ */
+export function optionalComponent(shape: ArchShape, name: string): Component | undefined {
+  return shape.optional.find((component) => component.name === name);
+}
+
+/**
+ * The presence bit of an optional component of a shape, as a row's mask holds it.
+ *
+ * @param shape - Shape whose optional components are searched.
+ * @param name - Component name.
+ * @returns `1 << k` for `optional[k]`, which is negative as a signed number for a `k` of 31, or
+ *   `undefined` when the shape requires or lacks the component.
+ */
+export function optionalBit(shape: ArchShape, name: string): number | undefined {
+  const index = shape.optional.findIndex((component) => component.name === name);
+  return index === -1 ? undefined : 1 << index;
+}
+
 const FIELD_KIND_CODES: { readonly [K in FieldKind]: string } = {
   boolean: "b",
   number: "n",
@@ -644,16 +666,8 @@ export function shapeKey(shape: ArchShape): string {
 }
 
 // ---------------------------------------------------------------------------
-// Reason catalog
+// Reasons
 // ---------------------------------------------------------------------------
-
-/**
- * When a reason is reported. `silent` marks a call the optimizer leaves alone by design and is never
- * reported. `strict` marks an eligible call that could not be proven: an error under strict, nothing
- * otherwise. `warning` marks a contract violation reported in every build: an error under strict, a
- * warning otherwise.
- */
-export type Category = "silent" | "strict" | "warning";
 
 /** Why a call site keeps its runtime call, in catalog order. */
 export const REASONS = [
@@ -676,111 +690,3 @@ export const REASONS = [
 
 /** Why a call site keeps its runtime call. */
 export type Reason = (typeof REASONS)[number];
-
-export interface ReasonInfo {
-  readonly id: Reason;
-  /** Fills the parenthesis of the diagnostic message. */
-  readonly text: string;
-  /** Follows the message; absent when the reason has none. */
-  readonly hint?: string;
-  /** The diagnostic code; absent for a silent reason, which is never reported. */
-  readonly code?: number;
-  readonly category: Category;
-}
-
-/** Where the diagnostic writer substitutes a bail's detail in the text of a reason. */
-export const DETAIL_PLACEHOLDER = "<detail>";
-
-// Codes are never reused: a reason that leaves the catalog leaves its code retired.
-const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
-  SHAPE_UNRESOLVED: {
-    code: 99_910,
-    category: "strict",
-    text: "the storage's archetype shape is not known statically",
-    hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
-  },
-  STORAGES_DYNAMIC: {
-    code: 99_912,
-    category: "strict",
-    text: "the storages argument is not an array literal of typed storages",
-  },
-  CALLBACK_NOT_INLINE: {
-    code: 99_913,
-    category: "strict",
-    text: "the callback is not written inline",
-    hint: "Write `(e) => { ... }` at the call site.",
-  },
-  CALLBACK_PARAMS: {
-    code: 99_914,
-    category: "strict",
-    text:
-      "the callback has a defaulted, rest, or array-pattern parameter, more than one parameter, " +
-      "or a `var` redeclaring a destructured parameter",
-    hint: "Use `(e)` or an object pattern.",
-  },
-  CALLBACK_ASYNC: {
-    code: 99_915,
-    category: "warning",
-    text: "the callback is async",
-    hint: "Views are valid only until the callback returns; collect ids and await between passes.",
-  },
-  CALLBACK_GENERATOR: {
-    code: 99_916,
-    category: "strict",
-    text: "the callback is a generator function",
-  },
-  CALLBACK_FUNCTION_BINDINGS: {
-    code: 99_917,
-    category: "strict",
-    text: "the callback uses `this`, `arguments`, `new.target`, or its own name",
-    hint: "Use an arrow function.",
-  },
-  VIEW_ESCAPES: {
-    code: 99_918,
-    category: "strict",
-    text: `the view \`e\` is used as a value (\`${DETAIL_PLACEHOLDER}\`)`,
-    hint: "Read fields on `e`, or keep `e.id`.",
-  },
-  UNSUPPORTED_ASSIGNMENT: {
-    code: 99_919,
-    category: "strict",
-    text: "a field is the target of a destructuring assignment or a `for…of` head",
-  },
-  INTERNAL: {
-    code: 99_920,
-    category: "strict",
-    text: `internal error (\`${DETAIL_PLACEHOLDER}\`); please report it`,
-  },
-  NDEBUG_BOUND: {
-    code: 99_921,
-    category: "warning",
-    text: "`NDEBUG` is declared in scope at the call",
-    hint: "Rename the declaration; the optimized loop's debug check reads the global `NDEBUG`.",
-  },
-  ARG_COUNT: {
-    category: "silent",
-    text: "argument count matches no rewritable overload",
-  },
-  NOT_STATEMENT: {
-    category: "silent",
-    text: "the call's value is used",
-  },
-  OP_NOT_REWRITTEN: {
-    category: "silent",
-    text: "the call form has no rewrite in this version",
-  },
-  ELISION_UNSAFE: {
-    category: "silent",
-    text: "the current entity can have left the loop's row by the time the call runs",
-  },
-};
-
-/**
- * The catalog row of a reason, built anew on each call.
- *
- * @param reason - Reason to describe.
- * @returns The catalog entry for `reason`, with its `id` set to `reason`.
- */
-export function reasonInfo(reason: Reason): ReasonInfo {
-  return { id: reason, ...REASON_CATALOG[reason] };
-}

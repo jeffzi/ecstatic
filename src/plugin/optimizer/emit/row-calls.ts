@@ -14,7 +14,7 @@ import { createIdentifier, createPrefixUnaryExpression } from "typescript/ast/fa
 import { isCallExpression, isExpression } from "typescript/ast/is";
 import { visitNode } from "typescript/ast/visitor";
 
-import type { Field, NodeID, RowCall } from "../facts.js";
+import type { Field, NamedComponent, NodeID, RowCall } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { PlannedRowCall } from "../plan.js";
 import {
@@ -26,9 +26,11 @@ import {
   conditional,
   debugGated,
   decode,
-  encode,
+  decodeField,
+  encodeField,
   isValueUsed,
   isZero,
+  maskBits,
   member,
   namespaceCall,
   negate,
@@ -54,7 +56,12 @@ export interface RowCallParts {
 interface HeldComponent {
   /** The name its type gives. */
   readonly name: string;
-  /** The name of the temp. */
+  readonly local: string;
+}
+
+/** A value held in a temp, and the column it is written to. */
+interface HeldValue {
+  readonly field: Field;
   readonly local: string;
 }
 
@@ -106,7 +113,7 @@ class Operands {
    * @returns The held component.
    * @throws Error as {@link Operands.hold} does.
    */
-  component({ node, name }: { readonly node: NodeID; readonly name: string }): HeldComponent {
+  component({ node, name }: NamedComponent): HeldComponent {
     return { name, local: this.hold("component", node) };
   }
 }
@@ -206,7 +213,7 @@ export class RowCalls {
     );
     const mismatch = anyOf(foreign);
     const check = debugGated(
-      this.#lowering.checks(),
+      this.#lowering.debugHolds(),
       foreign.length > 1 ? parenthesized(mismatch) : mismatch,
     );
     if (world === undefined) return check;
@@ -232,20 +239,18 @@ export class RowCalls {
     const components = site.components.map((component) => operands.component(component));
     const held = components.map(({ local }) => createIdentifier(local));
     const bits = lowering.presenceBits(components.map(({ name }) => name));
-    const masked = (mask: Expression): Expression =>
-      parenthesized(binary(mask, SyntaxKind.AmpersandToken, bits));
     if (site.argument === "component") {
       lowering.note("row-has");
-      return { components, args: held, row: decode(masked(lowering.rowMask())) };
+      return { components, args: held, row: decode(maskBits(lowering.rowMask(), bits)) };
     }
     const args = [arrayLiteral(held)];
     if (site.op === "hasAny") {
       lowering.note("row-has-any");
-      return { components, args, row: decode(masked(lowering.rowMask())) };
+      return { components, args, row: decode(maskBits(lowering.rowMask(), bits)) };
     }
     lowering.note("row-has-array");
     const missing = createPrefixUnaryExpression(SyntaxKind.TildeToken, lowering.rowMask());
-    return { components, args, row: isZero(masked(missing)) };
+    return { components, args, row: isZero(maskBits(missing, bits)) };
   }
 
   /**
@@ -296,11 +301,10 @@ export class RowCalls {
     operands: Operands,
   ): Branches {
     const component = operands.component(site.field.component);
-    const optional = this.#lowering.isOptional(component.name);
-    this.#lowering.note(optional ? "row-get-optional" : "row-get-required");
+    this.#lowering.noteSlot(component.name, "row-get-required", "row-get-optional");
     const field = fieldAt(fields, 0);
     const element = this.#element(component, field);
-    const read = field.kind === "boolean" ? decode(element) : element;
+    const read = decodeField(field, element);
     return {
       components: [component],
       args: [member(createIdentifier(component.local), field.name)],
@@ -329,40 +333,40 @@ export class RowCalls {
   ): Branches {
     const record = site.argument === "record";
     const component = operands.component(record ? site.component : site.field.component);
-    this.#noteSet(component, record);
-    const held = new Map<string, { readonly field: Field; readonly local: string }>();
+    if (record) this.#lowering.note("row-set-record");
+    else this.#lowering.noteSlot(component.name, "row-set-required", "row-set-optional");
+    const held = new Map<string, HeldValue>();
     for (const [index, { value }] of (record ? site.entries : [site]).entries()) {
       const field = fieldAt(fields, index);
       held.set(field.name, { field, local: operands.hold("value", value) });
     }
-    const writes = [...held.values()].map(({ field, local }) => {
-      const value = createIdentifier(local);
-      const stored = field.kind === "boolean" ? encode(value) : value;
-      return assignTo(this.#element(component, field), stored);
-    });
-    const last = valueUsed ? undefinedValue() : writes.pop();
     const values = [...held].map(([name, { local }]) => [name, createIdentifier(local)] as const);
-    return {
-      components: [component],
-      args: record
-        ? [createIdentifier(component.local), recordLiteral(values)]
-        : values.flatMap(([name, value]) => [
-            member(createIdentifier(component.local), name),
-            value,
-          ]),
-      row:
-        last === undefined || held.size === 0
-          ? undefinedValue()
-          : this.#whenEnabled(component, commaList(...writes, last)),
-    };
+    const args = record
+      ? [createIdentifier(component.local), recordLiteral(values)]
+      : values.flatMap(([name, value]) => [member(createIdentifier(component.local), name), value]);
+    return { components: [component], args, row: this.#writeRow(component, held, valueUsed) };
   }
 
-  #noteSet({ name }: HeldComponent, record: boolean): void {
-    if (record) this.#lowering.note("row-set-record");
-    else
-      this.#lowering.note(
-        this.#lowering.isOptional(name) ? "row-set-optional" : "row-set-required",
-      );
+  /**
+   * The column writes of a `set`, behind the check that the component is enabled on the row.
+   *
+   * @param component - The component written.
+   * @param held - The value written to each column, by field name.
+   * @param valueUsed - Whether the code around the call reads its value.
+   * @returns The writes in order, yielding `undefined` when `valueUsed`; `undefined` alone, with no
+   *   check, when nothing is written.
+   */
+  #writeRow(
+    component: HeldComponent,
+    held: ReadonlyMap<string, HeldValue>,
+    valueUsed: boolean,
+  ): Expression {
+    const writes = [...held.values()].map(({ field, local }) =>
+      assignTo(this.#element(component, field), encodeField(field, createIdentifier(local))),
+    );
+    const last = valueUsed ? undefinedValue() : writes.pop();
+    if (last === undefined || held.size === 0) return undefinedValue();
+    return this.#whenEnabled(component, commaList(...writes, last));
   }
 
   /**
@@ -371,19 +375,15 @@ export class RowCalls {
    *
    * @param component - The component accessed.
    * @param access - The access.
-   * @returns `(<checks> && (mask[i] & bit) === 0 ? <throw> : access)`, or `access` alone
+   * @returns `(<debugHolds> && (mask[i] & bit) === 0 ? <throw> : access)`, or `access` alone
    *   for a required component.
    */
   #whenEnabled({ name }: HeldComponent, access: Expression): Expression {
     const lowering = this.#lowering;
     if (!lowering.isOptional(name)) return access;
     const { namespace } = this.#parts;
-    const bit = binary(
-      lowering.rowMask(),
-      SyntaxKind.AmpersandToken,
-      lowering.presenceBits([name]),
-    );
-    const disabled = debugGated(lowering.checks(), isZero(parenthesized(bit)));
+    const bit = maskBits(lowering.rowMask(), lowering.presenceBits([name]));
+    const disabled = debugGated(lowering.debugHolds(), isZero(bit));
     return conditional(
       disabled,
       namespaceCall(namespace, "throwNotEnabled", [string(name)]),

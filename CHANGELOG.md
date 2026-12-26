@@ -9,9 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Add the `ecstatic/vite` plugin, which compiles a filtered or unfiltered single-storage `each()`
-  call with an inline callback into a loop over the storage's columns, and its `has`, `hasAny`,
-  `enable`, `disable`, `set`, and world-form `get` calls on the current entity into row accesses
+- Add the `ecstatic/vite` plugin, which compiles an eligible single-storage `each()` call with an
+  inline callback, and most entity operations on the current entity inside it, into direct column
+  access
 
 ### Changed
 

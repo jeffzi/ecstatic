@@ -5,9 +5,9 @@ import type {
   Callback,
   EscapeKind,
   Filter,
-  FilterElement,
   FilterForm,
   LiteralFilter,
+  NamedComponent,
   NodeID,
   NonLiteralFilter,
   Position,
@@ -31,6 +31,8 @@ import {
   at,
   bailAt,
   callback,
+  eachOver,
+  inliningOver,
   keptCallback,
   placed,
   statement,
@@ -66,7 +68,7 @@ const SHIP_SHAPE: ArchShape = {
 };
 
 /** The element of a literal filter naming `name`, at node `node`. */
-function element(node: NodeID, name: string): FilterElement {
+function element(node: NodeID, name: string): NamedComponent {
   return { node, name };
 }
 
@@ -100,12 +102,12 @@ function filteredBy(site: Site, filter: Filter): Site {
 
 /** An each call over the mover shape with ID `call` at `offset`, holding `nested`. */
 function eachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[]): Site {
-  return { ...placed(statement("each", cb), call, offset, ...nested), shapes: [MOVER_SHAPE] };
+  return placed(eachOver(MOVER_SHAPE, cb), call, offset, ...nested);
 }
 
 /** An each call over the ship shape with ID `call` at `offset`, holding `nested`. */
 function shipEachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[]): Site {
-  return { ...eachAt(call, offset, cb, ...nested), shapes: [SHIP_SHAPE] };
+  return placed(eachOver(SHIP_SHAPE, cb), call, offset, ...nested);
 }
 
 /** An each call over the ship shape with ID `call` at `offset`, filtered by {@link SHIELDED_FILTER}. */
@@ -115,15 +117,7 @@ function shieldedEachAt(call: NodeID, offset: number, cb: Callback, ...nested: S
 
 /** The hoisted inlining of an each call over the mover shape with ID `call` at `offset`. */
 function inlinedAt(call: NodeID, offset: number): EachInlining {
-  return {
-    call,
-    pos: at(offset),
-    shape: MOVER_SHAPE,
-    mode: "hoisted",
-    continues: [],
-    varToLet: [],
-    spawnTargets: [],
-  };
+  return inliningOver(MOVER_SHAPE, call, offset);
 }
 
 /** The inlining of each call 3 at offset 40 over the ship shape in `mode`, with `filter`. */

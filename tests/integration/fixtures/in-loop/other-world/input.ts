@@ -51,10 +51,14 @@ export function scenario(): unknown {
     if (e.TwinSpot.x === 2) despawn(far, e.id);
   });
 
-  const left: number[] = [];
+  const left: unknown[] = [];
   each(others, (e) => {
-    left.push(ids.indexOf(e.id), e.TwinSpot.x);
+    left.push(ids.indexOf(e.id), e.TwinSpot.x, e.TwinHalo?.glow);
   });
 
-  return { trace, left, spots: ids.map((id) => get(storage, id, Spot.x)) };
+  return {
+    trace,
+    left,
+    rows: ids.map((id) => [get(storage, id, Spot.x), get(storage, id, Halo.glow)]),
+  };
 }

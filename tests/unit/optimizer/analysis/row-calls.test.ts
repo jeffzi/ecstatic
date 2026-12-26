@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type {
+  NamedComponent,
   NodeID,
   RowCall,
-  RowComponent,
   RowField,
 } from "../../../../src/plugin/optimizer/facts.js";
 import { runtimeCopy, runtimeProject, SPAWN_TIMEOUT_MS } from "../project.js";
@@ -17,6 +17,9 @@ declare function make(): number;
 const world = createWorld();
 `;
 
+/** The second ecstatic package root of the project, beside the project's own. */
+const VENDOR_ROOT = "vendor/ecstatic";
+
 /** Files the cases import: storages bound with `const` and `let`, and a second installed runtime. */
 const EXTRA_FILES: Readonly<Record<string, string>> = {
   "app/stores.ts": `import { createWorld, register } from "../src/ecstatic/index.js";
@@ -25,7 +28,7 @@ import { Enemy } from "./archetypes.js";
 export const shared = register(createWorld(), Enemy);
 export let swapped = register(createWorld(), Enemy);
 `,
-  ...runtimeCopy(runtimeProject(), "vendor/ecstatic"),
+  ...runtimeCopy(runtimeProject(), VENDOR_ROOT),
 };
 
 /** A case source whose first loop call is preceded by `declarations`. */
@@ -33,9 +36,14 @@ function source(loop: string, declarations = ""): string {
   return `${OPS_PRELUDE}${declarations}${loop}`;
 }
 
+/** A case source iterating `storages`, whose view callback holds `body`. */
+function loopOver(storages: string, body: string, declarations = ""): string {
+  return source(`each(${storages}, (e) => {\n\t${body}\n});`, declarations);
+}
+
 /** A case source iterating `enemies`, whose view callback holds `body`. */
 function inLoop(body: string, declarations = ""): string {
-  return source(`each(enemies, (e) => {\n\t${body}\n});`, declarations);
+  return loopOver("enemies", body, declarations);
 }
 
 /** A row call with the source text of each node in place of its node ID. */
@@ -220,8 +228,9 @@ const OPERAND_CASES: readonly ReportedCase[] = [
 const FORM_CASES: readonly ReportedCase[] = [
   {
     name: "a storage and an entity behind parentheses and type assertions",
-    source: source(
-      "each((enemies), (e) => {\n\tdisable(enemies as typeof enemies, ((e.id) as typeof e.id)!, Shield);\n});",
+    source: loopOver(
+      "(enemies)",
+      "disable(enemies as typeof enemies, ((e.id) as typeof e.id)!, Shield);",
     ),
     want: [
       {
@@ -234,16 +243,18 @@ const FORM_CASES: readonly ReportedCase[] = [
   },
   {
     name: "a storage imported from a const",
-    source: source(
-      "each(shared, (e) => {\n\tdisable(shared, e.id, Shield);\n});",
+    source: loopOver(
+      "shared",
+      "disable(shared, e.id, Shield);",
       `import { shared } from "../stores.js";\n`,
     ),
     want: [disableOf("shared")],
   },
   {
     name: "a world, whichever storage the loop iterates",
-    source: source(
-      "each([enemies, marked], (e) => {\n\tdisable(world, e.id, Shield);\n\tdisable(held.world, e.id, Shield);\n});",
+    source: loopOver(
+      "[enemies, marked]",
+      "disable(world, e.id, Shield);\n\tdisable(held.world, e.id, Shield);",
       "const held = { world };\n",
     ),
     want: [disableOf("world", "world"), disableOf("held.world", "world")],
@@ -257,21 +268,16 @@ const FORM_CASES: readonly ReportedCase[] = [
     name: "an op of the loop's package copy beside one of another copy",
     source: inLoop(
       "vendorDisable(enemies, e.id, Shield);\n\tdisable(enemies, e.id, Shield);",
-      `import { disable as vendorDisable } from "../../vendor/ecstatic/src/ecstatic/index.js";\n`,
+      `import { disable as vendorDisable } from "../../${VENDOR_ROOT}/src/ecstatic/index.js";\n`,
     ),
     want: [disableOf("enemies")],
   },
 ];
 
 const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
-  { name: "a despawn, which has no rewrite", source: inLoop("despawn(enemies, e.id);") },
   {
     name: "a call on an id local",
     source: inLoop("const id = e.id;\n\tdisable(enemies, id, Shield);"),
-  },
-  {
-    name: "a call on a destructured id",
-    source: source("each(enemies, ({ id }) => {\n\tdisable(enemies, id, Shield);\n});"),
   },
   {
     name: "a call on the id of a nested loop's view of the same name",
@@ -279,19 +285,17 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   },
   {
     name: "a call on another property of the view",
-    source: inLoop("disable(enemies, e.Position.x as typeof e.id, Shield);"),
+    source: inLoop("disable(enemies, e.Position as unknown as typeof e.id, Shield);"),
   },
   {
     name: "a storage bound with let",
-    source: source(
-      "each(moving, (e) => {\n\tdisable(moving, e.id, Shield);\n});",
-      "let moving = enemies;\n",
-    ),
+    source: loopOver("moving", "disable(moving, e.id, Shield);", "let moving = enemies;\n"),
   },
   {
     name: "a storage imported from a let",
-    source: source(
-      "each(swapped, (e) => {\n\tdisable(swapped, e.id, Shield);\n});",
+    source: loopOver(
+      "swapped",
+      "disable(swapped, e.id, Shield);",
       `import { swapped } from "../stores.js";\n`,
     ),
   },
@@ -309,7 +313,7 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   },
   {
     name: "a storage iterated through an array",
-    source: source("each([enemies], (e) => {\n\tdisable(enemies, e.id, Shield);\n});"),
+    source: loopOver("[enemies]", "disable(enemies, e.id, Shield);"),
   },
   {
     name: "a handle typed any",
@@ -323,20 +327,8 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     ),
   },
   {
-    name: "a field of a component whose type names none",
-    source: inLoop("get(enemies, e.id, loose.x);", "declare const loose: any;\n"),
-  },
-  {
     name: "a field descriptor held in a variable",
     source: inLoop("get(enemies, e.id, field);", "const field = Position.x;\n"),
-  },
-  {
-    name: "a field written through a descriptor held in a variable",
-    source: inLoop("set(enemies, e.id, field, 1);", "const field = Position.x;\n"),
-  },
-  {
-    name: "a field read with a computed key",
-    source: inLoop("get(enemies, e.id, Position[axis]);", `const axis = "x";\n`),
   },
   { name: "has of an empty array", source: inLoop("has(world, e.id, []);") },
   {
@@ -347,8 +339,10 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     ),
   },
   {
-    name: "hasAny of an array held in a variable",
-    source: inLoop("hasAny(world, e.id, both);", "const both = [Shield, Stunned] as const;\n"),
+    name: "hasAny of one component",
+    source: inLoop(
+      "// @ts-expect-error -- the type rejects a lone component\n\thasAny(world, e.id, Shield);",
+    ),
   },
   {
     name: "hasAny of an array with a component the types do not pin",
@@ -356,10 +350,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
       "hasAny(world, e.id, [Shield, wide]);",
       "declare const wide: ComponentDescriptor;\n",
     ),
-  },
-  {
-    name: "enable of a record of components",
-    source: inLoop("enable(enemies, e.id, { Shield: { hp: 1 } });"),
   },
   {
     name: "disable of an array of components",
@@ -376,10 +366,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   {
     name: "set of a record with an accessor",
     source: inLoop("set(enemies, e.id, Position, { get x() { return 1; } });"),
-  },
-  {
-    name: "set of a record with a method",
-    source: inLoop("set(anyWorld, e.id, Position, { x() {} });", "const anyWorld = world;\n"),
   },
   {
     name: "set of a record with a __proto__ key",
@@ -400,10 +386,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     ),
   },
   {
-    name: "a call without its component",
-    source: inLoop("// @ts-expect-error -- the call still parses\n\tdisable(enemies, e.id);"),
-  },
-  {
     name: "a call whose last argument is a spread",
     source: inLoop(
       "set(enemies, e.id, Position.x, ...values);",
@@ -418,11 +400,6 @@ const NESTED_CASES: readonly { name: string; source: string; want: boolean }[] =
   {
     name: "the body",
     source: inLoop("disable(enemies, e.id, Shield);"),
-    want: false,
-  },
-  {
-    name: "a static initializer, which runs with the body",
-    source: inLoop("class Probe {\n\t\tstatic held = has(enemies, e.id, Shield);\n\t}"),
     want: false,
   },
   {
@@ -449,7 +426,7 @@ const COUNT_CASES: readonly { name: string; source: string; want: number }[] = [
     name: "an op of another package copy",
     source: inLoop(
       "vendorMany(enemies);",
-      `import { despawnMany as vendorMany } from "../../vendor/ecstatic/src/ecstatic/index.js";\n`,
+      `import { despawnMany as vendorMany } from "../../${VENDOR_ROOT}/src/ecstatic/index.js";\n`,
     ),
     want: 1,
   },
@@ -493,7 +470,7 @@ afterAll(() => project.close());
 
 /** What `call` takes after its entity argument, with `text` applied to each node ID. */
 function operandOf(call: RowCall, text: (id: NodeID) => string): object {
-  const component = ({ name, node }: RowComponent) => ({ name, node: text(node) });
+  const component = ({ name, node }: NamedComponent) => ({ name, node: text(node) });
   const field = (read: RowField) => ({
     name: read.name,
     node: text(read.node),

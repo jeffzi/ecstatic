@@ -48,6 +48,7 @@ export function scenario(): unknown {
 
   each(storage, (e) => {
     enable(storage, e.id, Song);
+    trace += `${has(storage, e.id, Song)};`;
     enable(storage, e.id, Nest, { warm: true });
     set(storage, e.id, Spot.x, get(storage, e.id, Spot.x) * 10);
     set(storage, e.id, Spot.lit, !get(storage, e.id, Spot.lit));

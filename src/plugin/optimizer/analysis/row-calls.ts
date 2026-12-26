@@ -24,14 +24,27 @@ import {
 } from "typescript/ast/is";
 
 import { type Checker, type CheckerSymbol, declarationsOf, resolveSymbol } from "../compiler.js";
-import type { Op, RowCall, RowComponent, RowField, RowForm, RowOperands, Site } from "../facts.js";
+import type {
+  NamedComponent,
+  Op,
+  RowCall,
+  RowField,
+  RowForm,
+  RowOperands,
+  Site,
+} from "../facts.js";
 import type { NodeTable } from "../nodes.js";
 import { declarationKind, type InlineCallback, isTypeOnly, skipErased } from "../syntax.js";
 import { stringLiteralValue } from "./checker-fields.js";
-import { bindingOwner, componentName, consultedProperty, consultedType } from "./consulted.js";
+import {
+  bindingOwner,
+  consultedProperty,
+  consultedType,
+  pinnedComponentName,
+} from "./consulted.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import { bindsNdebug } from "./hazard.js";
-import { isViewReference, statementContext } from "./roles.js";
+import { refersTo, statementContext } from "./roles.js";
 import { type PackageRoots, recognize } from "./roots.js";
 import { resolvedAll } from "./shape.js";
 
@@ -59,15 +72,23 @@ export interface RowCallReading {
   readonly register: (table: NodeTable) => RowCall[];
 }
 
+/** An op that acts on one entity's row. */
+type RowOp = RowOperands["op"];
+
 /** The argument counts the overloads of each op that acts on one entity's row accept. */
-const ROW_ARG_COUNTS: ReadonlyMap<Op, readonly number[]> = new Map<Op, readonly number[]>([
-  ["has", [3]],
-  ["hasAny", [3]],
-  ["enable", [3, 4]],
-  ["disable", [3]],
-  ["get", [3]],
-  ["set", [4]],
-]);
+const ROW_ARG_COUNTS: Readonly<Record<RowOp, readonly number[]>> = {
+  has: [3],
+  hasAny: [3],
+  enable: [3, 4],
+  disable: [3],
+  get: [3],
+  set: [4],
+};
+
+/** Whether `op` acts on one entity's row. */
+function isRowOp(op: Op): op is RowOp {
+  return Object.hasOwn(ROW_ARG_COUNTS, op);
+}
 
 /** The ops that remove entities. */
 const DESPAWNS: ReadonlySet<Op> = new Set<Op>(["despawn", "despawnMany", "destroyWorld"]);
@@ -94,7 +115,7 @@ export async function prepareRowCalls(
   );
   const candidates: Candidate[] = placed.flatMap((place, i) => {
     const callee = recognized[i];
-    return callee?.root === site.root && takesRow(place.call, callee.op)
+    return callee?.root === site.root && isRowOp(callee.op) && takesRow(place.call, callee.op)
       ? [{ ...place, op: callee.op }]
       : [];
   });
@@ -110,7 +131,8 @@ export async function prepareRowCalls(
     despawnCalls: recognized.filter((callee) => callee !== undefined && DESPAWNS.has(callee.op))
       .length,
     declarationFiles: [...files].toSorted(),
-    register: (table) => registrations.flatMap((register) => register?.(table) ?? []),
+    register: (table) =>
+      registrations.flatMap((register) => (register === undefined ? [] : [register(table)])),
   };
 }
 
@@ -126,7 +148,7 @@ interface PlacedCall {
 
 /** A call of one of the ops that act on a row, of the iteration call's copy of the package. */
 interface Candidate extends PlacedCall {
-  readonly op: Op;
+  readonly op: RowOp;
 }
 
 /**
@@ -171,9 +193,9 @@ function placedCalls(fn: InlineCallback): PlacedCall[] {
  * @param op - The op it invokes.
  * @returns Whether the call can be read as a call on a row.
  */
-function takesRow(call: CallExpression, op: Op): boolean {
+function takesRow(call: CallExpression, op: RowOp): boolean {
   return (
-    ROW_ARG_COUNTS.get(op)?.includes(call.arguments.length) === true &&
+    ROW_ARG_COUNTS[op].includes(call.arguments.length) &&
     !call.arguments.some((arg) => isSpreadElement(arg)) &&
     (call.flags & NodeFlags.OptionalChain) === 0
   );
@@ -252,7 +274,7 @@ class RowCallReader {
    * @throws When a consulted declaration's source file is no longer available, or the compiler
    *   process has exited.
    */
-  async read({ call, op, nested }: Candidate): Promise<RowCallReading["register"] | undefined> {
+  async read({ call, op, nested }: Candidate): Promise<Register<RowCall> | undefined> {
     const [handle, entity, ...rest] = call.arguments;
     if (handle === undefined || entity === undefined) return undefined;
     if (!(await this.#isCurrentEntity(entity))) return undefined;
@@ -262,17 +284,15 @@ class RowCallReader {
       bindsNdebug(this.#scope.checker, call),
     ]);
     if (form === undefined || operands === undefined) return undefined;
-    return (table) => [
-      {
-        node: table.register(call),
-        form,
-        handle: table.register(handle),
-        context: statementContext(call),
-        nested,
-        ndebugBound,
-        ...operands(table),
-      },
-    ];
+    return (table) => ({
+      node: table.register(call),
+      form,
+      handle: table.register(handle),
+      context: statementContext(call),
+      nested,
+      ndebugBound,
+      ...operands(table),
+    });
   }
 
   async #isCurrentEntity(entity: Expression): Promise<boolean> {
@@ -282,7 +302,7 @@ class RowCallReader {
       isPropertyAccessExpression(access) &&
       access.questionDotToken === undefined &&
       access.name.text === "id" &&
-      (await isViewReference(checker, view, skipErased(access.expression)))
+      (await refersTo(checker, view, skipErased(access.expression)))
     );
   }
 
@@ -298,9 +318,7 @@ class RowCallReader {
   async #form(handle: Expression): Promise<RowForm | undefined> {
     const { checker, files, roots, iterated } = this.#scope;
     const name = skipErased(handle);
-    if (iterated !== undefined && isIdentifier(name)) {
-      if ((await resolveSymbol(checker, name)) === iterated) return "storage";
-    }
+    if (await refersTo(checker, iterated, name)) return "storage";
     const type = await consultedType(checker, handle, files, roots);
     const brand = await consultedProperty(checker, type, "__brand", files);
     return stringLiteralValue(brand) === "World" ? "world" : undefined;
@@ -316,7 +334,7 @@ class RowCallReader {
    *   process has exited.
    */
   async #operands(
-    op: Op,
+    op: RowOp,
     [first, second]: readonly Expression[],
   ): Promise<Register<RowOperands> | undefined> {
     if (first === undefined) return undefined;
@@ -337,7 +355,7 @@ class RowCallReader {
       case "set":
         return await this.#write(first, second);
       default:
-        return undefined;
+        return op satisfies never;
     }
   }
 
@@ -346,9 +364,15 @@ class RowCallReader {
     arg: Expression,
   ): Promise<Register<RowOperands> | undefined> {
     const list = skipErased(arg);
-    const array = isArrayLiteralExpression(list);
-    if (!array && op === "hasAny") return undefined;
-    const elements = array ? list.elements : [arg];
+    if (!isArrayLiteralExpression(list)) {
+      if (op === "hasAny") return undefined;
+      return mapRead(await this.#component(arg), (component) => ({
+        op,
+        argument: "component",
+        components: [component],
+      }));
+    }
+    const { elements } = list;
     if (elements.length === 0 || elements.some((element) => isSpreadElement(element))) {
       return undefined;
     }
@@ -358,7 +382,7 @@ class RowCallReader {
     if (components === undefined) return undefined;
     return (table) => ({
       op,
-      argument: array ? "array" : "component",
+      argument: "array",
       components: components.map((component) => component(table)),
     });
   }
@@ -409,10 +433,9 @@ class RowCallReader {
     }));
   }
 
-  async #component(expr: Expression): Promise<Register<RowComponent> | undefined> {
+  async #component(expr: Expression): Promise<Register<NamedComponent> | undefined> {
     const { checker, files, roots } = this.#scope;
-    const type = await consultedType(checker, expr, files, roots);
-    const name = await componentName(checker, type, files);
+    const name = await pinnedComponentName(checker, expr, files, roots);
     return name === undefined ? undefined : (table) => ({ node: table.register(expr), name });
   }
 }

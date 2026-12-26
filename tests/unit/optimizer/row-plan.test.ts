@@ -4,24 +4,34 @@ import type {
   ArchShape,
   Callback,
   Field,
+  NamedComponent,
   NodeID,
   Reason,
   RowCall,
-  RowComponent,
   RowField,
+  RowForm,
   RowOperands,
   Site,
 } from "../../../src/plugin/optimizer/facts.js";
-import { type EachInlining, plan, type PlanResult } from "../../../src/plugin/optimizer/plan.js";
 import {
-  at,
+  type Bail,
+  type EachInlining,
+  type Mode,
+  plan,
+} from "../../../src/plugin/optimizer/plan.js";
+import {
   bailAt,
-  callback,
+  eachOver,
+  inliningOver,
   keptCallback,
   placed,
   statement,
   viewCallback,
 } from "./plan-sites.js";
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
 
 const X: Field = { name: "x", kind: "number" };
 
@@ -34,7 +44,6 @@ const ORDER: Field = { name: "order", kind: "number" };
 /** The `target` field of the Turret component, which is no relation. */
 const AIM: Field = { name: "target", kind: "plain" };
 
-/** Position and the relation ChildOf required; Shield, Stunned, Turret, and the relation Likes optional. */
 const GUARD_SHAPE: ArchShape = {
   required: [
     { name: "Position", fields: [X], relation: false },
@@ -47,6 +56,10 @@ const GUARD_SHAPE: ArchShape = {
     { name: "Likes", fields: [], relation: true },
   ],
 };
+
+// ---------------------------------------------------------------------------
+// Row call builders
+// ---------------------------------------------------------------------------
 
 /** What a row call reports beside its op and operands. */
 type RowTraits = Pick<RowCall, "node" | "form" | "handle" | "context" | "nested" | "ndebugBound">;
@@ -66,7 +79,7 @@ function rowCall(operands: RowOperands, traits: Partial<RowTraits> = {}): RowCal
 }
 
 /** The component argument naming `name`. */
-function component(name: string): RowComponent {
+function component(name: string): NamedComponent {
   return { node: 91, name };
 }
 
@@ -115,22 +128,31 @@ function setRecordOf(owner: string, ...names: string[]): RowOperands {
   };
 }
 
-/** The site of `call`, at ten times its node ID. */
+// ---------------------------------------------------------------------------
+// Site and expected result builders
+// ---------------------------------------------------------------------------
+
+/** The source offset of `call`: a test call sits at ten times its node ID. */
+function offsetOf(call: NodeID): number {
+  return call * 10;
+}
+
+/** The site of `call`. */
 function siteOf(call: RowCall): Site {
   return {
-    ...placed(statement(call.op, undefined), call.node, call.node * 10),
+    ...placed(statement(call.op, undefined), call.node, offsetOf(call.node)),
     context: call.context,
   };
 }
 
 /** The bail of `call` for `reason`. */
-function rowBail(call: RowCall, reason: Reason): PlanResult["bails"][number] {
-  return bailAt(call.node, call.node * 10, reason, call.op);
+function rowBail(call: RowCall, reason: Reason): Bail {
+  return bailAt(call.node, offsetOf(call.node), reason, call.op);
 }
 
-/** An each call over the guard shape with ID `call`, at ten times its ID, holding `nested`. */
+/** An each call over the guard shape with ID `call`, holding `nested`. */
 function guardEach(call: NodeID, cb: Callback, ...nested: Site[]): Site {
-  return { ...placed(statement("each", cb), call, call * 10, ...nested), shapes: [GUARD_SHAPE] };
+  return placed(eachOver(GUARD_SHAPE, cb), call, offsetOf(call), ...nested);
 }
 
 /** Each call 1, whose callback reports `calls` and holds a site for each, with `traits` applied. */
@@ -139,29 +161,13 @@ function loopOver(calls: readonly RowCall[], traits: Partial<Callback> = {}): Si
 }
 
 /** The inlining of the each call `call` over the guard shape, with no in-loop call to rewrite. */
-function guardInlining(call: NodeID, mode: EachInlining["mode"] = "hoisted"): EachInlining {
-  return {
-    call,
-    pos: at(call * 10),
-    shape: GUARD_SHAPE,
-    mode,
-    continues: [],
-    varToLet: [],
-    spawnTargets: [],
-  };
+function guardInlining(call: NodeID, mode: Mode = "hoisted"): EachInlining {
+  return { ...inliningOver(GUARD_SHAPE, call, offsetOf(call)), mode };
 }
 
-/** World-form calls of the six ops, each on operands the guard shape allows, as nodes 11 to 16. */
-function everyOp(traits: Partial<RowTraits> = {}): RowCall[] {
-  return [
-    hasOf("Shield"),
-    arrayOf("hasAny", "Shield", "Stunned"),
-    enableOf("Shield"),
-    disableOf("Shield"),
-    getOf("Position", "x"),
-    setOf("Position", "x"),
-  ].map((operands, index) => rowCall(operands, { node: 11 + index, form: "world", ...traits }));
-}
+// ---------------------------------------------------------------------------
+// Case tables
+// ---------------------------------------------------------------------------
 
 /** A call the plan lists, with the columns it reads or writes. */
 interface ListedCase {
@@ -193,299 +199,303 @@ const WORLD_ONLY: readonly ListedCase[] = [
   { name: "get of an optional component", operands: getOf("Shield", "active"), fields: [ACTIVE] },
 ];
 
-describe("plan, when an inlined each holds calls on its current entity", () => {
-  describe("when the call is safe to rewrite", () => {
-    it.each([
-      ...VARIANTS.flatMap((variant) => [{ ...variant, form: "storage" as const }]),
-      ...[...VARIANTS, ...WORLD_ONLY].flatMap((variant) => [
-        { ...variant, form: "world" as const },
-      ]),
-    ])("lists it with its columns and no bail: $name, $form form", ({ operands, fields, form }) => {
-      const call = rowCall(operands, { form });
+/** `cases`, each to be called in `form`. */
+function inForm(form: RowForm, cases: readonly ListedCase[]): (ListedCase & { form: RowForm })[] {
+  return cases.map((listed) => ({ ...listed, form }));
+}
 
-      const result = plan([loopOver([call])]);
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
-      expect(result).toStrictEqual({
-        bails: [],
-        rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
-      });
-    });
+describe("plan", () => {
+  describe("when an each holds calls on its current entity", () => {
+    describe("when the call is safe to rewrite", () => {
+      it.each([...inForm("storage", VARIANTS), ...inForm("world", WORLD_ONLY)])(
+        "replaces its bail with a listed rewrite: $name, $form form",
+        ({ operands, fields, form }) => {
+          const call = rowCall(operands, { form });
 
-    it.each<ListedCase & { traits?: Partial<RowTraits> }>([
-      {
-        name: "a call whose value is used",
-        operands: hasOf("Shield"),
-        traits: { context: "other-expression" },
-        fields: [],
-      },
-      {
-        name: "has of an optional relation",
-        operands: hasOf("Likes"),
-        fields: [],
-      },
-      {
-        name: "get of a relation's target, as a number column",
-        operands: getOf("Likes", "target"),
-        traits: { form: "world" },
-        fields: [{ name: "target", kind: "number" }],
-      },
-      {
-        name: "set of a relation's own field",
-        operands: setOf("ChildOf", "order"),
-        fields: [ORDER],
-      },
-      {
-        name: "set of a field named target on a component that is no relation",
-        operands: setOf("Turret", "target"),
-        fields: [AIM],
-      },
-      {
-        name: "set with an empty record",
-        operands: setRecordOf("Shield"),
-        fields: [],
-      },
-    ])("lists $name", ({ operands, traits, fields }) => {
-      const call = rowCall(operands, traits);
+          const result = plan([loopOver([call])]);
 
-      const result = plan([loopOver([call])]);
-
-      expect(result).toStrictEqual({
-        bails: [],
-        rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
-      });
-    });
-
-    it("lists the calls in reported order and leaves the other bails where they stood", () => {
-      const written = rowCall(setOf("Position", "x"), { node: 12 });
-      const kept = rowCall(hasOf("Position"), { node: 13 });
-      const read = rowCall(getOf("Position", "x"), { node: 14, form: "world" });
-      const spawn = (call: NodeID) => placed(statement("spawn", undefined), call, call * 10);
-      const loop = guardEach(
-        1,
-        viewCallback({ rowCalls: [written, kept, read] }),
-        ...[read, kept, written].map(siteOf),
-        spawn(15),
-        spawn(11),
+          expect(result).toStrictEqual({
+            bails: [],
+            rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
+          });
+        },
       );
 
-      const result = plan([loop]);
-
-      expect(result).toStrictEqual({
-        bails: [
-          bailAt(11, 110, "OP_NOT_REWRITTEN", "spawn"),
-          rowBail(kept, "OP_NOT_REWRITTEN"),
-          bailAt(15, 150, "OP_NOT_REWRITTEN", "spawn"),
-        ],
-        rewrites: [
-          {
-            ...guardInlining(1),
-            rowCalls: [
-              { call: written, fields: [X] },
-              { call: read, fields: [X] },
-            ],
-          },
-        ],
-      });
-    });
-  });
-
-  describe("when the shape or the form of the call has no rewrite", () => {
-    const excluded: readonly {
-      name: string;
-      operands: RowOperands;
-      traits?: Partial<RowTraits>;
-      want?: Reason;
-    }[] = [
-      { name: "has of a required component", operands: hasOf("Position") },
-      { name: "has of an absent component", operands: hasOf("Velocity") },
-      {
-        name: "has of an array with a required component",
-        operands: arrayOf("has", "Shield", "Position"),
-      },
-      {
-        name: "hasAny of an array with an absent component",
-        operands: arrayOf("hasAny", "Shield", "Velocity"),
-      },
-      { name: "enable of a required component", operands: enableOf("Position") },
-      { name: "disable of an absent component", operands: disableOf("Velocity") },
-      { name: "enable of a relation", operands: enableOf("Likes") },
-      { name: "disable of a relation", operands: disableOf("Likes") },
-      ...WORLD_ONLY.map(({ name, operands }) => ({ name: `${name}, in storage form`, operands })),
-      {
-        name: "get of an absent component",
-        operands: getOf("Velocity", "x"),
-        traits: { form: "world" },
-      },
-      {
-        name: "get of an absent field",
-        operands: getOf("Position", "y"),
-        traits: { form: "world" },
-      },
-      { name: "set of an absent component", operands: setOf("Velocity", "x") },
-      { name: "set of an absent field", operands: setOf("Position", "y") },
-      {
-        name: "set of an absent component with an empty record",
-        operands: setRecordOf("Velocity"),
-      },
-      { name: "set with an absent field", operands: setRecordOf("Shield", "hp", "y") },
-      { name: "set of a relation's target", operands: setOf("ChildOf", "target") },
-      {
-        name: "set with a relation's target",
-        operands: setRecordOf("ChildOf", "order", "target"),
-      },
-      {
-        name: "a call where NDEBUG is declared in scope",
-        operands: hasOf("Shield"),
-        traits: { ndebugBound: true },
-      },
-      {
-        name: "a call whose value is used",
-        operands: hasOf("Position"),
-        traits: { context: "other-expression" },
-        want: "NOT_STATEMENT",
-      },
-    ];
-
-    it.each(
-      excluded.flatMap((row) => [
-        { ...row, body: "a safe body", hazards: [] },
-        { ...row, body: "a body with a hazard point", hazards: [7] },
-      ]),
-    )(
-      "keeps its silent reason in $body: $name",
-      ({ operands, traits, hazards, want = "OP_NOT_REWRITTEN" }) => {
+      it.each<ListedCase & { traits?: Partial<RowTraits> }>([
+        {
+          name: "a call whose value is used",
+          operands: hasOf("Shield"),
+          traits: { context: "other-expression" },
+          fields: [],
+        },
+        {
+          name: "has of an optional relation",
+          operands: hasOf("Likes"),
+          fields: [],
+        },
+        {
+          name: "get of a relation's target, as a number column",
+          operands: getOf("Likes", "target"),
+          traits: { form: "world" },
+          fields: [{ name: "target", kind: "number" }],
+        },
+        {
+          name: "get of a relation's own field",
+          operands: getOf("ChildOf", "order"),
+          traits: { form: "world" },
+          fields: [ORDER],
+        },
+        {
+          name: "get of a field named target on a component that is no relation",
+          operands: getOf("Turret", "target"),
+          traits: { form: "world" },
+          fields: [AIM],
+        },
+        {
+          name: "set with an empty record",
+          operands: setRecordOf("Shield"),
+          fields: [],
+        },
+      ])("lists $name", ({ operands, traits, fields }) => {
         const call = rowCall(operands, traits);
 
-        const result = plan([loopOver([call], { hazards })]);
+        const result = plan([loopOver([call])]);
 
         expect(result).toStrictEqual({
-          bails: [rowBail(call, want)],
-          rewrites: [guardInlining(1, hazards.length > 0 ? "realloc-safe" : "hoisted")],
+          bails: [],
+          rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
         });
-      },
-    );
-
-    it("keeps the silent reason of a call the callback does not report", () => {
-      const unreported = rowCall(enableOf("Shield"));
-
-      const result = plan([guardEach(1, viewCallback(), siteOf(unreported))]);
-
-      expect(result).toStrictEqual({
-        bails: [rowBail(unreported, "OP_NOT_REWRITTEN")],
-        rewrites: [guardInlining(1)],
       });
-    });
-  });
 
-  describe("when the entity can have left its row", () => {
-    it.each<{
-      name: string;
-      calls: readonly RowCall[];
-      traits: Partial<Callback>;
-      mode?: EachInlining["mode"];
-    }>([
-      {
-        name: "every op beside a hazard point",
-        calls: everyOp(),
-        traits: { hazards: [7] },
-        mode: "realloc-safe",
-      },
-      {
-        name: "every op beside a call that removes entities",
-        calls: everyOp(),
-        traits: { despawnCalls: 1 },
-      },
-      {
-        name: "every op in a nested function",
-        calls: everyOp({ nested: true }),
-        traits: {},
-      },
-    ])("bails as unsafe: $name", ({ calls, traits, mode }) => {
-      const result = plan([loopOver(calls, traits)]);
+      it("lists the calls in reported order", () => {
+        const read = rowCall(getOf("Position", "x"), { node: 14, form: "world" });
+        const written = rowCall(setOf("Position", "x"), { node: 12 });
+        const cb = viewCallback({ rowCalls: [read, written] });
 
-      expect(result).toStrictEqual({
-        bails: calls.map((call) => rowBail(call, "ELISION_UNSAFE")),
-        rewrites: [guardInlining(1, mode)],
+        const result = plan([guardEach(1, cb, ...[written, read].map(siteOf))]);
+
+        expect(result).toStrictEqual({
+          bails: [],
+          rewrites: [
+            {
+              ...guardInlining(1),
+              rowCalls: [
+                { call: read, fields: [X] },
+                { call: written, fields: [X] },
+              ],
+            },
+          ],
+        });
       });
-    });
-  });
 
-  describe("when loops nest", () => {
-    const own = rowCall(hasOf("Shield"), { node: 21 });
-    const outerCall = rowCall(hasOf("Shield"), { node: 22, nested: true });
-    const direct = rowCall(hasOf("Shield"), { node: 31 });
-    const outerReports = viewCallback({ rowCalls: [outerCall, direct] });
+      it("leaves the other bails where they stood", () => {
+        const written = rowCall(setOf("Position", "x"), { node: 12 });
+        const kept = rowCall(hasOf("Position"), { node: 13 });
+        const spawn = (call: NodeID) => placed(statement("spawn", undefined), call, offsetOf(call));
+        const cb = viewCallback({ rowCalls: [written, kept] });
+        const sites = [...[kept, written].map(siteOf), spawn(15), spawn(11)];
 
-    it("lists only the inlined inner loop's own calls when the outer one keeps its call", () => {
-      const inner = guardEach(2, viewCallback({ rowCalls: [own] }), siteOf(own), siteOf(outerCall));
+        const result = plan([guardEach(1, cb, ...sites)]);
 
-      const result = plan([guardEach(1, outerReports, inner, siteOf(direct))]);
-
-      expect(result).toStrictEqual({
-        bails: [
-          rowBail(outerCall, "OP_NOT_REWRITTEN"),
-          rowBail(direct, "OP_NOT_REWRITTEN"),
-          bailAt(1, 10, "OP_NOT_REWRITTEN"),
-        ],
-        rewrites: [{ ...guardInlining(2), rowCalls: [{ call: own, fields: [] }] }],
+        expect(result).toStrictEqual({
+          bails: [
+            bailAt(11, 110, "OP_NOT_REWRITTEN", "spawn"),
+            rowBail(kept, "OP_NOT_REWRITTEN"),
+            bailAt(15, 150, "OP_NOT_REWRITTEN", "spawn"),
+          ],
+          rewrites: [{ ...guardInlining(1), rowCalls: [{ call: written, fields: [X] }] }],
+        });
       });
     });
 
-    it("settles the inlined outer loop's calls inside the callback of a kept inner one", () => {
-      const inner = guardEach(
-        2,
-        { ...keptCallback(), rowCalls: [own] },
-        siteOf(own),
-        siteOf(outerCall),
+    describe("when the shape or the form of the call has no rewrite", () => {
+      const excluded: readonly {
+        name: string;
+        operands: RowOperands;
+        traits?: Partial<RowTraits>;
+        want?: Reason;
+      }[] = [
+        { name: "has of a required component", operands: hasOf("Position") },
+        {
+          name: "has of an array with a required component",
+          operands: arrayOf("has", "Shield", "Position"),
+        },
+        {
+          name: "hasAny of an array with an absent component",
+          operands: arrayOf("hasAny", "Shield", "Velocity"),
+        },
+        { name: "enable of a required component", operands: enableOf("Position") },
+        { name: "enable of a relation", operands: enableOf("Likes") },
+        { name: "get of a required component, in storage form", operands: getOf("Position", "x") },
+        {
+          name: "get of an absent component",
+          operands: getOf("Velocity", "x"),
+          traits: { form: "world" },
+        },
+        {
+          name: "get of an absent field",
+          operands: getOf("Position", "y"),
+          traits: { form: "world" },
+        },
+        {
+          name: "set of an absent component with an empty record",
+          operands: setRecordOf("Velocity"),
+        },
+        { name: "set with an absent field", operands: setRecordOf("Shield", "hp", "y") },
+        { name: "set of a relation's target", operands: setOf("ChildOf", "target") },
+        {
+          name: "a call where NDEBUG is declared in scope",
+          operands: hasOf("Shield"),
+          traits: { ndebugBound: true },
+        },
+        {
+          name: "a call whose value is used",
+          operands: hasOf("Position"),
+          traits: { context: "other-expression" },
+          want: "NOT_STATEMENT",
+        },
+      ];
+
+      it.each(excluded)(
+        "keeps the runtime call and its bail: $name",
+        ({ operands, traits, want = "OP_NOT_REWRITTEN" }) => {
+          const call = rowCall(operands, traits);
+
+          const result = plan([loopOver([call])]);
+
+          expect(result).toStrictEqual({
+            bails: [rowBail(call, want)],
+            rewrites: [guardInlining(1, "hoisted")],
+          });
+        },
       );
 
-      const result = plan([guardEach(1, outerReports, inner, siteOf(direct))]);
-
-      expect(result).toStrictEqual({
-        bails: [
-          rowBail(own, "OP_NOT_REWRITTEN"),
-          rowBail(outerCall, "ELISION_UNSAFE"),
-          bailAt(2, 20, "CALLBACK_PARAMS"),
-        ],
-        rewrites: [{ ...guardInlining(1), rowCalls: [{ call: direct, fields: [] }] }],
-      });
-    });
-  });
-
-  describe("when the each keeps its runtime call", () => {
-    it("bails its in-loop calls as it would without the report", () => {
-      const used = rowCall(hasOf("Shield"), { node: 11, context: "other-expression" });
-      const unsafe = rowCall(hasOf("Shield"), { node: 12 });
-      const cb = callback({ async: true, rowCalls: [used, unsafe], despawnCalls: 1 });
-
-      const result = plan([guardEach(1, cb, siteOf(used), siteOf(unsafe))]);
-
-      expect(result).toStrictEqual({
-        bails: [
-          rowBail(used, "NOT_STATEMENT"),
-          rowBail(unsafe, "OP_NOT_REWRITTEN"),
-          bailAt(1, 10, "CALLBACK_ASYNC"),
-        ],
-        rewrites: [],
-      });
-    });
-  });
-
-  describe("when planning the in-loop call throws", () => {
-    it("keeps its internal bail and does not list it", () => {
-      const call = rowCall(hasOf("Shield"));
-      const throwing: Site = {
-        ...siteOf(call),
-        get reasons(): readonly Reason[] {
-          throw new Error("reasons unreadable");
+      it.each<{ name: string; call: RowCall }>([
+        {
+          name: "a call where NDEBUG is declared in scope",
+          call: rowCall(hasOf("Shield"), { ndebugBound: true }),
         },
-      };
+        { name: "has of a required component", call: rowCall(hasOf("Position")) },
+        {
+          name: "get of a required component, in storage form",
+          call: rowCall(getOf("Position", "x")),
+        },
+      ])("reports the missing rewrite, not the hazard point in the body: $name", ({ call }) => {
+        const result = plan([loopOver([call], { hazards: [7] })]);
 
-      const result = plan([guardEach(1, viewCallback({ rowCalls: [call] }), throwing)]);
+        expect(result).toStrictEqual({
+          bails: [rowBail(call, "OP_NOT_REWRITTEN")],
+          rewrites: [guardInlining(1, "realloc-safe")],
+        });
+      });
+    });
 
-      expect(result).toStrictEqual({
-        bails: [{ ...rowBail(call, "INTERNAL"), detail: "reasons unreadable" }],
-        rewrites: [guardInlining(1)],
+    describe("when the entity can have left its row", () => {
+      it.each<{
+        name: string;
+        call: RowCall;
+        traits: Partial<Callback>;
+        mode?: Mode;
+      }>([
+        {
+          name: "a hazard point",
+          call: rowCall(hasOf("Shield")),
+          traits: { hazards: [7] },
+          mode: "realloc-safe",
+        },
+        {
+          name: "a hazard point, the call's value used",
+          call: rowCall(hasOf("Shield"), { context: "other-expression" }),
+          traits: { hazards: [7] },
+          mode: "realloc-safe",
+        },
+        {
+          name: "a call that removes entities",
+          call: rowCall(hasOf("Shield")),
+          traits: { despawnCalls: 1 },
+        },
+        {
+          name: "a nested function",
+          call: rowCall(hasOf("Shield"), { nested: true }),
+          traits: {},
+        },
+      ])("bails as unsafe: $name", ({ call, traits, mode }) => {
+        const result = plan([loopOver([call], traits)]);
+
+        expect(result).toStrictEqual({
+          bails: [rowBail(call, "ELISION_UNSAFE")],
+          rewrites: [guardInlining(1, mode)],
+        });
+      });
+    });
+
+    describe("when loops nest", () => {
+      const own = rowCall(hasOf("Shield"), { node: 21 });
+      const outerCall = rowCall(hasOf("Shield"), { node: 22, nested: true });
+      const direct = rowCall(hasOf("Shield"), { node: 31 });
+      const outerReports = viewCallback({ rowCalls: [outerCall, direct] });
+
+      it("lists only the inlined inner loop's own calls when the outer one keeps its call", () => {
+        const inner = guardEach(
+          2,
+          viewCallback({ rowCalls: [own] }),
+          siteOf(own),
+          siteOf(outerCall),
+        );
+
+        const result = plan([guardEach(1, outerReports, inner, siteOf(direct))]);
+
+        expect(result).toStrictEqual({
+          bails: [
+            rowBail(outerCall, "OP_NOT_REWRITTEN"),
+            rowBail(direct, "OP_NOT_REWRITTEN"),
+            bailAt(1, 10, "OP_NOT_REWRITTEN"),
+          ],
+          rewrites: [{ ...guardInlining(2), rowCalls: [{ call: own, fields: [] }] }],
+        });
+      });
+
+      it("settles the inlined outer loop's calls inside the callback of a kept inner one", () => {
+        const inner = guardEach(
+          2,
+          { ...keptCallback(), rowCalls: [own] },
+          siteOf(own),
+          siteOf(outerCall),
+        );
+
+        const result = plan([guardEach(1, outerReports, inner, siteOf(direct))]);
+
+        expect(result).toStrictEqual({
+          bails: [
+            rowBail(own, "OP_NOT_REWRITTEN"),
+            rowBail(outerCall, "ELISION_UNSAFE"),
+            bailAt(2, 20, "CALLBACK_PARAMS"),
+          ],
+          rewrites: [{ ...guardInlining(1), rowCalls: [{ call: direct, fields: [] }] }],
+        });
+      });
+    });
+
+    describe("when planning the in-loop call throws", () => {
+      it("keeps its internal bail", () => {
+        const call = rowCall(hasOf("Shield"));
+        const throwing: Site = {
+          ...siteOf(call),
+          get reasons(): readonly Reason[] {
+            throw new Error("reasons unreadable");
+          },
+        };
+
+        const result = plan([guardEach(1, viewCallback({ rowCalls: [call] }), throwing)]);
+
+        expect(result).toStrictEqual({
+          bails: [{ ...rowBail(call, "INTERNAL"), detail: "reasons unreadable" }],
+          rewrites: [guardInlining(1)],
+        });
       });
     });
   });

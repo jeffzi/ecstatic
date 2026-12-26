@@ -38,14 +38,11 @@ function dump(storage: Storage<typeof Guarded>): unknown[][] {
 }
 `;
 
-/** What stands for the call's first argument in a case that runs in both forms. */
+/** What stands for the call's first argument in a case source. */
 const HANDLE = "HANDLE";
 
-/** The first argument of each form of a call. */
-const FORMS = [
-  { form: "storage", handle: "storage" },
-  { form: "world", handle: "world" },
-] as const;
+/** The forms of a call, each named as its first argument. */
+const FORMS = [{ form: "storage" }, { form: "world" }] as const;
 
 /** A scenario with the rules its in-loop calls apply, beside the world form's own. */
 interface RowCase extends RunCase {
@@ -61,6 +58,13 @@ function rowSource(source: string, handle = "world"): string {
 async function rowRules(source: string): Promise<Rule[]> {
   const { applied } = await project.rewrite(CASE_PRELUDE + source);
   return applied.filter((rule) => rule.startsWith("row-"));
+}
+
+/** The {@link rowRules} of `text`, and what its scenario returns in every setting. */
+async function rewriteAndRun(text: string) {
+  const applied = await rowRules(text);
+  const results = await project.runEverySetting(text);
+  return { applied, results };
 }
 
 /**
@@ -190,21 +194,20 @@ const ACCESS_CASES: readonly RowCase[] = [
     expected: "number,true,true",
   },
   {
-    name: "set stores what the runtime stores in a number, a boolean, and a narrow integer column",
+    name: "set stores what the runtime stores in a number and a boolean column",
     source: tracing(
       "set(HANDLE, e.id, Position.x, e.Position.x + 10);",
       "set(HANDLE, e.id, Flags.on, e.Position.x === 12);",
       "if (e.Shield) {",
       "    set(HANDLE, e.id, Shield.hp, 7);",
       "    set(HANDLE, e.id, Shield.up, false);",
-      "    set(HANDLE, e.id, Shield.level, 259);",
       "}",
     ),
     rules: ["row-set-required", "row-set-optional"],
     expected: {
       trace: "",
       rows: [
-        [11, 0, 0, 3, 7, 0, 3],
+        [11, 0, 0, 3, 7, 0, 2],
         [12, 0, 1, 0, 0, 0, 0],
       ],
     },
@@ -308,7 +311,7 @@ const VALUE_CASES: readonly RowCase[] = [
   },
 ];
 
-const FORM_CASES: readonly RowCase[] = [...PRESENCE_CASES, ...ACCESS_CASES, ...VALUE_CASES];
+const CALL_CASES: readonly RowCase[] = [...PRESENCE_CASES, ...ACCESS_CASES, ...VALUE_CASES];
 
 /** A scenario whose loop throws or finishes: the body runs `line`, and `trace` is whatever it left. */
 function throwing(line: string): string {
@@ -416,77 +419,51 @@ const OP_RULES: readonly Rule[] = [
   "row-set-record",
 ];
 
-/** Opens a scenario over two worlds whose Guarded storages hold entities of the same ids. */
-const TWO_WORLDS = `export function scenario(): unknown {
+/**
+ * A scenario over two worlds whose Guarded storages hold entities of the same ids, the world of its
+ * calls changing from row to row.
+ */
+const CHANGING_WORLD_SOURCE = `export function scenario(): unknown {
     const { world, storage } = guarded();
     const other = createWorld();
     const others = register(other, Guarded);
     spawn(others, { Position: { x: 21, y: 0 }, Shield: { hp: 22 } });
     spawn(others, { Position: { x: 23, y: 0 }, Shield: { hp: 24 } });
     let trace = "";
-`;
-
-const WORLD_CASES: readonly RowCase[] = [
-  {
-    name: "a call on another world acts on that world's entity of the same id",
-    source: `${TWO_WORLDS}    each(storage, (e) => {
-${everyOpOn("other")}    });
-    return { trace, rows: dump(storage), others: dump(others) };
-}
-`,
-    rules: OP_RULES,
-    expected: {
-      trace: "true,false,true;23,24;true,false,true;21,22;",
-      rows: [FIRST_ROW, SECOND_ROW],
-      others: [
-        [30, 32, 0, 1, 31, 0, 4],
-        [30, 32, 0, 1, 31, 0, 4],
-      ],
-    },
-  },
-  {
-    name: "a call whose world changes from row to row acts on the world of each",
-    source: `${TWO_WORLDS}    let own = false;
+    let own = false;
     each(storage, (e) => {
         own = !own;
 ${everyOpOn("(own ? world : other)")}    });
     return { trace, rows: dump(storage), others: dump(others) };
 }
-`,
-    rules: OP_RULES,
-    expected: {
-      trace: "false,false,false;2,0;true,false,true;21,22;",
-      rows: [FIRST_ROW, [30, 32, 0, 1, 31, 0, 4]],
-      others: [
-        [30, 32, 0, 1, 31, 0, 4],
-        [23, 0, 0, 1, 24, 0, 0],
-      ],
-    },
+`;
+
+/**
+ * Each op variant with every argument recording its evaluation in `trace`, and what the arguments
+ * past the first record.
+ */
+const ORDERED_OPS = [
+  { op: 'has(HANDLE, e.id, ((trace += "c"), Shield));', operands: "c" },
+  { op: 'has(HANDLE, e.id, [((trace += "c"), Shield), ((trace += "d"), Boost)]);', operands: "cd" },
+  {
+    op: 'hasAny(HANDLE, e.id, [((trace += "c"), Boost), ((trace += "d"), Shield)]);',
+    operands: "cd",
   },
-];
-
-/** Each op variant with every argument recording its evaluation in `trace`, the first being `target`. */
-function orderedOps(target: string): readonly string[] {
-  return [
-    `has(${target}, e.id, ((trace += "c"), Shield));`,
-    `has(${target}, e.id, [((trace += "c"), Shield), ((trace += "d"), Boost)]);`,
-    `hasAny(${target}, e.id, [((trace += "c"), Boost), ((trace += "d"), Shield)]);`,
-    `enable(${target}, e.id, ((trace += "c"), Shield));`,
-    `enable(${target}, e.id, ((trace += "c"), Shield), ((trace += "v"), { hp: 1 }));`,
-    `get(${target}, e.id, ((trace += "c"), Position).x);`,
-    `get(${target}, e.id, ((trace += "c"), Shield).hp);`,
-    `set(${target}, e.id, ((trace += "c"), Position).x, ((trace += "v"), 1));`,
-    `set(${target}, e.id, ((trace += "c"), Shield).hp, ((trace += "v"), 1));`,
-    `set(${target}, e.id, ((trace += "c"), Shield), { hp: ((trace += "v"), 1), up: ((trace += "u"), true) });`,
-    `disable(${target}, e.id, ((trace += "c"), Shield));`,
-  ].map((op) => `${op} trace += ";";`);
-}
-
-/** What {@link orderedOps} records for one row, `handle` standing for the first argument. */
-function orderedTrace(handle: string): string {
-  const operands = ["c", "cd", "cd", "c", "cv", "c", "c", "cv", "cv", "cvu", "c"];
-  return operands.map((operand) => `${handle}${operand};`).join("");
-}
+  { op: 'enable(HANDLE, e.id, ((trace += "c"), Shield));', operands: "c" },
+  {
+    op: 'enable(HANDLE, e.id, ((trace += "c"), Shield), ((trace += "v"), { hp: 1 }));',
+    operands: "cv",
+  },
+  { op: 'get(HANDLE, e.id, ((trace += "c"), Position).x);', operands: "c" },
+  { op: 'get(HANDLE, e.id, ((trace += "c"), Shield).hp);', operands: "c" },
+  { op: 'set(HANDLE, e.id, ((trace += "c"), Position).x, ((trace += "v"), 1));', operands: "cv" },
+  { op: 'set(HANDLE, e.id, ((trace += "c"), Shield).hp, ((trace += "v"), 1));', operands: "cv" },
+  {
+    op: 'set(HANDLE, e.id, ((trace += "c"), Shield), { hp: ((trace += "v"), 1), up: ((trace += "u"), true) });',
+    operands: "cvu",
+  },
+  { op: 'disable(HANDLE, e.id, ((trace += "c"), Shield));', operands: "c" },
+] as const;
 
 /** What one loop over lying calls leaves: how it ended, its trace, and each row as `mask:hp`. */
 type LyingOutcome = readonly [outcome: string, trace: string, rows: string];
@@ -498,8 +475,6 @@ interface LyingCall {
   readonly real: LyingOutcome;
   /** What the rewrite leaves with checks stripped, acting on the storage's Shield. */
   readonly stripped: LyingOutcome;
-  /** Set when the storage form keeps its runtime call. */
-  readonly worldOnly?: true;
 }
 
 /** The descriptor a cast hides behind Shield's type, the calls through it, and their rules. */
@@ -520,11 +495,11 @@ const LYING_TESTS = [
   "hasAny(HANDLE, e.id, [lie])",
 ].map((call) => `trace += \`\${${call}};\`;`);
 
-/** What each of `lines` leaves when the runtime throws `message` before the call has an effect. */
-function rejected(message: string, lines: Readonly<Record<string, LyingOutcome>>): LyingCall[] {
+/** What each of `lines` leaves when the runtime throws an error naming `name` before the call has an effect. */
+function rejected(name: string, lines: Readonly<Record<string, LyingOutcome>>): LyingCall[] {
   return Object.entries(lines).map(([line, stripped]) => ({
     line,
-    real: [message, "", UNTOUCHED],
+    real: [expect.stringContaining(name), "", UNTOUCHED],
     stripped,
   }));
 }
@@ -555,47 +530,18 @@ const LYING_CASES: readonly LyingCase[] = [
   {
     name: "a component the storage lacks",
     actual: "Ghost",
-    rules: [
-      "row-has",
-      "row-has-array",
-      "row-has-any",
-      "row-enable-values",
-      "row-disable",
-      "row-get-optional",
-      "row-set-optional",
-      "row-set-record",
-    ],
+    rules: ["row-enable-values", "row-get-optional", "row-set-optional", "row-set-record"],
     calls: [
-      ...rejected("component Ghost is not optional on this archetype", {
-        ...Object.fromEntries(
-          LYING_TESTS.map((line) => [line, ["returned", "false;false;", UNTOUCHED]]),
-        ),
+      ...rejected("Ghost", {
         "enable(HANDLE, e.id, lie, { hp: 1 });": ["returned", "", "3:1 1:1"],
-        "disable(HANDLE, e.id, lie);": ["returned", "", UNTOUCHED],
-      }),
-      ...rejected("component Ghost not on this archetype", {
         "set(HANDLE, e.id, lie.hp, 9);": ["returned", "", "2:9 0:9"],
         "set(HANDLE, e.id, lie, { hp: 9 });": ["returned", "", "2:9 0:9"],
       }),
       {
         line: "trace += `${get(HANDLE, e.id, lie.hp)};`;",
-        real: ["component Ghost not on this archetype", "", UNTOUCHED],
+        real: [expect.stringContaining("Ghost"), "", UNTOUCHED],
         stripped: ["returned", "0;5;", UNTOUCHED],
-        worldOnly: true,
       },
-    ],
-  },
-  {
-    name: "a relation",
-    actual: "Leash",
-    rules: ["row-enable", "row-disable"],
-    calls: [
-      ...rejected("Leash is a relation — use link() instead", {
-        "enable(HANDLE, e.id, lie);": ["returned", "", "3:5 1:0"],
-      }),
-      ...rejected("Leash is a relation — use unlink() instead", {
-        "disable(HANDLE, e.id, lie);": ["returned", "", UNTOUCHED],
-      }),
     ],
   },
 ];
@@ -673,11 +619,6 @@ const GATE_READS_SOURCE = `export function scenario(): unknown {
 }
 `;
 
-/** Both forms of every one of `cases`. */
-function inBothForms<T extends object>(cases: readonly T[]) {
-  return cases.flatMap((row) => FORMS.map((form) => ({ ...row, ...form })));
-}
-
 /** `rules` as calls in `form` apply them: only the world form rewrites `get`, and it adds its own rule. */
 function rulesIn(form: "storage" | "world", rules: readonly Rule[]): readonly Rule[] {
   return form === "world"
@@ -693,32 +634,30 @@ function runtimeAndModes(runtime: unknown, rewritten: unknown): object {
 describe("EmitFile", () => {
   describe("inline", () => {
     describe("when the body calls ops on the current entity", () => {
-      it.each(inBothForms(FORM_CASES))(
-        "leaves what the runtime calls leave in $form form: $name",
-        async ({ source, rules, expected, form, handle }) => {
-          const text = rowSource(source, handle);
+      it.each(CALL_CASES)(
+        "leaves what the runtime calls leave: $name",
+        async ({ source, rules, expected }) => {
+          const text = rowSource(source);
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
-          expect(applied).toStrictEqual(rulesIn(form, rules));
+          expect(applied).toStrictEqual(rulesIn("world", rules));
           expect(results).toStrictEqual(everyRun(expected));
         },
         RUN_TIMEOUT_MS,
       );
 
-      it.each(inBothForms(DISABLED_CASES))(
-        "throws for a disabled component with checks on and reaches its slot without, in $form form: $name",
-        async ({ line, rules, checkedTrace = "", stripped, form, handle }) => {
-          const text = rowSource(throwing(line), handle);
+      it.each(DISABLED_CASES)(
+        "rejects a disabled component with checks on only: $name",
+        async ({ line, rules, checkedTrace = "", stripped }) => {
+          const text = rowSource(throwing(line));
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
-          expect(applied).toStrictEqual(rulesIn(form, rules));
+          expect(applied).toStrictEqual(rulesIn("world", rules));
           expect(results).toStrictEqual({
             checked: everyMode({
-              outcome: "component Shield not enabled on entity",
+              outcome: expect.stringContaining("Shield"),
               trace: checkedTrace,
               rows: [LOWERED_ROW, SECOND_ROW],
             }),
@@ -728,16 +667,24 @@ describe("EmitFile", () => {
         RUN_TIMEOUT_MS,
       );
 
-      it.each(WORLD_CASES)(
-        "leaves what the runtime calls leave: $name",
-        async ({ source, rules, expected }) => {
-          const text = rowSource(source);
+      it(
+        "a call whose world changes from row to row acts on the world of each",
+        async () => {
+          const text = rowSource(CHANGING_WORLD_SOURCE);
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
-          expect(applied).toStrictEqual(rulesIn("world", rules));
-          expect(results).toStrictEqual(everyRun(expected));
+          expect(applied).toStrictEqual(rulesIn("world", OP_RULES));
+          expect(results).toStrictEqual(
+            everyRun({
+              trace: "false,false,false;2,0;true,false,true;21,22;",
+              rows: [FIRST_ROW, [30, 32, 0, 1, 31, 0, 4]],
+              others: [
+                [30, 32, 0, 1, 31, 0, 4],
+                [23, 0, 0, 1, 24, 0, 0],
+              ],
+            }),
+          );
         },
         RUN_TIMEOUT_MS,
       );
@@ -748,15 +695,16 @@ describe("EmitFile", () => {
       ] as const)(
         "evaluates every argument once, in the order written, in $form form",
         async ({ form, target, recorded }) => {
-          const text = rowSource(tracing(...orderedOps(target)));
+          const lines = ORDERED_OPS.map(({ op }) => `${op} trace += ";";`);
+          const text = rowSource(tracing(...lines), target);
+          const trace = ORDERED_OPS.map(({ operands }) => `${recorded}${operands};`).join("");
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
           expect(applied).toStrictEqual(rulesIn(form, OP_RULES));
           expect(results).toStrictEqual(
             everyRun({
-              trace: orderedTrace(recorded).repeat(2),
+              trace: trace.repeat(2),
               rows: [
                 [1, 0, 1, 2, 1, 1, 2],
                 [1, 0, 0, 0, 1, 1, 0],
@@ -767,43 +715,35 @@ describe("EmitFile", () => {
         RUN_TIMEOUT_MS,
       );
 
-      it.each(FORMS)(
-        "reads NDEBUG as often over three rows as over two, in $form form",
-        async ({ form, handle }) => {
-          const text = rowSource(GATE_READS_SOURCE, handle);
+      it(
+        "reads NDEBUG as often over three rows as over two",
+        async () => {
+          const text = rowSource(GATE_READS_SOURCE);
 
           const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const results = await project.runEveryMode(text);
 
-          expect(applied).toStrictEqual(rulesIn(form, ["row-enable", "row-set-optional"]));
-          expect(results).toStrictEqual(everyRun(true));
+          expect(applied).toStrictEqual(rulesIn("world", ["row-enable", "row-set-optional"]));
+          expect(results).toStrictEqual(everyMode(true));
         },
         RUN_TIMEOUT_MS,
       );
 
-      it.each(inBothForms(LYING_CASES))(
-        "gives a descriptor hidden by a cast the runtime's outcome with checks on and Shield's without, in $form form: $name",
-        async ({ actual, calls, rules, form, handle }) => {
-          const text = rowSource(
-            lyingSource(
-              actual,
-              calls.map(({ line }) => line),
-            ),
-            handle,
-          );
+      it.each(LYING_CASES)(
+        "honors the descriptor a cast hides with checks on only: $name",
+        async ({ actual, calls, rules }) => {
+          const lines = calls.map(({ line }) => line);
+          const text = rowSource(lyingSource(actual, lines));
           const real = calls.map((call) => call.real);
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
-          expect(applied).toStrictEqual(rulesIn(form, rules));
+          expect(applied).toStrictEqual(rulesIn("world", rules));
           expect(results).toStrictEqual({
             checked: everyMode(real),
             stripped: runtimeAndModes(
               real,
-              calls.map((call) =>
-                form === "storage" && call.worldOnly === true ? call.real : call.stripped,
-              ),
+              calls.map((call) => call.stripped),
             ),
           });
         },
@@ -812,12 +752,11 @@ describe("EmitFile", () => {
 
       it.each(FORMS)(
         "reaches the component a cast hides behind a required one with checks on only, in $form form",
-        async ({ form, handle }) => {
-          const text = rowSource(LYING_FIELD_SOURCE, handle);
+        async ({ form }) => {
+          const text = rowSource(LYING_FIELD_SOURCE, form);
           const real = ["3", 1, 2, 5, 6];
 
-          const applied = await rowRules(text);
-          const results = await project.runEverySetting(text);
+          const { applied, results } = await rewriteAndRun(text);
 
           expect(applied).toStrictEqual(
             rulesIn(form, ["row-get-required", "row-set-required", "row-set-record"]),

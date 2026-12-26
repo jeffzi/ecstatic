@@ -26,12 +26,12 @@ import {
   type Filter,
   FILTER_AXES,
   type FilterAxis,
-  type FilterElement,
   type FilterForm,
+  type NamedComponent,
 } from "../facts.js";
 import type { NodeTable } from "../nodes.js";
 import { isAnyOrUnknown, typeId } from "./checker-fields.js";
-import { componentName, consultedType, consultTypeDeclarations } from "./consulted.js";
+import { consultedType, consultTypeDeclarations, pinnedComponentName } from "./consulted.js";
 import type { PackageRoots } from "./roots.js";
 import { resolvedAll } from "./shape.js";
 import { isPrimitiveType } from "./type-reads.js";
@@ -183,8 +183,7 @@ async function namedElements(
 ): Promise<NamedElement[] | undefined> {
   const named = await Promise.all(
     elements.map(async (element) => {
-      const type = await consultedType(checker, element.node, files, roots);
-      const name = await componentName(checker, type, files);
+      const name = await pinnedComponentName(checker, element.node, files, roots);
       return name === undefined ? undefined : { ...element, name };
     }),
   );
@@ -199,7 +198,7 @@ async function namedElements(
  * @returns The literal filter.
  */
 function registerLiteral(table: NodeTable, elements: readonly NamedElement[]): Filter {
-  const axes: Record<FilterAxis, FilterElement[]> = { all: [], any: [], none: [] };
+  const axes: Record<FilterAxis, NamedComponent[]> = { all: [], any: [], none: [] };
   for (const { axis, node, name } of elements) {
     axes[axis].push({ node: table.register(node), name });
   }

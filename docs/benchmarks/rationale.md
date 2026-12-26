@@ -43,8 +43,9 @@ multiplier: 4N background entities plus N tracked entities. The motivations:
 world because structural operations behave differently under memory pressure. Iteration benchmarks
 strip out the idle background population to isolate per-entity throughput from world-size effects.
 Every entity in an iteration world belongs to a storage its benchmark iterates. The frame benchmark
-iterates the background storage as one of its nine storages. The in-loop benchmarks time an op on
-the entity an `each()` pass is visiting, so their world holds only the storage that pass iterates.
+iterates the background storage as one of its nine storages. The in-loop benchmarks time an
+operation on the entity an `each()` pass is visiting, so their world holds only the storage that
+pass iterates.
 
 **Warmup.** repset runs untimed warmup samples before it times any, so the measured body reflects
 the engine's steady state rather than one-time optimization and inline-cache warmup costs. Warmup
@@ -133,14 +134,15 @@ component-record `set` overloads.
 [soa-1field]: specifications/iteration.md#soa_1field
 [soa-10field]: specifications/iteration.md#soa_10field
 
-**Ops on the entity being visited get a group of their own.** The entity and access benchmarks call
-an op on an ID from a shuffled list, so finding the entity's row is part of what they measure. A
-system often calls the same ops from inside an `each()` callback, on `e.id`. There the pass already
-knows the row, and the op finds it again on every call. The
-[in-loop benchmarks](specifications/in-loop.md) price that call shape, which is also the one a
-build-time optimizer could replace with a direct access by row. Each op comes in a storage form and
-a world form because the two find the storage by different routes. The group runs in a bare world:
-the pass and the op touch one storage, and an idle background population would only add noise.
+**Operations on the entity being visited get a group of their own.** The access benchmarks, and
+entity benchmarks such as `despawn`, call an operation on an ID from a shuffled list, so finding the
+entity's row is part of what they measure. A system often calls the same operations from inside an
+`each()` callback, on `e.id`. There the pass already knows the row, and the operation finds it again
+on every call. The [in-loop benchmarks](specifications/in-loop.md) price that call shape. The
+build-time optimizer replaces most of these calls with a direct access by row; `despawn` and the
+storage form of `get` keep their runtime call. Each operation comes in a storage form and a world
+form because the two find the storage by different routes. The group runs in a bare world: the pass
+and the operation touch one storage, and an idle background population would only add noise.
 
 **No add/remove component benchmarks.** ecstatic archetypes are static — component lists are fixed
 at definition time. There are no archetype transitions and no runtime component mutation. This

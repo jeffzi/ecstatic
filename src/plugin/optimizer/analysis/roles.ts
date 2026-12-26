@@ -277,19 +277,22 @@ export function literalElementKey(access: ElementAccessExpression): string | und
 }
 
 /**
- * Whether a node is an identifier that refers to the view parameter.
+ * Whether a node is an identifier that refers to a symbol.
  *
  * @param checker - Checker of the program holding `node`.
- * @param view - The view parameter's symbol; undefined when the callback has none.
+ * @param symbol - The symbol; undefined when there is none.
  * @param node - The node to test.
- * @returns Whether `node` reads the view.
+ * @returns Whether `node` is a reference to `symbol`.
+ * @throws When the compiler process has exited.
  */
-export async function isViewReference(
+export async function refersTo(
   checker: Checker,
-  view: CheckerSymbol | undefined,
+  symbol: CheckerSymbol | undefined,
   node: Node,
 ): Promise<boolean> {
-  return view !== undefined && isIdentifier(node) && (await resolveSymbol(checker, node)) === view;
+  return (
+    symbol !== undefined && isIdentifier(node) && (await resolveSymbol(checker, node)) === symbol
+  );
 }
 
 /**

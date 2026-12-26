@@ -3,7 +3,13 @@
  * `resolveFilterMasks` gives for the same components on a storage of that shape, computed from
  * component names alone.
  */
-import { type ArchShape, FILTER_AXES, type FilterElement, type LiteralFilter } from "./facts.js";
+import {
+  type ArchShape,
+  FILTER_AXES,
+  type LiteralFilter,
+  type NamedComponent,
+  optionalBit,
+} from "./facts.js";
 
 interface FoldBase {
   /**
@@ -43,8 +49,8 @@ export type FoldedFilter = SkipFold | TrivialFold | MaskedFold;
  *   has no component of that name.
  */
 function bitIn(shape: ArchShape, name: string): number | undefined {
-  const index = shape.optional.findIndex((component) => component.name === name);
-  if (index !== -1) return 1 << index;
+  const bit = optionalBit(shape, name);
+  if (bit !== undefined) return bit;
   return shape.required.some((component) => component.name === name) ? 0 : undefined;
 }
 
@@ -54,7 +60,7 @@ function bitIn(shape: ArchShape, name: string): number | undefined {
  * @param filter - The literal filter.
  * @returns Every element, the `all` axis, then `any`, then `none`, each in element order.
  */
-export function literalElements(filter: LiteralFilter): readonly FilterElement[] {
+export function literalElements(filter: LiteralFilter): readonly NamedComponent[] {
   return FILTER_AXES.flatMap((axis) => filter[axis]);
 }
 
@@ -89,7 +95,7 @@ function orBits(bits: readonly (number | undefined)[]): number {
  *   carries the presence the fold took for every element.
  */
 export function foldFilter(filter: LiteralFilter, shape: ArchShape): FoldedFilter {
-  const bitsOf = (elements: readonly FilterElement[]): (number | undefined)[] =>
+  const bitsOf = (elements: readonly NamedComponent[]): (number | undefined)[] =>
     elements.map((element) => bitIn(shape, element.name));
   const all = bitsOf(filter.all);
   const any = bitsOf(filter.any);

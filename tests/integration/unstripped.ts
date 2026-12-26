@@ -74,12 +74,6 @@ export const NO_SHAPE_GUARDS = nothingToCheck(SHAPE_LABEL);
 /** The problem reported when no module holds a filter-element guard, so that the check cannot pass vacuously. */
 export const NO_FILTER_GUARDS = nothingToCheck(FILTER_LABEL);
 
-/** The problem reported when no module holds a not-enabled guard, so that the check cannot pass vacuously. */
-export const NO_NOT_ENABLED_GUARDS = nothingToCheck(NOT_ENABLED_LABEL);
-
-/** The problem reported when no module holds a storage-component guard, so that the check cannot pass vacuously. */
-export const NO_STORAGE_COMPONENT_GUARDS = nothingToCheck(STORAGE_COMPONENT_LABEL);
-
 /** A guard the emitter writes under the debug gate. */
 interface GuardKind {
   /** The export of {@link INTERNAL_ENTRY} the guard calls. */
@@ -365,10 +359,10 @@ function gateOf(expression: Expression, scope: Scope | undefined): Gate {
   const owner = scopeBinding(scope, name);
   const initializer = owner?.consts.get(name);
   const value = initializer === undefined ? expression : unparenthesized(initializer);
-  const from = initializer === undefined ? scope : owner;
+  const valueScope = initializer === undefined ? scope : owner;
   const names = new Set<string>();
   readNames(value, names);
-  const bound = [...names].filter((read) => scopeBinding(from, read) !== undefined);
+  const bound = [...names].filter((read) => scopeBinding(valueScope, read) !== undefined);
   return { expression, value, bound };
 }
 
@@ -521,9 +515,8 @@ function fileProblems(
  * @param outputs - Rewritten modules keyed by slash-separated path from the repository root; those
  *   under `src/` are left out.
  * @param runtime - The initializer of `DEBUG` in `src/ecstatic/debug.ts`.
- * @returns The problems in file name order, then one for each guard that no module left in holds:
- *   {@link NO_SHAPE_GUARDS}, {@link NO_FILTER_GUARDS}, {@link NO_NOT_ENABLED_GUARDS}, and
- *   {@link NO_STORAGE_COMPONENT_GUARDS}.
+ * @returns The problems in file name order, then one for each guard that no module left in holds,
+ *   in this order: shape, filter-element, not-enabled and storage-component guard.
  */
 export function unstrippedProblems(
   outputs: ReadonlyMap<string, SourceFile>,

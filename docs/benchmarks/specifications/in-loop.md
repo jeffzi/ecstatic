@@ -3,18 +3,20 @@
 Source: [`benchmarks/in-loop.bench.ts`](../../../benchmarks/in-loop.bench.ts)
 
 Shared constants (`N`) are defined in [parameters](parameters.md); the `sink` accumulator is
-explained in [rationale](../rationale.md#conventions). Why the group exists is in
-[rationale](../rationale.md#design-decisions).
+explained in the [benchmark conventions](../rationale.md#conventions). Why the group exists is in
+the [design decisions](../rationale.md#design-decisions).
 
 Each benchmark makes one `each()` pass over `tagArch` and calls one entity op per row on `e.id`, the
-entity being visited. Every op comes in two forms. The storage form hands the op the storage the
+entity being visited. `despawn` and `despawn_world` are the exception: they count rows and call the
+op on every second one. Every op comes in two forms. The storage form hands the op the storage the
 pass iterates. The world form, suffixed `_world`, hands it the world, and the op finds the entity's
-storage itself. The pass is the same everywhere, so read an op against the others of the group
-rather than as a cost on its own. The debug checks are on, as in the rest of the suite.
+storage itself. The other benchmarks share the same pass, so read their ops against each other
+rather than as costs on their own. Read `despawn` against `despawn_world`. The debug checks are on,
+as in the rest of the suite.
 
 Every world is bare: the `tagArch` storage holds N entities and the world holds nothing else.
 `despawn` and `despawn_world` consume the population they run against, so the suite's `manualBench`
-helper gives them a fresh world for every call: repset builds it before the call and destroys it
+helper gives them a fresh world for every call. repset builds it before the call and destroys it
 after, both outside the clock. The rest are [net-neutral](../rationale.md#conventions) and reuse one
 world, built once per process. Every benchmark here ends with `destroyWorld()`.
 
@@ -61,9 +63,10 @@ each(storage, (e) => {
 ```
 
 **Rationale:** Baseline for the group's reads. The call checks the entity's generation and its
-storage, reads its row from the sparse array, looks the component's presence bit up in a map, and
-tests that bit in the row's mask. Only the mask test depends on the row's data; the rest finds the
-row the pass is already on.
+storage, then reads its row from the sparse array. It looks the component's presence bit up in a map
+and tests that bit in the row's mask. Only the mask test depends on the row's data. The generation
+check and the storage check validate the id, the sparse read finds the row the pass is already on,
+and the map lookup finds the component's bit.
 
 ---
 
@@ -107,7 +110,7 @@ each(storage, (e) => {
 })
 ```
 
-**Rationale:** The list form takes a path of its own: it loops over the list, looks up one bit per
+**Rationale:** The list form takes a path of its own. It loops over the list, looks up one bit per
 component, and combines them into a mask that the row must match in full. The callback also builds
 the list again on every row, as code that writes the list in place does.
 
@@ -246,9 +249,9 @@ each(storage, (e) => {
 })
 ```
 
-**Rationale:** Adds the values path to [`enable`](#enable): the callback builds a record per row,
-and the call reads each declared field from it, checks that the entity is still alive after the
-read, and resolves the row again before the write. The mask write follows, as in the bit flip.
+**Rationale:** Adds the values path to [`enable`](#enable). The callback builds a record per row,
+and the call reads each declared field from it. After each read, the call checks that the entity is
+still alive and resolves the row again before the write. The mask write follows, as in the bit flip.
 
 ---
 
@@ -341,7 +344,8 @@ each(storage, (e) => {
 
 **Rationale:** The view offers the same value as `e.Position.x`, so this prices reading it by id
 instead. The call resolves the entity, checks that the storage has the component, finds no presence
-bit to test, then looks up the component's columns and the field's column.
+bit to test, then looks up the component's columns and the field's column. It also checks whether
+the field is a boolean to decode.
 
 ---
 
@@ -430,9 +434,9 @@ each(storage, (e) => {
 })
 ```
 
-**Rationale:** The write counterpart of [`get_required`](#get_required). On top of the same column
-lookups, the call tells a field descriptor from a component, rejects a write to a relation's target,
-and checks whether the field is a boolean to encode.
+**Rationale:** The write counterpart of [`get_required`](#get_required), with the same column
+lookups and the same boolean check, here to encode the value. The call also tells a field descriptor
+from a component and rejects a write to a relation's target.
 
 ---
 
@@ -476,7 +480,7 @@ each(storage, (e) => {
 })
 ```
 
-**Rationale:** Adds the enabled check to [`set_required`](#set_required): the presence bit exists,
+**Rationale:** Adds the enabled check to [`set_required`](#set_required). The presence bit exists,
 so a debug build tests it in the row's mask before the write and would throw if the component were
 disabled.
 
@@ -522,10 +526,10 @@ each(storage, (e) => {
 })
 ```
 
-**Rationale:** The record form takes a path of its own. The callback builds a record per row; the
-call turns it into a list of entries, checks that the entity is still alive, and resolves the column
-of each field separately. A regression here and not in [`set_required`](#set_required) points at the
-record handling.
+**Rationale:** The record form takes a path of its own. The callback builds a record per row, and
+the call turns it into a list of entries. The call then checks that the entity is still alive and
+resolves the column of each field separately. A regression here and not in
+[`set_required`](#set_required) points at the record handling.
 
 ---
 
