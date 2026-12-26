@@ -5,6 +5,7 @@ import {
   components,
   createWorld,
   despawn,
+  disable,
   each,
   enable,
   f32,
@@ -263,6 +264,18 @@ describe("each — ops on the current entity", () => {
         enable(storage, e.id, hidden);
       });
     }).toThrow(/EachTestBond.*link\(\)/u);
+  });
+
+  it("set errors for a component its own value disables #checked", () => {
+    const { storage } = createArmored();
+
+    // The scan in tests/integration/unstripped.test.ts needs a module of this suite whose output
+    // holds a not-enabled guard, and this call compiles to the only one.
+    expect(() => {
+      each(storage, { all: [Armor] }, (e) => {
+        set(storage, e.id, Armor.hp, (disable(storage, e.id, Armor), 7));
+      });
+    }).toThrow(/EachTestArmor.*not enabled/u);
   });
 
   it("a pass visits every entity once when some despawn themselves", () => {
