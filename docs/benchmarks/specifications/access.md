@@ -138,8 +138,8 @@ for (let i = 0; i < N; i++) {
 ```
 
 **Rationale:** The component-record overload takes a component descriptor plus a partial values
-record. It resolves the entity once, then walks the record's own entries and writes each named
-field, resolving the column per field. This is the general multi-field `set` path: one entity
-resolve, one object walk, and a per-field column resolve. The delta from `set_1field` prices the
-record walk and the second field write against a single direct field write. The delta from
-`get_2field` contrasts one entity resolve with two.
+record. It resolves the entity once, then walks the record's own entries, resolving the column per
+field, and writes each value that is not `undefined`. This is the general multi-field `set` path:
+one entity resolve, one object walk, and a per-field column resolve. The delta from `set_1field`
+prices the record walk and the second field write against a single direct field write. The delta
+from `get_2field` contrasts one entity resolve with two.

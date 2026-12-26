@@ -16,6 +16,7 @@ import { createIdentifier, createObjectBindingPattern } from "typescript/ast/fac
 import {
   isBindingName,
   isExpression,
+  isIdentifier,
   isObjectBindingPattern,
   isVariableDeclaration,
 } from "typescript/ast/is";
@@ -28,6 +29,7 @@ import {
   binary,
   conditional,
   declaration,
+  keepName,
   numeric,
   orUndefined,
   parenthesized,
@@ -147,12 +149,15 @@ function bindElement(context: PatternContext, element: BindingElement): Variable
 /**
  * The field of a slot pattern's property, applying the property's default as destructuring the
  * record does: never on a typed-array column, which never holds undefined, and on undefined in a
- * plain-array one.
+ * plain-array one. A default bound to a name keeps that name when it is an anonymous function or
+ * class; one bound to a pattern has none.
  *
  * @param context - The lowering, and the visitor of the default.
  * @param element - The property.
  * @param use - The field-read use of the property.
  * @returns The column's element, or `(t = column[i]) === undefined ? default : t`.
+ * @throws Error when the loop's shape has no such field, or the default uses the view in a way that
+ *   has no lowering.
  */
 function fieldValue(context: PatternContext, element: BindingElement, use: ViewUse): Expression {
   const { lowering, visit } = context;
@@ -170,5 +175,7 @@ function fieldValue(context: PatternContext, element: BindingElement, use: ViewU
     SyntaxKind.EqualsEqualsEqualsToken,
     undefinedValue(),
   );
-  return conditional(unset, visitNode(fallback, visit, isExpression), createIdentifier(held));
+  const name = element.name !== undefined && isIdentifier(element.name) ? element.name.text : "";
+  const value = keepName(visitNode(fallback, visit, isExpression), name);
+  return conditional(unset, value, createIdentifier(held));
 }

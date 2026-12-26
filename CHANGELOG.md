@@ -32,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Keep a field value whose getter grows the storage (by spawning into it) in `enable`, `enableMany`,
   `link`, and `spawn`; the write used to land in the replaced column and the field read its default
 - Reject a `spawn` past the entity index limit before running any getter on its overrides
+- Keep a field's current value when the record passed to `set` holds `undefined` for it, as `spawn`,
+  `enable`, and `link` do; to clear a ref, pass `undefined` to the single-field form
 
 ## [0.5.0] - 2026-10-16
 

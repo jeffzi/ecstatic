@@ -28,8 +28,10 @@ import {
   decode,
   decodeField,
   encodeField,
+  isDefinedLiteral,
   isValueUsed,
   isZero,
+  keepName,
   maskBits,
   member,
   namespaceCall,
@@ -38,6 +40,7 @@ import {
   recordLiteral,
   string,
   undefinedValue,
+  unlessUndefined,
   type Visit,
 } from "./expressions.js";
 import type { Lowering } from "./lowering.js";
@@ -63,6 +66,8 @@ interface HeldComponent {
 interface HeldValue {
   readonly field: Field;
   readonly local: string;
+  /** Whether the column keeps its element when the value is `undefined`. */
+  readonly skipsUndefined: boolean;
 }
 
 /** The two ways a call can act, once its operands are held. */
@@ -92,17 +97,18 @@ class Operands {
    *
    * @param base - The name the temp is named after.
    * @param id - The operand's node.
+   * @param name - The key of the record the operand is written under, which names an anonymous
+   *   function or class; empty for an argument of the call.
    * @returns The temp's name.
    * @throws Error when the operand is not in the node table, is no expression, or uses the view in a
    *   way that has no lowering.
    */
-  hold(base: string, id: NodeID): string {
+  hold(base: string, id: NodeID, name = ""): string {
     const { table, lowering } = this.#parts;
     const operand = tableNode(table, id, `row call ${base}`, isExpression);
     const local = lowering.temp(base);
-    this.steps.push(
-      assignTo(createIdentifier(local), visitNode(operand, this.#visit, isExpression)),
-    );
+    const value = visitNode(operand, this.#visit, isExpression);
+    this.steps.push(assignTo(createIdentifier(local), keepName(value, name)));
     return local;
   }
 
@@ -314,8 +320,8 @@ export class RowCalls {
 
   /**
    * The column writes of `set` (`src/ecstatic/entity/access.ts`), which run once every value is
-   * evaluated. A record writes the last value of a key it names twice; an empty one never tests that
-   * the component is enabled.
+   * evaluated. A record writes the last value of a key it names twice, and skips one that is
+   * `undefined`; an empty one never tests that the component is enabled.
    *
    * @param site - The call.
    * @param fields - The columns written, one per value.
@@ -338,7 +344,9 @@ export class RowCalls {
     const held = new Map<string, HeldValue>();
     for (const [index, { value }] of (record ? site.entries : [site]).entries()) {
       const field = fieldAt(fields, index);
-      held.set(field.name, { field, local: operands.hold("value", value) });
+      const local = operands.hold("value", value, record ? field.name : "");
+      const written = tableNode(this.#parts.table, value, "row call value", isExpression);
+      held.set(field.name, { field, local, skipsUndefined: record && !isDefinedLiteral(written) });
     }
     const values = [...held].map(([name, { local }]) => [name, createIdentifier(local)] as const);
     const args = record
@@ -348,22 +356,25 @@ export class RowCalls {
   }
 
   /**
-   * The column writes of a `set`, behind the check that the component is enabled on the row.
+   * The column writes of a `set`, behind the check that the component is enabled on the row. The
+   * check runs even when every value is `undefined`, as the runtime's does.
    *
    * @param component - The component written.
    * @param held - The value written to each column, by field name.
    * @param valueUsed - Whether the code around the call reads its value.
    * @returns The writes in order, yielding `undefined` when `valueUsed`; `undefined` alone, with no
-   *   check, when nothing is written.
+   *   check, when `held` is empty.
    */
   #writeRow(
     component: HeldComponent,
     held: ReadonlyMap<string, HeldValue>,
     valueUsed: boolean,
   ): Expression {
-    const writes = [...held.values()].map(({ field, local }) =>
-      assignTo(this.#element(component, field), encodeField(field, createIdentifier(local))),
-    );
+    const writes = [...held.values()].map(({ field, local, skipsUndefined }) => {
+      const stored = encodeField(field, createIdentifier(local));
+      const write = assignTo(this.#element(component, field), stored);
+      return skipsUndefined ? unlessUndefined(local, write) : write;
+    });
     const last = valueUsed ? undefinedValue() : writes.pop();
     if (last === undefined || held.size === 0) return undefinedValue();
     return this.#whenEnabled(component, commaList(...writes, last));

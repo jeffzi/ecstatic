@@ -22,6 +22,7 @@ import {
   createArrayLiteralExpression,
   createBinaryExpression,
   createCallExpression,
+  createComputedPropertyName,
   createConditionalExpression,
   createElementAccessExpression,
   createIdentifier,
@@ -40,14 +41,30 @@ import {
   createVoidExpression,
 } from "typescript/ast/factory";
 import {
+  isArrowFunction,
+  isClassExpression,
   isElementAccessExpression,
   isExpression,
   isExpressionStatement,
+  isFunctionExpression,
   isPropertyAccessExpression,
 } from "typescript/ast/is";
 
 import type { Field, ViewUse } from "../facts.js";
-import { outermostParens, skipParens } from "../syntax.js";
+import { outermostParens, skipErased, skipParens } from "../syntax.js";
+
+const DEFINED_LITERALS: ReadonlySet<SyntaxKind> = new Set([
+  SyntaxKind.NumericLiteral,
+  SyntaxKind.StringLiteral,
+  SyntaxKind.NoSubstitutionTemplateLiteral,
+  SyntaxKind.TemplateExpression,
+  SyntaxKind.TrueKeyword,
+  SyntaxKind.FalseKeyword,
+  SyntaxKind.ObjectLiteralExpression,
+  SyntaxKind.ArrayLiteralExpression,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.FunctionExpression,
+]);
 
 /** Visits a node of the body, returning what it becomes. */
 export type Visit = (node: Node) => Node;
@@ -180,6 +197,18 @@ export function arrayLiteral(elements: readonly Expression[]): Expression {
 }
 
 /**
+ * The key that gives an object literal an own property.
+ *
+ * @param name - The property's name.
+ * @returns `name`, as a string when it is no identifier, and as `["__proto__"]` for `__proto__`: any
+ *   other spelling of that key sets the literal's prototype and adds no property.
+ */
+function propertyKey(name: string): PropertyName {
+  if (name === "__proto__") return createComputedPropertyName(string(name));
+  return IDENTIFIER_NAME.test(name) ? createIdentifier(name) : string(name);
+}
+
+/**
  * An object literal printed on one line.
  *
  * @param entries - The name and value of each property, in order.
@@ -189,9 +218,7 @@ export function recordLiteral(
   entries: readonly (readonly [name: string, value: Expression])[],
 ): Expression {
   return createObjectLiteralExpression(
-    entries.map(([name, value]) =>
-      propertyAssignment(IDENTIFIER_NAME.test(name) ? createIdentifier(name) : string(name), value),
-    ),
+    entries.map(([name, value]) => propertyAssignment(propertyKey(name), value)),
     false,
   );
 }
@@ -278,6 +305,27 @@ export function commaList(...expressions: readonly [...Expression[], Expression]
  */
 export function assignTo(target: Expression, value: Expression): Expression {
   return binary(target, SyntaxKind.EqualsToken, value);
+}
+
+/**
+ * A value that keeps the name it has where it is written, wherever the lowering moves it. JavaScript
+ * names an anonymous function or class after the binding, assigned variable or property key it is
+ * the whole value of, so moving one renames it.
+ *
+ * @param value - The value moved.
+ * @param name - The name an anonymous function or class has where it is written: that of its
+ *   binding or key, or `""` where it is an argument or is assigned to a member.
+ * @returns `{ name: value }.name`, or `(0, value)` when `name` is empty, for an anonymous function
+ *   or class; any other value alone.
+ */
+export function keepName(value: Expression, name: string): Expression {
+  const inner = skipErased(value);
+  const anonymous =
+    isArrowFunction(inner) ||
+    ((isFunctionExpression(inner) || isClassExpression(inner)) && inner.name === undefined);
+  if (!anonymous) return value;
+  if (name === "") return commaList(numeric("0"), value);
+  return member(recordLiteral([[name, value]]), name);
 }
 
 /**
@@ -391,6 +439,22 @@ export function orUndefined(condition: Expression, whenTrue: Expression): Expres
 }
 
 /**
+ * An assignment that leaves its target as it is when the value is `undefined`.
+ *
+ * @param local - The variable that holds the value.
+ * @param assignment - The assignment.
+ * @returns `local !== void 0 && (assignment)`.
+ */
+export function unlessUndefined(local: string, assignment: Expression): Expression {
+  const defined = binary(
+    createIdentifier(local),
+    SyntaxKind.ExclamationEqualsEqualsToken,
+    undefinedValue(),
+  );
+  return binary(defined, SyntaxKind.AmpersandAmpersandToken, parenthesized(assignment));
+}
+
+/**
  * The `undefined` value, spelled so no binding named `undefined` can shadow it.
  *
  * @returns `void 0`.
@@ -419,6 +483,17 @@ export function keyword(
  */
 export function isValueUsed(node: Node): boolean {
   return !isExpressionStatement(outermostParens(node).parent);
+}
+
+/**
+ * Whether an expression's syntax alone shows that its value is not `undefined`. Its type cannot: a
+ * cast can hide `undefined`.
+ *
+ * @param node - The expression as written.
+ * @returns Whether it is a literal, under any parentheses and casts.
+ */
+export function isDefinedLiteral(node: Expression): boolean {
+  return DEFINED_LITERALS.has(skipErased(node).kind);
 }
 
 /**
