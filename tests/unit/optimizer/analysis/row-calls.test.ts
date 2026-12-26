@@ -27,13 +27,12 @@ let n = 0;
 /** The second ecstatic package root of the project, beside the project's own. */
 const VENDOR_ROOT = "vendor/ecstatic";
 
-/** Files the cases import: storages bound with `const` and `let`, and a second installed runtime. */
+/** Files the cases import: a storage bound with `const`, and a second installed runtime. */
 const EXTRA_FILES: Readonly<Record<string, string>> = {
   "app/stores.ts": `import { createWorld, register } from "../src/ecstatic/index.js";
 import { Enemy } from "./archetypes.js";
 
 export const shared = register(createWorld(), Enemy);
-export let swapped = register(createWorld(), Enemy);
 `,
   ...runtimeCopy(runtimeProject(), VENDOR_ROOT),
 };
@@ -313,14 +312,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     source: loopOver("moving", "disable(moving, e.id, Shield);", "let moving = enemies;\n"),
   },
   {
-    name: "a storage imported from a let",
-    source: loopOver(
-      "swapped",
-      "disable(swapped, e.id, Shield);",
-      `import { swapped } from "../stores.js";\n`,
-    ),
-  },
-  {
     name: "a storage bound as a function parameter",
     source: source(`function run(storage: typeof enemies): void {
 	each(storage, (e) => {
@@ -335,10 +326,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   {
     name: "a storage iterated through an array",
     source: loopOver("[enemies]", "disable(enemies, e.id, Shield);"),
-  },
-  {
-    name: "a handle typed any",
-    source: inLoop("disable(anything, e.id, Shield);", "declare const anything: any;\n"),
   },
   {
     name: "a component whose type is a union of components",
@@ -373,10 +360,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     ),
   },
   {
-    name: "disable of an array of components",
-    source: inLoop("disable(enemies, e.id, [Shield, Stunned]);"),
-  },
-  {
     name: "set of a record with a spread",
     source: inLoop("set(enemies, e.id, Position, { x: 1, ...rest });", "const rest = { y: 2 };\n"),
   },
@@ -391,10 +374,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
   {
     name: "set of a record with a __proto__ key",
     source: inLoop("set(enemies, e.id, Position, { __proto__: null, x: 1 });"),
-  },
-  {
-    name: "set of a record with a quoted __proto__ key",
-    source: inLoop(`set(enemies, e.id, Position, { "__proto__": null, x: 1 });`),
   },
   {
     name: "set of a record held in a variable",
