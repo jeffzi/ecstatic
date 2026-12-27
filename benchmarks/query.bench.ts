@@ -142,7 +142,7 @@ bench(
   warmedBench(
     () => makeQueryWorld(20),
     ({ world }) => {
-      query(world, POSITION_TARGET, (e) => {
+      query(world, [Position], (e) => {
         _sink += scale(e.Position.x);
       });
     },

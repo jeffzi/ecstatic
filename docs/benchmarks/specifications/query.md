@@ -318,18 +318,15 @@ hazard-bearing.
 **Operation:**
 
 ```text
-const POSITION_TARGET = [Position]   // module level
-
 function scale(x) {
     return x * 2
 }
 
-query(world, POSITION_TARGET, (e) => sink += scale(e.Position.x))
+query(world, [Position], (e) => sink += scale(e.Position.x))
 ```
 
 **Rationale:** The call to `scale` is what makes this body hazard-bearing. A call in the body could
 spawn past a storage's capacity and reallocate its columns, so code compiled from this pass cannot
 hold a column in a local across it. The world and the target are those of
-[across_20arch_const](#across_20arch_const), and the call is the only difference, so the pair shows
-what a hazard costs the pass. `scale` is a module-level function so the call stays a call in the
-source.
+[across_20arch](#across_20arch), and the call is the only difference, so the pair shows what a
+hazard costs the pass. `scale` is a module-level function so the call stays a call in the source.

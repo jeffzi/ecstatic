@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { analyze } from "../../src/plugin/optimizer/analysis/analyze.js";
 import { sourceFileName } from "../../src/plugin/optimizer/compiler.js";
@@ -14,7 +14,7 @@ import {
   type ReasonInfo,
   reasonInfo,
 } from "../../src/plugin/optimizer/diagnostics.js";
-import { RULES, type Rule } from "../../src/plugin/optimizer/emit/catalog.js";
+import type { Rule } from "../../src/plugin/optimizer/emit/catalog.js";
 import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
 import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
@@ -31,7 +31,6 @@ import {
 } from "../../src/plugin/optimizer/rewrite.js";
 import { openSession, type Session } from "../../src/plugin/optimizer/session.js";
 import { advanceCall } from "../benchmarks/fixtures.js";
-import { createProject, removeTempDirs } from "../unit/plugin/tsconfig-fixtures.js";
 import {
   CORPUS_FILES,
   CORPUS_ROOT,
@@ -40,14 +39,14 @@ import {
   fixturePath,
   GOLDEN_FILE,
   INPUT_FILE,
+  readFixtureFiles,
+  SAMPLE_FIXTURE,
 } from "./fixture-corpus.js";
+import { catalogGaps, readClaims } from "./rewrite-claims.js";
 
 const BENCHMARK_ROOT = realpathSync(fileURLToPath(new URL("../../benchmarks", import.meta.url)));
 
 const BAIL_CORPUS = "bail";
-
-/** The fixture whose comments the harness cases feed their parsers. */
-const SAMPLE_FIXTURE = "bail/sample";
 
 /** The command that rewrites every golden from the current output. */
 const UPDATE_COMMAND = "npx vitest run --project integration -u";
@@ -74,18 +73,6 @@ const EXPECT_COMMENT =
 
 const EXPECT_GRAMMAR = `${EXPECT_PREFIX} [warning ]<code> <ID> <column>[ \`<detail>\`]`;
 
-/** Starts a rewrite claim: a comment saying the fixture's rewrite applies the rule it names. */
-const CLAIM_PREFIX = "// rewrite-applies:";
-
-/**
- * A line that mentions a rewrite claim anywhere, near misses included, so a misspelled one, or one
- * that does not stand alone as a line comment, fails.
- */
-const CLAIM_MARKER = /rewrite[-_ ]?(?:apply|applies)\b/iu;
-
-/** The grammar of a rewrite claim: the name of one rule of the rewrite catalog. */
-const CLAIM_COMMENT = /^\/\/ rewrite-applies: ([a-z-]+)$/u;
-
 /** One diagnostic a fixture's expect-diagnostic comment calls for. */
 interface Expected {
   readonly file: string;
@@ -106,19 +93,6 @@ interface Found {
   readonly column: number;
   readonly code: number;
   readonly detail: string | undefined;
-}
-
-/** One rule a fixture's rewrite claim says its rewrite applies, with the file and line of the claim. */
-interface Claim {
-  readonly file: string;
-  readonly line: number;
-  readonly rule: Rule;
-}
-
-/** A claim of a fixture whose rewrite does not apply the rule the claim names. */
-interface ClaimGap {
-  readonly fixture: string;
-  readonly claim: Claim;
 }
 
 /** A directory, outside every fixture, in which one run over the corpus reported diagnostics. */
@@ -142,8 +116,6 @@ const REASONS_BY_CODE: ReadonlyMap<number, ReasonInfo> = new Map(
   ),
 );
 
-const RULE_NAMES: ReadonlySet<string> = new Set(RULES);
-
 /** Whether the text of `info` substitutes a bail's detail. */
 function hasDetail(info: ReasonInfo): boolean {
   return info.text.includes(DETAIL_PLACEHOLDER);
@@ -164,11 +136,6 @@ function detailOf(info: ReasonInfo | undefined, message: string): string | undef
   const end = message.lastIndexOf(after);
   if (start === -1 || end < start + before.length) return undefined;
   return message.slice(start + before.length, end);
-}
-
-/** Whether `name` names a rule of the rewrite catalog. */
-function isRule(name: string): name is Rule {
-  return RULE_NAMES.has(name);
 }
 
 /** The diagnostic `comment`, on 1-based `line` of `file` in `fixture`, calls for; throws naming the line when malformed. */
@@ -207,51 +174,9 @@ function fileExpectations(fixture: string, file: string, content: string): Expec
   });
 }
 
-/**
- * Reads every `.ts` file of `fixture`, held in `dir`, with `read`.
- *
- * @param fixture - The fixture whose files are read.
- * @param dir - The directory that holds the fixture's files.
- * @param read - Reads one file: the fixture, the file's name, and its text.
- * @returns What `read` gave, in file order.
- */
-function readFixtureFiles<T>(
-  fixture: string,
-  dir: string,
-  read: (fixture: string, file: string, content: string) => T[],
-): T[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
-    .map((entry) => entry.name)
-    .toSorted()
-    .flatMap((name) => read(fixture, name, readFileSync(join(dir, name), "utf8")));
-}
-
 /** Every diagnostic the `.ts` files of `fixture` call for, in file then line order. */
 function readExpectations(fixture: string): Expected[] {
   return readFixtureFiles(fixture, fixturePath(fixture, ""), fileExpectations);
-}
-
-/** Every rule the rewrite claims in `content`, the text of `file` in `fixture`, name, in line order. */
-function claimsIn(fixture: string, file: string, content: string): Claim[] {
-  return content.split("\n").flatMap((text, i) => {
-    const comment = text.trim();
-    if (!CLAIM_MARKER.test(comment)) return [];
-    const at = `fixture ${fixture}: ${file}:${i + 1}`;
-    const name = CLAIM_COMMENT.exec(comment)?.[1];
-    if (name === undefined) {
-      throw new Error(`${at}: ${JSON.stringify(comment)} does not read "${CLAIM_PREFIX} <rule>"`);
-    }
-    if (!isRule(name)) {
-      throw new Error(`${at}: ${name} names no rule of the rewrite catalog`);
-    }
-    return [{ file, line: i + 1, rule: name }];
-  });
-}
-
-/** Every rule the rewrite claims in the `.ts` files of `fixture`, held in `dir`, name, in file then line order. */
-function readClaims(fixture: string, dir = fixturePath(fixture, "")): Claim[] {
-  return readFixtureFiles(fixture, dir, claimsIn);
 }
 
 /** The message of a fixture whose output differs from its golden, naming the command that rewrites it. */
@@ -336,32 +261,6 @@ function strayDiagnostics(
       .filter((dir) => !fixtures.includes(dir))
       .map((dir) => ({ run, dir })),
   );
-}
-
-/**
- * Compares each fixture's rewrite claims with the rules its rewrite applied.
- *
- * @param claimed - The claims each fixture makes, keyed by fixture.
- * @param applied - The rules each fixture's rewrite applied, keyed by fixture.
- * @returns `gaps`, every claim whose fixture's rewrite does not apply its rule, in fixture then
- *   claim order; and `uncovered`, every catalog rule that no claim the rewrite bears out names.
- */
-function catalogGaps(
-  claimed: ReadonlyMap<string, readonly Claim[]>,
-  applied: ReadonlyMap<string, ReadonlySet<Rule>>,
-): { gaps: ClaimGap[]; uncovered: Rule[] } {
-  const covered = new Set<Rule>();
-  const gaps: ClaimGap[] = [];
-  for (const fixture of [...claimed.keys()].toSorted()) {
-    for (const claim of claimed.get(fixture) ?? []) {
-      if (applied.get(fixture)?.has(claim.rule) === true) {
-        covered.add(claim.rule);
-      } else {
-        gaps.push({ fixture, claim });
-      }
-    }
-  }
-  return { gaps, uncovered: RULES.filter((rule) => !covered.has(rule)) };
 }
 
 /** Rewrites every one of `files` in one view of `session`, recording each file's sites, plan, and applied rules. */
@@ -479,6 +378,16 @@ function helperCallLine(text: string): number {
     );
   }
   return lineOf(text, each);
+}
+
+/** The 1-based line on which the query call of the query/helper_call benchmark starts in `text`. */
+function queryHelperCallLine(text: string): number {
+  const name = text.indexOf('"query/helper_call"');
+  const query = name < 0 ? -1 : text.indexOf(" query(", name);
+  if (query < 0) {
+    throw new Error("query.bench.ts has no query call in a benchmark named query/helper_call");
+  }
+  return lineOf(text, query);
 }
 
 /**
@@ -667,6 +576,17 @@ describe("benchmarks", () => {
     const modes = run.planned
       .get(iterationFile)
       ?.rewrites.filter(({ pos }) => pos.line === line)
+      .map(({ mode }) => mode);
+
+    expect(modes).toStrictEqual(["realloc-safe"]);
+  });
+
+  it("compile the helper_call query call realloc-safe", () => {
+    const line = queryHelperCallLine(readFileSync(queryFile, "utf8"));
+
+    const modes = run.planned
+      .get(queryFile)
+      ?.rewrites.filter(({ op, pos }) => op === "query" && pos.line === line)
       .map(({ mode }) => mode);
 
     expect(modes).toStrictEqual(["realloc-safe"]);
@@ -866,92 +786,6 @@ describe("foundOf", () => {
       code: reasonInfo("SHAPE_UNRESOLVED").code,
       detail: undefined,
     });
-  });
-});
-
-describe("rewrite-applies comments", () => {
-  const [first, second] = RULES;
-
-  it("are read in line order, one rule each", () => {
-    const content = `export const banana = 1;\n${CLAIM_PREFIX} ${first}\n  ${CLAIM_PREFIX} ${second}\n`;
-
-    const claims = claimsIn(SAMPLE_FIXTURE, INPUT_FILE, content);
-
-    expect(claims).toStrictEqual([
-      { file: INPUT_FILE, line: 2, rule: first },
-      { file: INPUT_FILE, line: 3, rule: second },
-    ]);
-  });
-
-  it.each([
-    { name: "a name outside the catalog", comment: `${CLAIM_PREFIX} banana` },
-    { name: "two rules on one line", comment: `${CLAIM_PREFIX} ${first}, ${second}` },
-    { name: "no colon", comment: `// rewrite-applies ${first}` },
-    { name: "singular keyword", comment: `// rewrite-apply: ${first}` },
-    { name: "after code on its line", comment: `export const kiwi = 2; ${CLAIM_PREFIX} ${first}` },
-    { name: "in a block comment", comment: `/* rewrite-applies: ${first} */` },
-  ])("reject $name, naming the fixture and line", ({ comment }) => {
-    const content = `export const banana = 1;\n${comment}\n`;
-
-    expect(() => claimsIn(SAMPLE_FIXTURE, INPUT_FILE, content)).toThrow(
-      `fixture ${SAMPLE_FIXTURE}: ${INPUT_FILE}:2:`,
-    );
-  });
-});
-
-describe("readClaims", () => {
-  afterEach(removeTempDirs);
-
-  it("rejects a malformed claim in a companion file, naming that file and line", () => {
-    const dir = createProject({
-      [INPUT_FILE]: "export const banana = 1;\n",
-      "storage.ts": `export const kiwi = 2;\n${CLAIM_PREFIX} banana\n`,
-    });
-
-    expect(() => readClaims(SAMPLE_FIXTURE, dir)).toThrow(
-      `fixture ${SAMPLE_FIXTURE}: storage.ts:2:`,
-    );
-  });
-});
-
-describe("catalogGaps", () => {
-  const [firstRule, secondRule] = RULES;
-  const everyClaim = RULES.map((rule, i) => ({ file: INPUT_FILE, line: i + 1, rule }));
-  const first = { file: INPUT_FILE, line: 1, rule: firstRule };
-  const all: ReadonlySet<Rule> = new Set(RULES);
-
-  it.each([
-    {
-      name: "a claim its fixture's rewrite does not apply is a gap and covers nothing",
-      claimed: new Map([[SAMPLE_FIXTURE, [first]]]),
-      applied: new Map([[SAMPLE_FIXTURE, new Set([secondRule])]]),
-      expected: { gaps: [{ fixture: SAMPLE_FIXTURE, claim: first }], uncovered: [...RULES] },
-    },
-    {
-      name: "a rule applied only by another fixture's rewrite does not bear the claim out",
-      claimed: new Map([
-        [SAMPLE_FIXTURE, [first]],
-        ["each/banana", []],
-      ]),
-      applied: new Map([["each/banana", new Set([firstRule])]]),
-      expected: { gaps: [{ fixture: SAMPLE_FIXTURE, claim: first }], uncovered: [...RULES] },
-    },
-    {
-      name: "a rule no fixture claims is uncovered even when a rewrite applies it",
-      claimed: new Map([[SAMPLE_FIXTURE, everyClaim.slice(1)]]),
-      applied: new Map([[SAMPLE_FIXTURE, all]]),
-      expected: { gaps: [], uncovered: [firstRule] },
-    },
-    {
-      name: "every rule claimed and applied leaves no gap",
-      claimed: new Map([[SAMPLE_FIXTURE, everyClaim]]),
-      applied: new Map([[SAMPLE_FIXTURE, all]]),
-      expected: { gaps: [], uncovered: [] },
-    },
-  ])("$name", ({ claimed, applied, expected }) => {
-    const gaps = catalogGaps(claimed, applied);
-
-    expect(gaps).toStrictEqual(expected);
   });
 });
 
