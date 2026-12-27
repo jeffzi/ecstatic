@@ -205,12 +205,15 @@ describe("EmitFile", () => {
       expect(text).toContain(`${slot} ??= [Position]`);
     });
 
-    it("names the rule of an outer binding named like its storage index", async () => {
-      const source = `${QUERY_PRELUDE}const s = 2;
+    it.each([
+      { local: "its storage index", name: "s" },
+      { local: "the descriptor of a component it hoists", name: "PositionComponent" },
+    ])("names the rule of an outer binding named like $local", async ({ name }) => {
+      const source = `${QUERY_PRELUDE}const ${name} = 2;
 
 export function run(world: ReturnType<typeof createWorld>): void {
     query(world, [Position], (e) => {
-        e.Position.x *= s;
+        e.Position.x *= ${name};
     });
 }
 `;

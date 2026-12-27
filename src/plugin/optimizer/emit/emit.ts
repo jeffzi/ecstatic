@@ -68,7 +68,13 @@ import {
   string,
   type Visit,
 } from "./expressions.js";
-import { FilterPass, type RowFilter, type RowSelection, siteDeclarations } from "./filter.js";
+import {
+  FilterPass,
+  NO_FILTER,
+  type RowFilter,
+  type RowSelection,
+  siteDeclarations,
+} from "./filter.js";
 import { Lowering } from "./lowering.js";
 import { NameGenerator } from "./names.js";
 import { type Presence, ShapePresence, StoragePresence } from "./presence.js";
@@ -264,8 +270,8 @@ interface RowPass extends LoopCall {
   readonly storage: string;
   /** How the loop reads the components of its storage. */
   readonly presence: Presence;
-  /** The parts deciding which rows are visited; absent when every row is. */
-  readonly selection: RowSelection | undefined;
+  /** The parts deciding which rows are visited. */
+  readonly selection: RowSelection;
   /** The one-storage loop's inlining, whose row calls and spawn targets are rewritten. */
   readonly each: EachInlining | undefined;
 }
@@ -375,13 +381,13 @@ class Loop {
     const key = shapeKey(inlining.shape);
     const prologue = [
       constStatement([declaration(storage, storageArgument)]),
-      ...(filter?.temps() ?? []),
+      ...filter.temps(),
       createExpressionStatement(this.#shapeGuard(createIdentifier(storage), key)),
-      ...(filter?.guard(storage) ?? []),
+      ...filter.guard(storage),
     ];
-    if (filter?.skips === true) return createBlock(prologue, true);
-    const matcher = filter?.matcher(storage) ?? [];
-    this.#site = filter?.site;
+    if (filter.skips) return createBlock(prologue, true);
+    const matcher = filter.matcher(storage);
+    this.#site = filter.site;
     const presence = new ShapePresence(inlining.shape, storage);
     const counted = this.#rowPass({
       ...parts,
@@ -390,7 +396,7 @@ class Loop {
       selection: filter,
       each: inlining,
     });
-    return createBlock([...prologue, ...matcher, ...(filter?.gated(counted) ?? counted)], true);
+    return createBlock([...prologue, ...matcher, ...filter.gated(counted)], true);
   }
 
   /**
@@ -473,28 +479,30 @@ class Loop {
     const rewrites = { lowering, transplant, rowCalls, spawnTargets };
     const rowLoop = (rowTest: Expression | undefined): Statement =>
       transplant.labeled(rowsFromLast(n, i, this.#rowBody(callback, rewrites), rowTest));
-    const loops = selection?.loops(i, rowLoop) ?? [rowLoop(undefined)];
+    const loops = selection.loops(i, rowLoop);
+    // The hoists take names of their own, so they come before the names are compared.
+    const hoists = lowering.hoists();
     transplant.noteOuterReferences(call, callback, this.#names.bases);
     return [
       constStatement([declaration(n, member(createIdentifier(storage), "n"))]),
       createIfStatement(
         binary(createIdentifier(n), SyntaxKind.GreaterThanToken, numeric("0")),
-        createBlock([...lowering.hoists(), ...loops], true),
+        createBlock([...hoists, ...loops], true),
       ),
     ];
   }
 
   /**
-   * The parts the filter of an `each` adds, when it has one.
+   * The parts the filter argument of an `each` adds.
    *
    * @param inlining - The planned inlining.
-   * @returns The pass of a literal filter or of one resolved at runtime, or `undefined` for a call
-   *   without a filter argument.
+   * @returns The pass of a literal filter or of one resolved at runtime, or {@link NO_FILTER} for a
+   *   call without a filter argument.
    * @throws Error when an element of a literal filter, or a filter resolved at runtime, is not in
    *   the node table or is no expression.
    */
-  #filterPass({ filter, mode }: EachInlining): RowFilter | undefined {
-    if (filter === undefined) return undefined;
+  #filterPass({ filter, mode }: EachInlining): RowFilter {
+    if (filter === undefined) return NO_FILTER;
     const { namespace, debug } = this.#guard;
     const parts = {
       table: this.#table,

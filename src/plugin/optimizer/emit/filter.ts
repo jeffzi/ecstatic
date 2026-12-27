@@ -99,6 +99,17 @@ export interface RowFilter extends RowSelection {
   gated(counted: Statement[]): Statement[];
 }
 
+/** The pass of a loop without a filter, which adds nothing and visits every row. */
+export const NO_FILTER: RowFilter = {
+  skips: false,
+  site: undefined,
+  temps: () => [],
+  guard: () => [],
+  matcher: () => [],
+  loops: (_row, rowLoop) => [rowLoop(undefined)],
+  gated: (counted) => counted,
+};
+
 /**
  * The statement that fills a call-site slot on its first run.
  *
