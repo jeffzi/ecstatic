@@ -554,6 +554,11 @@ function movementSystem(world: World, dt: number) {
 }
 ```
 
+With the `ecstatic/vite` plugin, write the literal in the call instead. When the callback is inline
+and the literal names only module-level components, the plugin compiles the call: it hoists the
+filter and turns the pass into a direct loop. A call whose filter is held in a constant stays a
+runtime call. Calls built without the plugin, and calls it leaves alone, still need the constant.
+
 Both filter forms `query()` accepts, the bare component array and the `{all, any, none}` object, go
 through the same identity-keyed cache. Matched-row flags live on the matchers and update as entities
 spawn, enable, and disable, so a hoisted filter never goes stale between resolutions.

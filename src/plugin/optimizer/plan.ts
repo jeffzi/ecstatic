@@ -25,7 +25,6 @@ import {
   type Site,
   type SpawnTarget,
   type StmtContext,
-  type TargetForm,
   type ViewEscape,
 } from "./facts.js";
 import { type FoldedFilter, foldFilter, literalElements } from "./fold.js";
@@ -134,8 +133,9 @@ export interface EachInlining extends LoopInlining {
   readonly rowCalls?: readonly PlannedRowCall[];
 }
 
-/** The target of an inlined `query` call, whose type pins its components. */
+/** The target of an inlined `query` call: a hoistable literal whose type pins its components. */
 export interface PlannedTarget extends QueryTarget {
+  readonly form: "hoistable";
   readonly components: readonly QueryComponent[];
 }
 
@@ -160,17 +160,6 @@ export interface PlanResult {
   readonly bails: readonly Bail[];
   readonly rewrites: readonly Inlining[];
 }
-
-/**
- * Which `query` calls are rewritten: those whose target has a form set to `true`, and, when the body
- * has a hazard point, only if `realloc-safe` is `true` too. The others keep a silent runtime call.
- */
-const QUERY_REWRITES: { readonly [K in TargetForm | "realloc-safe"]: boolean } = {
-  hoistable: true,
-  kept: true,
-  "non-literal": true,
-  "realloc-safe": true,
-};
 
 const ESCAPE_USES: { readonly [K in Exclude<EscapeKind, "target">]: string } = {
   view: "the view as a value",
@@ -223,16 +212,14 @@ function loopMode(callback: Callback): Mode {
 }
 
 /**
- * Whether {@link QUERY_REWRITES} turns off the rewrite of a site.
+ * Whether a site's target keeps its call a runtime call. Only a hoistable literal is rewritten: over
+ * one storage on Node, a loop over any other target is no faster than the call it replaces.
  *
  * @param site - Site to check.
- * @param callback - The site's callback.
- * @returns `true` for a `query` whose target form, or whose loop's mode, is not rewritten.
+ * @returns `true` for a `query` whose target is no hoistable literal.
  */
-function queryKeepsCall({ target }: Site, callback: Callback): boolean {
-  if (target === undefined) return false;
-  const modeRewritten = loopMode(callback) === "hoisted" || QUERY_REWRITES["realloc-safe"];
-  return !QUERY_REWRITES[target.form] || !modeRewritten;
+function targetKeepsCall({ target }: Site): boolean {
+  return target !== undefined && target.form !== "hoistable";
 }
 
 /**
@@ -240,7 +227,7 @@ function queryKeepsCall({ target }: Site, callback: Callback): boolean {
  * recorded as having no rewrite, which leaves nothing to report on the call, statement context, the
  * callback of an iteration op, the first reason analysis recorded on the site, and the call form
  * having no rewrite: every op that does not iterate, `each` over an array literal, and a `query`
- * that {@link QUERY_REWRITES} turns off.
+ * whose target is no hoistable literal.
  *
  * @param site - Site to decide.
  * @returns The reason, or the callback of a `query`, or of an `each` over one storage, filtered or
@@ -255,7 +242,7 @@ function siteReason(site: Site): Reason | Callback {
   const callback = callbackVerdict(site.callback);
   if (typeof callback === "string") return callback;
   if (recorded !== undefined) return recorded;
-  if (site.arrayLiteral || queryKeepsCall(site, callback)) return "OP_NOT_REWRITTEN";
+  if (site.arrayLiteral || targetKeepsCall(site)) return "OP_NOT_REWRITTEN";
   return callback;
 }
 
@@ -274,19 +261,20 @@ function loopInlining(site: Site, callback: Callback): LoopInlining {
  * @param site - Eligible `query` site.
  * @param callback - The site's callback.
  * @returns The inlining over the storages the site's target matches.
- * @throws {Error} When the site's target has no resolved components: analysis records a reason on
- *   every `query` site whose target does not resolve, so an eligible one is an analysis bug.
+ * @throws {Error} When the site has no hoistable target with resolved components: analysis records a
+ *   reason on every `query` site whose target does not resolve, so an eligible one is an analysis
+ *   bug.
  */
 function queryInlining(site: Site, callback: Callback): QueryInlining {
   const { context, target } = site;
-  if (target?.components === undefined) {
+  if (target?.components === undefined || target.form !== "hoistable") {
     throw new Error("eligible query site has no resolved target");
   }
   return {
     op: "query",
     ...loopInlining(site, callback),
     context,
-    target: { ...target, components: target.components },
+    target: { ...target, form: target.form, components: target.components },
   };
 }
 

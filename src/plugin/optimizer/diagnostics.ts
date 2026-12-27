@@ -35,8 +35,8 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
     category: "strict",
     text: "the components of the storage or component list are not known statically",
     hint:
-      "Type the storage as `Storage<typeof X>` or `Storage<X>`, or give the component list a " +
-      "fixed tuple type, such as `[A, B] as const`.",
+      "Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component list in the " +
+      "call, as a literal of module-level components such as `[A, B]`.",
   },
   STORAGES_DYNAMIC: {
     code: 99_912,

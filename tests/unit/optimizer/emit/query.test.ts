@@ -232,15 +232,11 @@ export function scenario(): unknown {
 }
 `;
 
-/** A module whose one function queries `target`, which may name the function's own `local`. */
-function targetSource(target: string): string {
-  return `${QUERY_PRELUDE}export function run(world: ReturnType<typeof createWorld>): void {
-    const local = Position;
-    void local;
-    query(world, ${target}, () => {});
+/** A module whose one function queries a literal over a module-level component. */
+const LITERAL_TARGET_SOURCE = `${QUERY_PRELUDE}export function run(world: ReturnType<typeof createWorld>): void {
+    query(world, [Position], () => {});
 }
 `;
-}
 
 /**
  * A scenario over one storage of Position and Velocity queried through a cast that claims Velocity
@@ -309,18 +305,11 @@ describe("EmitFile", () => {
     );
 
     it("builds a hoistable literal once, in a file-level slot the first call fills", async () => {
-      const { text } = await project.rewrite(CASE_PRELUDE + targetSource("[Position]"));
+      const { text } = await project.rewrite(CASE_PRELUDE + LITERAL_TARGET_SOURCE);
 
       const slot = /^var (\w+);$/mu.exec(text)?.[1];
       expect(slot).toBeDefined();
       expect(text).toContain(`${slot} ??= [Position]`);
-    });
-
-    it("builds a literal over a local binding at each call", async () => {
-      const { text } = await project.rewrite(CASE_PRELUDE + targetSource("[local]"));
-
-      expect(text).toContain("[local]");
-      expect(text).not.toContain("??=");
     });
 
     describe("when the type of a component lies about its fields", () => {

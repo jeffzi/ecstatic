@@ -10,8 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Add the `ecstatic/vite` plugin, which compiles an eligible single-storage `each()` call with an
-  inline callback, and most entity operations on the current entity inside it, into direct column
-  access
+  inline callback, most entity operations on the current entity inside it, and a `query()` call
+  whose components are listed in the call as a literal of module-level components, into direct
+  column access
 
 ### Changed
 

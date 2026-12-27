@@ -2,8 +2,6 @@ import * as ecstatic_internal from "ecstatic/internal";
 var site;
 // rewrite-applies: mode-realloc-safe
 // rewrite-applies: query-target-hoisted
-// rewrite-applies: query-target-kept
-// rewrite-applies: query-target-value
 // rewrite-applies: component-guard
 // rewrite-applies: storage-presence
 import {
@@ -20,14 +18,16 @@ import {
 const Spot = component("KelpSpot", { x: 0 });
 const Leaf = component("KelpLeaf", { size: 0 });
 
-/** The target of the pass whose target is no literal. */
+/** The target of the pass whose target is no literal, so its call stays. */
 const LEAFY = [Spot, Leaf] as const;
 
 /**
- * Runs a pass per target form, a literal over module-level components, a literal over a local one, and a binding,
- * in bodies that compile realloc-safe. Leaf is required in one storage and optional in another, and the first pass
- * spawns past the capacity of both, which replaces their columns and the flags of the matcher; the rows it adds are
- * not visited by that pass, and every write lands in the columns growth put in place.
+ * Runs a pass per target form, a literal over module-level components, a literal over a local one,
+ * and a binding, in bodies with a hazard point: the first compiles realloc-safe, and the others keep
+ * their runtime call. Leaf is required in one storage and optional in another, and the first pass
+ * spawns past the capacity of both, which replaces their columns and the flags of the matcher; the
+ * rows it adds are not visited by that pass, and every write lands in the columns growth put in
+ * place.
  *
  * @returns What each pass visited, each original row's fields after every pass, and the row counts.
  */
@@ -83,63 +83,15 @@ export function scenario(): unknown {
   }
 
   const local = Leaf;
-  {
-      const resolved_1 = ecstatic_internal.resolveQueryTarget(world, [Spot, local]), storages_1 = resolved_1.storages, matchers_1 = resolved_1.matchers, debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
-      for (let s_1 = 0; s_1 < storages_1.length; s_1++) {
-          const storage_1 = storages_1[s_1], matcher_1 = matchers_1[s_1];
-          debug_1 && (ecstatic_internal.assertComponentShape(storage_1, "KelpSpot", "c8:KelpSpot{1:x=n}"), ecstatic_internal.assertComponentShape(storage_1, "KelpLeaf", "c8:KelpLeaf{4:size=n}"));
-          const n_2 = storage_1.n;
-          if (n_2 > 0) {
-              const KelpSpotComponent_1 = storage_1.componentByName.get("KelpSpot"), KelpLeafComponent_1 = storage_1.componentByName.get("KelpLeaf");
-              const KelpSpotBit_1 = storage_1.optionalBitLookup.get(KelpSpotComponent_1) ?? 0, KelpLeafBit_1 = storage_1.optionalBitLookup.get(KelpLeafComponent_1) ?? 0;
-              const KelpSpotRecord_1 = storage_1.KelpSpot, KelpLeafRecord_1 = storage_1.KelpLeaf;
-              let present_2, value_3, present_3, value_4;
-              if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
-                  for (let i_1 = n_2 - 1; i_1 >= 0; i_1--) {
-                      counts.kept += Number(((KelpSpotBit_1 === 0 || ((storage_1.mask[i_1] & KelpSpotBit_1) !== 0)) ? KelpSpotRecord_1.x : void 0)[i_1] > 0);
-                      (present_3 = (KelpLeafBit_1 === 0 || ((storage_1.mask[i_1] & KelpLeafBit_1) !== 0)), value_4 = (present_3 ? KelpLeafRecord_1.size : void 0)[i_1], value_4 = value_4 + (100), (present_3 ? KelpLeafRecord_1.size : void 0)[i_1] = value_4);
-                  }
-              }
-              else {
-                  for (let i_1 = n_2 - 1; i_1 >= 0; i_1--) {
-                      if (matcher_1.matched[i_1] !== 0) {
-                          counts.kept += Number(((KelpSpotBit_1 === 0 || ((storage_1.mask[i_1] & KelpSpotBit_1) !== 0)) ? KelpSpotRecord_1.x : void 0)[i_1] > 0);
-                          (present_2 = (KelpLeafBit_1 === 0 || ((storage_1.mask[i_1] & KelpLeafBit_1) !== 0)), value_3 = (present_2 ? KelpLeafRecord_1.size : void 0)[i_1], value_3 = value_3 + (100), (present_2 ? KelpLeafRecord_1.size : void 0)[i_1] = value_3);
-                      }
-                  }
-              }
-          }
-      }
-  }
+  query(world, [Spot, local], (e) => {
+    counts.kept += Number(e.KelpSpot.x > 0);
+    e.KelpLeaf.size += 100;
+  });
 
-  {
-      const resolved_2 = ecstatic_internal.resolveQueryTarget(world, LEAFY), storages_2 = resolved_2.storages, matchers_2 = resolved_2.matchers, debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
-      for (let s_2 = 0; s_2 < storages_2.length; s_2++) {
-          const storage_2 = storages_2[s_2], matcher_2 = matchers_2[s_2];
-          debug_2 && (ecstatic_internal.assertComponentShape(storage_2, "KelpSpot", "c8:KelpSpot{1:x=n}"), ecstatic_internal.assertComponentShape(storage_2, "KelpLeaf", "c8:KelpLeaf{4:size=n}"));
-          const n_3 = storage_2.n;
-          if (n_3 > 0) {
-              const KelpSpotComponent_2 = storage_2.componentByName.get("KelpSpot"), KelpLeafComponent_2 = storage_2.componentByName.get("KelpLeaf");
-              const KelpSpotBit_2 = storage_2.optionalBitLookup.get(KelpSpotComponent_2) ?? 0, KelpLeafBit_2 = storage_2.optionalBitLookup.get(KelpLeafComponent_2) ?? 0;
-              const KelpSpotRecord_2 = storage_2.KelpSpot, KelpLeafRecord_2 = storage_2.KelpLeaf;
-              let present_4, value_5, present_5, value_6;
-              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
-                  for (let i_2 = n_3 - 1; i_2 >= 0; i_2--) {
-                      counts.value += Number(((KelpSpotBit_2 === 0 || ((storage_2.mask[i_2] & KelpSpotBit_2) !== 0)) ? KelpSpotRecord_2.x : void 0)[i_2] > 0);
-                      (present_5 = (KelpLeafBit_2 === 0 || ((storage_2.mask[i_2] & KelpLeafBit_2) !== 0)), value_6 = (present_5 ? KelpLeafRecord_2.size : void 0)[i_2], value_6 = value_6 * (2), (present_5 ? KelpLeafRecord_2.size : void 0)[i_2] = value_6);
-                  }
-              }
-              else {
-                  for (let i_2 = n_3 - 1; i_2 >= 0; i_2--) {
-                      if (matcher_2.matched[i_2] !== 0) {
-                          counts.value += Number(((KelpSpotBit_2 === 0 || ((storage_2.mask[i_2] & KelpSpotBit_2) !== 0)) ? KelpSpotRecord_2.x : void 0)[i_2] > 0);
-                          (present_4 = (KelpLeafBit_2 === 0 || ((storage_2.mask[i_2] & KelpLeafBit_2) !== 0)), value_5 = (present_4 ? KelpLeafRecord_2.size : void 0)[i_2], value_5 = value_5 * (2), (present_4 ? KelpLeafRecord_2.size : void 0)[i_2] = value_5);
-                      }
-                  }
-              }
-          }
-      }
-  }
+  query(world, LEAFY, (e) => {
+    counts.value += Number(e.KelpSpot.x > 0);
+    e.KelpLeaf.size *= 2;
+  });
 
   return {
     grown,

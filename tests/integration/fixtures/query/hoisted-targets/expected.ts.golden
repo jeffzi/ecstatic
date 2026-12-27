@@ -2,8 +2,6 @@ import * as ecstatic_internal from "ecstatic/internal";
 var site;
 // rewrite-applies: mode-hoisted
 // rewrite-applies: query-target-hoisted
-// rewrite-applies: query-target-kept
-// rewrite-applies: query-target-value
 // rewrite-applies: component-guard
 // rewrite-applies: storage-presence
 import { archetype, component, createWorld, get, query, register, spawn } from "ecstatic";
@@ -11,13 +9,14 @@ import { archetype, component, createWorld, get, query, register, spawn } from "
 const Spot = component("ReefSpot", { x: 0, order: 0 });
 const Glow = component("ReefGlow", { power: 0 });
 
-/** The target of the pass whose target is no literal. */
+/** The target of the pass whose target is no literal, so its call stays. */
 const GLOWING = { all: [Spot, Glow] } as const;
 
 /**
  * Runs a pass per target form, a literal over module-level components, a literal over a local one,
- * and a binding, in bodies that compile hoisted. Glow is required in one storage, so its loop tests
- * no row, and optional in another, whose loop skips the rows that lack it.
+ * and a binding, in hazard-free bodies: the first compiles hoisted, and the others keep their
+ * runtime call. Glow is required in one storage, so its loop tests no row, and optional in another,
+ * whose loop skips the rows that lack it.
  *
  * @returns Each lit row's visit record and power, and the dark row's visit record, after every pass.
  */
@@ -66,69 +65,17 @@ export function scenario(): unknown {
   }
 
   const local = Glow;
-  {
-      const resolved_1 = ecstatic_internal.resolveQueryTarget(world, { all: [Spot, local] }), storages_1 = resolved_1.storages, matchers_1 = resolved_1.matchers, debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
-      for (let s_1 = 0; s_1 < storages_1.length; s_1++) {
-          const storage_1 = storages_1[s_1], matcher_1 = matchers_1[s_1];
-          debug_1 && (ecstatic_internal.assertComponentShape(storage_1, "ReefSpot", "c8:ReefSpot{5:order=n,1:x=n}"), ecstatic_internal.assertComponentShape(storage_1, "ReefGlow", "c8:ReefGlow{5:power=n}"));
-          const n_1 = storage_1.n;
-          if (n_1 > 0) {
-              const ReefSpotComponent_1 = storage_1.componentByName.get("ReefSpot"), ReefGlowComponent_1 = storage_1.componentByName.get("ReefGlow");
-              const ReefSpotBit_1 = storage_1.optionalBitLookup.get(ReefSpotComponent_1) ?? 0, ReefGlowBit_1 = storage_1.optionalBitLookup.get(ReefGlowComponent_1) ?? 0;
-              const ReefSpotRecord_1 = storage_1.ReefSpot, ReefGlowRecord_1 = storage_1.ReefGlow;
-              const orderColumn_1 = ReefSpotRecord_1.order, powerColumn_1 = ReefGlowRecord_1.power, mask_1 = storage_1.mask;
-              if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
-                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
-                      step += 1;
-                      ((ReefSpotBit_1 === 0 || ((mask_1[i_1] & ReefSpotBit_1) !== 0)) ? orderColumn_1 : void 0)[i_1] = ((ReefSpotBit_1 === 0 || ((mask_1[i_1] & ReefSpotBit_1) !== 0)) ? orderColumn_1 : void 0)[i_1] * 10 + step;
-                      ((ReefGlowBit_1 === 0 || ((mask_1[i_1] & ReefGlowBit_1) !== 0)) ? powerColumn_1 : void 0)[i_1] *= 2;
-                  }
-              }
-              else {
-                  const matched_1 = matcher_1.matched;
-                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
-                      if (matched_1[i_1] !== 0) {
-                          step += 1;
-                          ((ReefSpotBit_1 === 0 || ((mask_1[i_1] & ReefSpotBit_1) !== 0)) ? orderColumn_1 : void 0)[i_1] = ((ReefSpotBit_1 === 0 || ((mask_1[i_1] & ReefSpotBit_1) !== 0)) ? orderColumn_1 : void 0)[i_1] * 10 + step;
-                          ((ReefGlowBit_1 === 0 || ((mask_1[i_1] & ReefGlowBit_1) !== 0)) ? powerColumn_1 : void 0)[i_1] *= 2;
-                      }
-                  }
-              }
-          }
-      }
-  }
+  query(world, { all: [Spot, local] }, (e) => {
+    step += 1;
+    e.ReefSpot.order = e.ReefSpot.order * 10 + step;
+    e.ReefGlow.power *= 2;
+  });
 
-  {
-      const resolved_2 = ecstatic_internal.resolveQueryTarget(world, GLOWING), storages_2 = resolved_2.storages, matchers_2 = resolved_2.matchers, debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
-      for (let s_2 = 0; s_2 < storages_2.length; s_2++) {
-          const storage_2 = storages_2[s_2], matcher_2 = matchers_2[s_2];
-          debug_2 && (ecstatic_internal.assertComponentShape(storage_2, "ReefSpot", "c8:ReefSpot{5:order=n,1:x=n}"), ecstatic_internal.assertComponentShape(storage_2, "ReefGlow", "c8:ReefGlow{5:power=n}"));
-          const n_2 = storage_2.n;
-          if (n_2 > 0) {
-              const ReefSpotComponent_2 = storage_2.componentByName.get("ReefSpot"), ReefGlowComponent_2 = storage_2.componentByName.get("ReefGlow");
-              const ReefSpotBit_2 = storage_2.optionalBitLookup.get(ReefSpotComponent_2) ?? 0, ReefGlowBit_2 = storage_2.optionalBitLookup.get(ReefGlowComponent_2) ?? 0;
-              const ReefSpotRecord_2 = storage_2.ReefSpot, ReefGlowRecord_2 = storage_2.ReefGlow;
-              const orderColumn_2 = ReefSpotRecord_2.order, powerColumn_2 = ReefGlowRecord_2.power, mask_2 = storage_2.mask;
-              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
-                  for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-                      step += 1;
-                      ((ReefSpotBit_2 === 0 || ((mask_2[i_2] & ReefSpotBit_2) !== 0)) ? orderColumn_2 : void 0)[i_2] = ((ReefSpotBit_2 === 0 || ((mask_2[i_2] & ReefSpotBit_2) !== 0)) ? orderColumn_2 : void 0)[i_2] * 10 + step;
-                      ((ReefGlowBit_2 === 0 || ((mask_2[i_2] & ReefGlowBit_2) !== 0)) ? powerColumn_2 : void 0)[i_2] -= 1;
-                  }
-              }
-              else {
-                  const matched_2 = matcher_2.matched;
-                  for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
-                      if (matched_2[i_2] !== 0) {
-                          step += 1;
-                          ((ReefSpotBit_2 === 0 || ((mask_2[i_2] & ReefSpotBit_2) !== 0)) ? orderColumn_2 : void 0)[i_2] = ((ReefSpotBit_2 === 0 || ((mask_2[i_2] & ReefSpotBit_2) !== 0)) ? orderColumn_2 : void 0)[i_2] * 10 + step;
-                          ((ReefGlowBit_2 === 0 || ((mask_2[i_2] & ReefGlowBit_2) !== 0)) ? powerColumn_2 : void 0)[i_2] -= 1;
-                      }
-                  }
-              }
-          }
-      }
-  }
+  query(world, GLOWING, (e) => {
+    step += 1;
+    e.ReefSpot.order = e.ReefSpot.order * 10 + step;
+    e.ReefGlow.power -= 1;
+  });
 
   return {
     lit: lit.map((id) => [get(world, id, Spot.order), get(world, id, Glow.power)]),

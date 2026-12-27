@@ -1,7 +1,5 @@
 // rewrite-applies: mode-hoisted
 // rewrite-applies: query-target-hoisted
-// rewrite-applies: query-target-kept
-// rewrite-applies: query-target-value
 // rewrite-applies: component-guard
 // rewrite-applies: storage-presence
 import { archetype, component, createWorld, get, query, register, spawn } from "ecstatic";
@@ -9,13 +7,14 @@ import { archetype, component, createWorld, get, query, register, spawn } from "
 const Spot = component("ReefSpot", { x: 0, order: 0 });
 const Glow = component("ReefGlow", { power: 0 });
 
-/** The target of the pass whose target is no literal. */
+/** The target of the pass whose target is no literal, so its call stays. */
 const GLOWING = { all: [Spot, Glow] } as const;
 
 /**
  * Runs a pass per target form, a literal over module-level components, a literal over a local one,
- * and a binding, in bodies that compile hoisted. Glow is required in one storage, so its loop tests
- * no row, and optional in another, whose loop skips the rows that lack it.
+ * and a binding, in hazard-free bodies: the first compiles hoisted, and the others keep their
+ * runtime call. Glow is required in one storage, so its loop tests no row, and optional in another,
+ * whose loop skips the rows that lack it.
  *
  * @returns Each lit row's visit record and power, and the dark row's visit record, after every pass.
  */

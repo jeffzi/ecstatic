@@ -135,6 +135,36 @@ describe("plan", () => {
     });
   });
 
+  describe("when a query site's target is no hoistable literal", () => {
+    it.each(["kept", "non-literal"] as const)(
+      "keeps the runtime call of a %s target silently",
+      (form) => {
+        const site: Site = { ...queryAt(3, 40, viewCallback()), target: { ...TARGET, form } };
+
+        const result = plan([site]);
+
+        expect(result).toStrictEqual({
+          bails: [bailAt(3, 40, "OP_NOT_REWRITTEN", "query")],
+          rewrites: [],
+        });
+      },
+    );
+
+    it("plans an inlining for an each that holds the call", () => {
+      const inner: Site = {
+        ...queryAt(2, 30, viewCallback()),
+        target: { ...TARGET, form: "non-literal" },
+      };
+
+      const result = plan([eachAt(1, 10, viewCallback(), inner)]);
+
+      expect(result).toStrictEqual({
+        bails: [bailAt(2, 30, "OP_NOT_REWRITTEN", "query")],
+        rewrites: [inliningOver(SHAPE, 1, 10)],
+      });
+    });
+  });
+
   describe("when a query site cannot be inlined", () => {
     /** `site` whose analysis left the target's components unresolved. */
     const unresolved = (site: Site): Site => ({

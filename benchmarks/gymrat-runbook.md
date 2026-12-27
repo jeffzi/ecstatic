@@ -59,12 +59,13 @@ regular expression over case ids, so all 67 gate a `keep`. The primary metric is
 of them (gymrat's default).
 
 `task bench` compiles the suite to JavaScript under `.bench/plain/`, then runs repset on it;
-`task bench-optimized` does the same under `.bench/optimized/`, with every `each()` call the
-optimizer can rewrite turned into a row loop. repset's parent process measures nothing itself. It
-starts one process per benchmark, one at a time, so heap shape, JIT state, and GC pressure from one
-benchmark never reach the next. Measured in a shared process, `iteration/post_churn_throughput`
-reads around 240 µs; alone, around 9 µs. Every number the session records depends on that isolation,
-so every optimization lives in `src/` and the harness stays as it is.
+`task bench-optimized` does the same under `.bench/optimized/`, with every `each()` and `query()`
+call the optimizer can rewrite turned into row loops. repset's parent process measures nothing
+itself. It starts one process per benchmark, one at a time, so heap shape, JIT state, and GC
+pressure from one benchmark never reach the next. Measured in a shared process,
+`iteration/post_churn_throughput` reads around 240 µs; alone, around 9 µs. Every number the session
+records depends on that isolation, so every optimization lives in `src/` and the harness stays as it
+is.
 
 Bare `"ecstatic"` imports in the compiled suite resolve through the package's `exports` map to
 `dist/`, so the suite measures compiled output. gymrat builds before every measurement; a hand-run

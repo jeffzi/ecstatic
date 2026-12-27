@@ -71,10 +71,12 @@ the runtime `each()` by accident. A TypeScript error, any other optimizer diagno
 file that cannot be written also fails it. The compile then exits 1 with the cause on stderr, and no
 repset run starts.
 
-Other calls can stay runtime calls without an error. `spawn` always does, and so does a `get` or
-`set` outside an `each()` callback. Inside one, a `get` that takes the storage stays a runtime call
-too, so `in-loop/get_required` and `in-loop/get_optional` time the runtime `get` within a rewritten
-loop.
+Other calls can stay runtime calls without an error. A `query()` is compiled only when its target is
+a literal over module-level components, so the `query/*_const`, `query/*_local` and
+`query/helper_call` benchmarks time the runtime `query()`. `spawn` always stays a runtime call, and
+so does a `get` or `set` outside an `each()` callback. Inside one, a `get` that takes the storage
+stays a runtime call too, so `in-loop/get_required` and `in-loop/get_optional` time the runtime
+`get` within a rewritten loop.
 
 Both compiles write each file at its path from the repository root, inside the package and outside
 `node_modules`. That keeps the compiled `import "ecstatic"` resolving to `dist/`. No timed process

@@ -3,10 +3,10 @@
  * resolves which storages the target matches and with which matcher, and each storage runs the row
  * loops of `eachStorageMatched` (`src/ecstatic/entity/each.ts`).
  *
- * The runtime caches a resolution by the identity of the target, so a literal whose value never
- * changes is built once, in a slot of its call site: an uninitialized file-level `var` the call site
- * fills with `??=`, which a call that runs before its module's body fills too. Its elements are
- * then evaluated where the call evaluates them.
+ * The runtime caches a resolution by the identity of the target, so the target, a literal whose
+ * value never changes, is built once, in a slot of its call site: an uninitialized file-level `var`
+ * the call site fills with `??=`, which a call that runs before its module's body fills too. Its
+ * elements are then evaluated where the call evaluates them.
  */
 
 import { type Expression, NodeFlags, type Statement, SyntaxKind } from "typescript/ast";
@@ -19,7 +19,7 @@ import {
   createVariableDeclarationList,
 } from "typescript/ast/factory";
 
-import { componentKey, type TargetForm, type ViewUse } from "../facts.js";
+import { componentKey, type ViewUse } from "../facts.js";
 import type { QueryInlining } from "../plan.js";
 import type { Rule } from "./catalog.js";
 import {
@@ -49,13 +49,6 @@ const QUERY_LOCALS = {
   ...MATCHER_LOCALS,
 } as const;
 
-/** The rule of each way a call writes its target. */
-const TARGET_RULES: Readonly<Record<TargetForm, Rule>> = {
-  hoistable: "query-target-hoisted",
-  kept: "query-target-kept",
-  "non-literal": "query-target-value",
-};
-
 /** What a {@link QueryPass} is built from, and where it records its names and rules. */
 export interface QueryParts {
   readonly inlining: QueryInlining;
@@ -74,8 +67,8 @@ export interface QueryParts {
 /** The statements an inlined query wraps around the row loops of one storage. */
 export class QueryPass implements RowSelection {
   readonly locals: readonly string[] = Object.values(QUERY_LOCALS);
-  /** The file-level slot holding the call's target; undefined when each call evaluates it. */
-  readonly site: string | undefined;
+  /** The file-level slot holding the call's target. */
+  readonly site: string;
   readonly #parts: QueryParts;
   /** The checks of the touched components against the storage, run under `DEBUG`. */
   readonly #checks: readonly Expression[];
@@ -90,12 +83,11 @@ export class QueryPass implements RowSelection {
    */
   constructor(parts: QueryParts) {
     this.#parts = parts;
-    const { inlining, names, applied } = parts;
-    applied.add(TARGET_RULES[inlining.target.form]);
+    const { names, applied } = parts;
+    applied.add("query-target-hoisted");
     this.#checks = this.#componentChecks();
     if (this.#checks.length > 0) applied.add("component-guard");
-    const hoistable = inlining.target.form === "hoistable";
-    this.site = hoistable ? names.unique(QUERY_LOCALS.site) : undefined;
+    this.site = names.unique(QUERY_LOCALS.site);
     this.#debug = names.unique(QUERY_LOCALS.debug);
     this.#storages = names.unique(QUERY_LOCALS.storages);
     this.#matchers = names.unique(QUERY_LOCALS.matchers);
@@ -107,17 +99,14 @@ export class QueryPass implements RowSelection {
    * whether the runtime's `DEBUG` holds, when a check reads it.
    *
    * @param world - The call's world argument, evaluated once, before the target.
-   * @param target - The call's target argument, evaluated once, or once per file run for a
-   *   hoistable literal.
+   * @param target - The call's target argument, evaluated once per file run.
    * @returns The statements.
    */
   resolve(world: Expression, target: Expression): Statement[] {
     const { names, namespace, debug } = this.#parts;
     const resolved = names.unique(QUERY_LOCALS.resolved);
-    const value =
-      this.site === undefined
-        ? target
-        : binary(createIdentifier(this.site), SyntaxKind.QuestionQuestionEqualsToken, target);
+    const slot = createIdentifier(this.site);
+    const value = binary(slot, SyntaxKind.QuestionQuestionEqualsToken, target);
     const read = (key: string): Expression => member(createIdentifier(resolved), key);
     const declarations = [
       declaration(resolved, namespaceCall(namespace, "resolveQueryTarget", [world, value])),

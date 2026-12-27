@@ -33,10 +33,6 @@ export const RULES = [
   // Resolves a literal query target built once per file run, in the call site's slot, so every call
   // after the first finds the resolution the runtime cached for it.
   "query-target-hoisted",
-  // Resolves a literal query target built on every call, as it reads a binding that can change.
-  "query-target-kept",
-  // Resolves a query target that is no literal, whose value the call evaluates.
-  "query-target-value",
   // Checks under DEBUG that each component the callback of a query touches has, in each storage
   // holding it, the fields its type claims.
   "component-guard",
