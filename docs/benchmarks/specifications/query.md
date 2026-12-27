@@ -14,6 +14,12 @@ or filter object that `query()` takes after the world. It comes in three forms:
 - A **local** target (`_local`) is an array literal in the call that names a component bound inside
   the function.
 
+Unless they say otherwise, the rationales below describe the plain suite, where every call is a
+runtime `query()`. In the optimized suite, the calls with an inline target are compiled to loops
+that resolve the target once per world and read columns without a view. The constant and local forms
+stay runtime calls there, so a gap between an inline benchmark and its `_const` or `_local` twin
+compares compiled code with the runtime.
+
 Every query benchmark runs against a bare world. Its only storages are the ones the query visits,
 each `Position` plus a filler component of its own, and they share N entities evenly. Every pass
 therefore visits N rows, however many storages it crosses.
@@ -92,10 +98,10 @@ its own (p = 0.014 over ten paired processes). Node and Chromium read no differe
 query(world, [Position], (e) => sink += e.Position.x)
 ```
 
-**Rationale:** The inline array is the shortest way to write the call. Each call builds a new array,
-so the runtime finds nothing in its cache and resolves the target again. With one storage that costs
-least, and the row loop makes up most of the call. This is the group's baseline for an inline
-target: the larger worlds add storages to it, never rows.
+**Rationale:** The inline array is the shortest way to write the call. In the plain suite, each call
+builds a new array, so the runtime finds nothing in its cache and resolves the target again. With
+one storage that costs least, and the row loop makes up most of the call. This is the group's
+baseline for an inline target: the larger worlds add storages to it, never rows.
 
 ---
 
@@ -159,8 +165,8 @@ query(world, [Position], (e) => sink += e.Position.x)
 
 **Rationale:** The most storages and the fewest rows in each, so resolving the target and entering
 the storages take their largest share of the call. [across_20arch_const](#across_20arch_const) is
-the same pass with its resolution cached, so the gap between the two is what the inline target
-costs.
+the same pass with its resolution cached. In the plain suite, the gap between the two is what the
+inline target costs.
 
 ---
 
@@ -182,9 +188,9 @@ query(world, POSITION_TARGET, (e) => sink += e.Position.x)
 ```
 
 **Rationale:** A target kept in a module-level constant is the form the
-[cookbook](../../cookbook.md#hoisting-query-filters) recommends. Every call passes the same array,
-so every call after the first finds its resolution in the cache. What is left is the cache lookup,
-one storage to enter, and the row loop.
+[cookbook](../../cookbook.md#hoisting-query-filters) recommends for a call the plugin does not
+compile. Every call passes the same array, so every call after the first finds its resolution in the
+cache. What is left is the cache lookup, one storage to enter, and the row loop.
 
 ---
 
