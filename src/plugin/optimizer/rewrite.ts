@@ -1,6 +1,6 @@
 /**
- * Rewrites one module: analyzes it, plans its sites, and turns every planned `each` call into a loop,
- * isolating each failure to the site or file it struck.
+ * Rewrites one module: analyzes it, plans its sites, and turns every planned `each` and `query`
+ * call into a loop, isolating each failure to the site or file it struck.
  */
 import type { SourceFile } from "typescript/ast";
 
@@ -11,7 +11,7 @@ import { debugPath } from "./emit/debug.js";
 import { createEmitFile, type EmitFile } from "./emit/emit.js";
 import type { PrintedFile } from "./emit/print.js";
 import type { NodeID, Site, ViewUse } from "./facts.js";
-import { type Bail, type EachInlining, type Inlining, plan, thrownMessage } from "./plan.js";
+import { type Bail, type Inlining, plan, thrownMessage } from "./plan.js";
 import type { ProjectView, Session } from "./session.js";
 
 /** One module after analysis, plan, and emit. */
@@ -35,7 +35,7 @@ export interface RewriteSeams {
   /** Analyzes a file; {@link analyze} when absent. */
   readonly analyze?: typeof analyze;
   /** Emits one planned rewrite into the file; `file.inline` when absent. */
-  readonly inline?: (file: EmitFile, inlining: EachInlining, uses: readonly ViewUse[]) => void;
+  readonly inline?: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => void;
 }
 
 /** Rewrites the modules of one project, sharing one package root cache across them. */
@@ -100,7 +100,7 @@ interface Emitted {
  * @param uses - The view uses of the rewrite's callback.
  * @throws Whatever {@link EmitFile.inline} throws.
  */
-function inlineInto(file: EmitFile, inlining: EachInlining, uses: readonly ViewUse[]): void {
+function inlineInto(file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]): void {
   file.inline(inlining, uses);
 }
 
@@ -139,9 +139,7 @@ async function rewriteModule(
     };
   }
   const { bails, rewrites } = plan(analysis.sites);
-  // No emitter writes the loop of a planned `query`, which keeps its runtime call unreported.
-  const eachRewrites = rewrites.filter((inlining) => inlining.op === "each");
-  const { inlined, failed } = await emitRewrites(context, source, analysis, eachRewrites);
+  const { inlined, failed } = await emitRewrites(context, source, analysis, rewrites);
   const consulted = declarationFiles(analysis.sites);
   if (inlined !== undefined) consulted.push(inlined.debug);
   return {
@@ -168,7 +166,7 @@ async function emitRewrites(
   context: RewriteContext,
   source: SourceFile,
   analysis: FileAnalysis,
-  rewrites: readonly EachInlining[],
+  rewrites: readonly Inlining[],
 ): Promise<Emitted> {
   const [first] = rewrites;
   if (first === undefined) return { inlined: undefined, failed: [] };

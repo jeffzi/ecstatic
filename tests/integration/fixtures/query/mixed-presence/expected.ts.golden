@@ -1,0 +1,112 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1;
+// rewrite-applies: storage-presence
+// rewrite-applies: optional-chain-read
+// rewrite-applies: destructure-optional-slot
+import { archetype, component, createWorld, disable, query, register, spawn } from "ecstatic";
+
+const Spot = component("TideSpot", { x: 0 });
+const Shell = component("TideShell", { hp: 0, shut: false });
+const Wet = component("TideWet");
+
+/** The constructor name of `error`, or its type when it is no `Error`. */
+function nameOf(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error;
+}
+
+/**
+ * Reads a component and a tag that are required in one storage, optional in a second, and absent from a third,
+ * then disables an optional component in the callback, after which reading its field throws.
+ *
+ * @returns What each row gave, row by row, for each pass.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const shelled = register(world, archetype([Spot, Shell]));
+  const either = register(world, archetype([Spot], [Shell, Wet]));
+  const bare = register(world, archetype([Spot, Wet]));
+  spawn(shelled, { TideSpot: { x: 1 }, TideShell: { hp: 10, shut: true } });
+  spawn(either, { TideSpot: { x: 2 }, TideShell: { hp: 20 } });
+  spawn(either, { TideSpot: { x: 3 }, TideWet: true });
+  spawn(bare, { TideSpot: { x: 4 } });
+  const seen: unknown[] = [];
+  const cracked: unknown[] = [];
+
+  {
+      const resolved = ecstatic_internal.resolveQueryTarget(world, site ??= { all: [Spot], any: [Shell, Wet] }), storages = resolved.storages, matchers = resolved.matchers, debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+      for (let s = 0; s < storages.length; s++) {
+          const storage = storages[s], matcher = matchers[s];
+          debug && (ecstatic_internal.assertComponentShape(storage, "TideSpot", "c8:TideSpot{1:x=n}"), ecstatic_internal.assertComponentShape(storage, "TideShell", "c9:TideShell{2:hp=n,4:shut=b}"), ecstatic_internal.assertComponentShape(storage, "TideWet", "c7:TideWet{}"));
+          const n = storage.n;
+          if (n > 0) {
+              const TideShellComponent = storage.componentByName.get("TideShell"), TideWetComponent = storage.componentByName.get("TideWet"), TideSpotComponent = storage.componentByName.get("TideSpot");
+              const TideSpotBit = storage.optionalBitLookup.get(TideSpotComponent) ?? 0, TideShellBit = storage.optionalBitLookup.get(TideShellComponent) ?? 0, TideWetBit = storage.optionalBitLookup.get(TideWetComponent) ?? 0;
+              const TideSpotRecord = storage.TideSpot, TideShellRecord = (TideShellComponent !== void 0 ? storage.TideShell : void 0);
+              if (matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0) {
+                  for (let i = n - 1; i >= 0; i--) {
+                      seen.push(((TideSpotBit === 0 || ((storage.mask[i] & TideSpotBit) !== 0)) ? TideSpotRecord.x : void 0)[i], ((TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0)) ? TideShellRecord.hp[i] : void 0), ((TideWetBit === 0 ? TideWetComponent !== void 0 : ((storage.mask[i] & TideWetBit) !== 0)) ? true : void 0), (!(TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0))));
+                      if ((!(TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0))))
+                          continue;
+                      const {} = ((TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0)) ? 0 : void 0), hp = TideShellRecord.hp[i], shut = (TideShellRecord.shut[i] !== 0);
+                      seen.push(hp, shut);
+                  }
+              }
+              else {
+                  for (let i = n - 1; i >= 0; i--) {
+                      if (matcher.matched[i] !== 0) {
+                          seen.push(((TideSpotBit === 0 || ((storage.mask[i] & TideSpotBit) !== 0)) ? TideSpotRecord.x : void 0)[i], ((TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0)) ? TideShellRecord.hp[i] : void 0), ((TideWetBit === 0 ? TideWetComponent !== void 0 : ((storage.mask[i] & TideWetBit) !== 0)) ? true : void 0), (!(TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0))));
+                          if ((!(TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0))))
+                              continue;
+                          const {} = ((TideShellBit === 0 ? TideShellComponent !== void 0 : ((storage.mask[i] & TideShellBit) !== 0)) ? 0 : void 0), hp = TideShellRecord.hp[i], shut = (TideShellRecord.shut[i] !== 0);
+                          seen.push(hp, shut);
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  {
+      const resolved_1 = ecstatic_internal.resolveQueryTarget(world, site_1 ??= [Shell]), storages_1 = resolved_1.storages, matchers_1 = resolved_1.matchers, debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+      for (let s_1 = 0; s_1 < storages_1.length; s_1++) {
+          const storage_1 = storages_1[s_1], matcher_1 = matchers_1[s_1];
+          debug_1 && ecstatic_internal.assertComponentShape(storage_1, "TideShell", "c9:TideShell{2:hp=n,4:shut=b}");
+          const n_1 = storage_1.n;
+          if (n_1 > 0) {
+              const TideShellComponent_1 = storage_1.componentByName.get("TideShell");
+              const TideShellBit_1 = storage_1.optionalBitLookup.get(TideShellComponent_1) ?? 0;
+              const TideShellRecord_1 = storage_1.TideShell;
+              if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
+                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                      cracked.push(((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.hp : void 0)[i_1]);
+                      if (((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.hp : void 0)[i_1] === 20)
+                          disable(world, storage_1.entities[i_1], Shell);
+                      try {
+                          cracked.push((((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.shut : void 0)[i_1] !== 0));
+                      }
+                      catch (error) {
+                          cracked.push(nameOf(error));
+                      }
+                  }
+              }
+              else {
+                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                      if (matcher_1.matched[i_1] !== 0) {
+                          cracked.push(((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.hp : void 0)[i_1]);
+                          if (((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.hp : void 0)[i_1] === 20)
+                              disable(world, storage_1.entities[i_1], Shell);
+                          try {
+                              cracked.push((((TideShellBit_1 === 0 || ((storage_1.mask[i_1] & TideShellBit_1) !== 0)) ? TideShellRecord_1.shut : void 0)[i_1] !== 0));
+                          }
+                          catch (error) {
+                              cracked.push(nameOf(error));
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return { seen, cracked };
+}

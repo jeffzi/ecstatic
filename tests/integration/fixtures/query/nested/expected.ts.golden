@@ -1,0 +1,100 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1;
+import { archetype, component, createWorld, each, get, query, register, spawn } from "ecstatic";
+
+const Spot = component("CoveSpot", { x: 0 });
+const Boat = component("CoveBoat", { load: 0 });
+const Crew = component("CoveCrew", { size: 0 });
+
+/**
+ * Nests a query in a query, an each in a query, and a query in an each: the inner call compiles into a loop that
+ * reads and writes the outer view, and the outer call keeps its runtime call.
+ *
+ * @returns Each boat's load after every pass.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const boats = register(world, archetype([Spot, Boat]));
+  const crews = register(world, archetype([Spot, Crew]));
+  const ids = [
+    spawn(boats, { CoveSpot: { x: 1 }, CoveBoat: { load: 1 } }),
+    spawn(boats, { CoveSpot: { x: 2 }, CoveBoat: { load: 2 } }),
+  ];
+  spawn(crews, { CoveCrew: { size: 3 } });
+  spawn(crews, { CoveCrew: { size: 4 } });
+
+  query(world, [Boat], (boat) => {
+    {
+        const resolved = ecstatic_internal.resolveQueryTarget(world, site ??= [Crew]), storages = resolved.storages, matchers = resolved.matchers, debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+        for (let s = 0; s < storages.length; s++) {
+            const storage = storages[s], matcher = matchers[s];
+            debug && ecstatic_internal.assertComponentShape(storage, "CoveCrew", "c8:CoveCrew{4:size=n}");
+            const n = storage.n;
+            if (n > 0) {
+                const CoveCrewComponent = storage.componentByName.get("CoveCrew");
+                const CoveCrewBit = storage.optionalBitLookup.get(CoveCrewComponent) ?? 0;
+                const CoveCrewRecord = storage.CoveCrew;
+                const sizeColumn = CoveCrewRecord.size, mask = storage.mask;
+                if (matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0) {
+                    for (let i = n - 1; i >= 0; i--) {
+                        boat.CoveBoat.load += ((CoveCrewBit === 0 || ((mask[i] & CoveCrewBit) !== 0)) ? sizeColumn : void 0)[i];
+                    }
+                }
+                else {
+                    const matched = matcher.matched;
+                    for (let i = n - 1; i >= 0; i--) {
+                        if (matched[i] !== 0) {
+                            boat.CoveBoat.load += ((CoveCrewBit === 0 || ((mask[i] & CoveCrewBit) !== 0)) ? sizeColumn : void 0)[i];
+                        }
+                    }
+                }
+            }
+        }
+    }
+  });
+  query(world, [Boat], (boat) => {
+    {
+        const storage_1 = crews;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:CoveSpot{1:x=n}c8:CoveCrew{4:size=n}|");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const CoveCrewRecord_1 = storage_1.CoveCrew;
+            const sizeColumn_1 = CoveCrewRecord_1.size;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                boat.CoveBoat.load *= sizeColumn_1[i_1];
+            }
+        }
+    }
+  });
+  each(boats, (boat) => {
+    {
+        const resolved_1 = ecstatic_internal.resolveQueryTarget(world, site_1 ??= [Crew]), storages_1 = resolved_1.storages, matchers_1 = resolved_1.matchers, debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+        for (let s_1 = 0; s_1 < storages_1.length; s_1++) {
+            const storage_2 = storages_1[s_1], matcher_1 = matchers_1[s_1];
+            debug_1 && ecstatic_internal.assertComponentShape(storage_2, "CoveCrew", "c8:CoveCrew{4:size=n}");
+            const n_2 = storage_2.n;
+            if (n_2 > 0) {
+                const CoveCrewComponent_1 = storage_2.componentByName.get("CoveCrew");
+                const CoveCrewBit_1 = storage_2.optionalBitLookup.get(CoveCrewComponent_1) ?? 0;
+                const CoveCrewRecord_2 = storage_2.CoveCrew;
+                const sizeColumn_2 = CoveCrewRecord_2.size, mask_1 = storage_2.mask;
+                if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
+                    for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                        boat.CoveBoat.load -= ((CoveCrewBit_1 === 0 || ((mask_1[i_2] & CoveCrewBit_1) !== 0)) ? sizeColumn_2 : void 0)[i_2];
+                    }
+                }
+                else {
+                    const matched_1 = matcher_1.matched;
+                    for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                        if (matched_1[i_2] !== 0) {
+                            boat.CoveBoat.load -= ((CoveCrewBit_1 === 0 || ((mask_1[i_2] & CoveCrewBit_1) !== 0)) ? sizeColumn_2 : void 0)[i_2];
+                        }
+                    }
+                }
+            }
+        }
+    }
+  });
+
+  return ids.map((id) => get(boats, id, Boat.load));
+}

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { resolveFilter } from "../../src/ecstatic/filter.js";
 import {
+  alive,
   archetype,
+  component,
   components,
   createWorld,
   despawn,
@@ -15,6 +17,8 @@ import {
   query,
   register,
   spawn,
+  spawnMany,
+  type World,
 } from "../../src/ecstatic/index.js";
 import { resolveQueryTarget } from "../../src/ecstatic/query.js";
 
@@ -23,6 +27,34 @@ const { QueryVelocity: Velocity } = components({ QueryVelocity: { vx: 0, vy: 0 }
 const { QueryHealth: Health } = components({ QueryHealth: { hp: 100 } });
 const { QueryStunned: Stunned } = components({ QueryStunned: {} });
 const { QueryOnFire: OnFire } = components({ QueryOnFire: {} });
+const { QueryLamp: Lamp } = components({ QueryLamp: { lit: false, watts: 0 } });
+
+/** The constructor name of what `act` throws, or `"returned"` when it returns. */
+function outcomeOf(act: () => void): string {
+  try {
+    act();
+  } catch (error) {
+    return error instanceof Error ? error.constructor.name : typeof error;
+  }
+  return "returned";
+}
+
+/**
+ * A world whose rows hold Health in three ways: required in the first storage, optional in the second,
+ * enabled on its first row alone, and absent from the third. Every row matches
+ * `{ all: [Position], any: [Health, OnFire] }`.
+ */
+function mixedHealth() {
+  const world = createWorld();
+  const required = register(world, archetype([Position, Health]));
+  const optional = register(world, archetype([Position], [Health, OnFire]));
+  const absent = register(world, archetype([Position, OnFire]));
+  const held = spawn(required, { QueryPosition: { x: 1 }, QueryHealth: { hp: 10 } });
+  const enabled = spawn(optional, { QueryPosition: { x: 2 }, QueryHealth: { hp: 20 } });
+  spawn(optional, { QueryPosition: { x: 3 }, QueryOnFire: true });
+  spawn(absent, { QueryPosition: { x: 4 } });
+  return { world, required, optional, held, enabled };
+}
 
 describe("query — shorthand (component array)", () => {
   it("visits entities in archetypes containing all requested components", () => {
@@ -410,6 +442,349 @@ describe("query — safety and callbacks", () => {
   });
 });
 
+describe("query — visiting order", () => {
+  it.each<{ name: string; visit: (world: World, visited: number[]) => void }>([
+    {
+      name: "a literal over module-level components",
+      visit: (world, visited) => {
+        query(world, { all: [Position, Stunned] }, (e) => {
+          visited.push(e.id);
+        });
+      },
+    },
+    {
+      name: "a literal over a local component",
+      visit: (world, visited) => {
+        const local = Stunned;
+        query(world, [Position, local], (e) => {
+          visited.push(e.id);
+        });
+      },
+    },
+    {
+      name: "a target held in a binding",
+      visit: (world, visited) => {
+        const target = { all: [Position, Stunned] } as const;
+        query(world, target, (e) => {
+          visited.push(e.id);
+        });
+      },
+    },
+  ])(
+    "visits each storage in registration order and its matching rows from the last, for $name",
+    ({ visit }) => {
+      const world = createWorld();
+      const tagged = register(world, archetype([Position], [Stunned]));
+      register(world, archetype([Position, Stunned, Health]));
+      const always = register(world, archetype([Position, Stunned]));
+      const first = spawn(tagged, { QueryStunned: true });
+      spawn(tagged);
+      const third = spawn(tagged, { QueryStunned: true });
+      const fourth = spawn(always);
+      const fifth = spawn(always);
+      const visited: number[] = [];
+
+      visit(world, visited);
+
+      expect(visited).toStrictEqual([third, first, fifth, fourth]);
+    },
+  );
+
+  it("visits the rows the callback adds to a storage it has not reached", () => {
+    const world = createWorld();
+    const near = register(world, archetype([Position]));
+    const far = register(world, archetype([Position, Velocity]));
+    const start: number = spawn(near);
+    const visited: number[] = [];
+    const added: number[] = [];
+
+    query(world, [Position], (e) => {
+      visited.push(e.id);
+      if (e.id === start) added.push(spawn(far));
+    });
+
+    expect(added).toHaveLength(1);
+    expect(visited).toStrictEqual([start, ...added]);
+  });
+
+  it("does not visit a storage the callback registers in the current pass", () => {
+    const world = createWorld();
+    const start = spawn(register(world, archetype([Position])));
+    const added: number[] = [];
+    const passes: number[][] = [];
+
+    for (const pass of [0, 1]) {
+      const visited: number[] = [];
+      query(world, [Position], (e) => {
+        visited.push(e.id);
+        if (pass === 0) added.push(spawn(register(world, archetype([Position, Velocity]))));
+      });
+      passes.push(visited);
+    }
+
+    expect(added).toHaveLength(1);
+    expect(passes).toStrictEqual([[start], [start, ...added]]);
+  });
+});
+
+describe("query — evaluating the arguments", () => {
+  it("evaluates the world, then the target, once each before any row", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    spawn(storage);
+    spawn(storage);
+    const trace: string[] = [];
+    const pick = <T>(label: string, value: T): T => {
+      trace.push(label);
+      return value;
+    };
+
+    query(pick("world", world), pick("target", [Position] as const), () => {
+      trace.push("row");
+    });
+
+    expect(trace).toStrictEqual(["world", "target", "row", "row"]);
+  });
+
+  it("errors on a target whose type hides that it is empty", () => {
+    const world = createWorld();
+    const hidden = [] as unknown as readonly [typeof Position];
+
+    expect(() => {
+      query(world, hidden, () => {});
+    }).toThrow("query requires at least one component");
+  });
+
+  it("reads the components of a literal over a parameter on every call", () => {
+    const world = createWorld();
+    const moving = spawn(register(world, archetype([Velocity])));
+    const placed = spawn(register(world, archetype([Position])));
+    const visit = (wanted: typeof Position): number[] => {
+      const visited: number[] = [];
+      query(world, [wanted], (e) => {
+        visited.push(e.id);
+      });
+      return visited;
+    };
+
+    const visits = [visit(Position), visit(Velocity as unknown as typeof Position)];
+
+    expect(visits).toStrictEqual([[placed], [moving]]);
+  });
+
+  it("sees a storage registered between two calls of one call site", () => {
+    const world = createWorld();
+    const before = spawn(register(world, archetype([Position])));
+    const visit = (): number[] => {
+      const visited: number[] = [];
+      query(world, [Position], (e) => {
+        visited.push(e.id);
+      });
+      return visited;
+    };
+
+    const first = visit();
+    const after = spawn(register(world, archetype([Position, Velocity])));
+    const second = visit();
+
+    expect(first).toStrictEqual([before]);
+    expect(second).toStrictEqual([before, after]);
+  });
+});
+
+describe("query — leaving the callback", () => {
+  it("ends only the current row on return", () => {
+    const { world } = mixedHealth();
+    let sum = 0;
+
+    query(world, [Position], (e) => {
+      for (let step = 0; step < 2; step++) {
+        if (e.QueryPosition.x === 1 || e.QueryPosition.x === 3) return;
+      }
+      sum = sum * 10 + e.QueryPosition.x;
+    });
+
+    expect(sum).toBe(24);
+  });
+
+  it("leaves the whole pass on throw", () => {
+    const { world } = mixedHealth();
+    let sum = 0;
+
+    expect(() => {
+      query(world, [Position], (e) => {
+        sum = sum * 10 + e.QueryPosition.x;
+        if (e.QueryPosition.x === 3) throw new RangeError("banana");
+      });
+    }).toThrow("banana");
+    expect(sum).toBe(13);
+  });
+});
+
+describe("query — structural changes in the callback", () => {
+  it("writes to the current row after the callback grows its storage", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position], [Health]));
+    const first = spawn(storage, { QueryPosition: { x: 1 }, QueryHealth: { hp: 1 } });
+    const second = spawn(storage, { QueryPosition: { x: 2 }, QueryHealth: { hp: 2 } });
+    const visited: number[] = [];
+
+    query(world, [Position, Health], (e) => {
+      visited.push(e.id);
+      if (e.QueryPosition.x === 2) spawnMany(storage, 100, { QueryHealth: { hp: 5 } });
+      e.QueryPosition.x += 10;
+      e.QueryHealth.hp += 10;
+    });
+
+    expect(visited).toStrictEqual([second, first]);
+    expect([first, second].map((id) => get(storage, id, Position.x))).toStrictEqual([11, 12]);
+    expect([first, second].map((id) => get(storage, id, Health.hp))).toStrictEqual([11, 12]);
+    expect(storage.n).toBe(102);
+  });
+
+  it("visits every row once when the callback despawns the current entity", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const ids = [1, 2, 3].map((x) => spawn(storage, { QueryPosition: { x } }));
+    const visited: number[] = [];
+
+    query(world, [Position], (e) => {
+      visited.push(e.QueryPosition.x);
+      if (e.QueryPosition.x !== 1) despawn(world, e.id);
+    });
+
+    expect(visited).toStrictEqual([3, 2, 1]);
+    expect(ids.map((id) => alive(world, id))).toStrictEqual([true, false, false]);
+  });
+});
+
+describe("query — a component required, optional, or absent by storage", () => {
+  it("tests as present only on the rows that hold it", () => {
+    const { world } = mixedHealth();
+    let present = 0;
+    let missing = 0;
+
+    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
+      if (e.QueryHealth === undefined) missing = missing * 10 + e.QueryPosition.x;
+      else present = present * 10 + e.QueryPosition.x;
+    });
+
+    expect({ present, missing }).toStrictEqual({ present: 12, missing: 34 });
+  });
+
+  it("reads undefined through an optional chain on the rows that lack it", () => {
+    const { world } = mixedHealth();
+    const seen: unknown[] = [];
+
+    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
+      seen.push([e.QueryPosition.x, e.QueryHealth?.hp]);
+    });
+
+    expect(seen).toStrictEqual([
+      [1, 10],
+      [3, undefined],
+      [2, 20],
+      [4, undefined],
+    ]);
+  });
+
+  it("reads and writes its fields behind a presence test", () => {
+    const { world, required, optional, held, enabled } = mixedHealth();
+
+    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
+      if (e.QueryHealth !== undefined) e.QueryHealth.hp = e.QueryHealth.hp * 2 + e.QueryPosition.x;
+    });
+
+    expect(get(required, held, Health.hp)).toBe(21);
+    expect(get(optional, enabled, Health.hp)).toBe(42);
+  });
+
+  it("binds its fields when the slot is destructured behind a presence test", () => {
+    const { world } = mixedHealth();
+    let total = 0;
+
+    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
+      if (e.QueryHealth === undefined) return;
+      const { hp } = e.QueryHealth;
+      total = total * 100 + hp;
+    });
+
+    expect(total).toBe(1020);
+  });
+
+  it("throws a TypeError on a field read once the callback disabled the component", () => {
+    const world = createWorld();
+    const required = register(world, archetype([Health]));
+    const optional = register(world, archetype([Position], [Health]));
+    spawn(required, { QueryHealth: { hp: 1 } });
+    spawn(optional, { QueryHealth: { hp: 2 } });
+    const reads: unknown[] = [];
+
+    const outcome = outcomeOf(() => {
+      query(world, [Health], (e) => {
+        reads.push(e.QueryHealth.hp);
+        if (e.QueryHealth.hp === 2) disable(optional, e.id, Health);
+        reads.push(e.QueryHealth.hp);
+      });
+    });
+
+    expect({ outcome, reads }).toStrictEqual({ outcome: "TypeError", reads: [1, 1, 2] });
+  });
+});
+
+describe("query — tags and booleans", () => {
+  it("reads a tag as true where present and undefined elsewhere", () => {
+    const { world } = mixedHealth();
+    const seen: unknown[] = [];
+
+    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
+      seen.push([e.QueryPosition.x, e.QueryOnFire]);
+    });
+
+    expect(seen).toStrictEqual([
+      [1, undefined],
+      [3, true],
+      [2, undefined],
+      [4, true],
+    ]);
+  });
+
+  it("reads and writes a boolean field as a boolean, required or optional", () => {
+    const world = createWorld();
+    const required = register(world, archetype([Lamp]));
+    const optional = register(world, archetype([Position], [Lamp]));
+    const ids = [
+      spawn(required, { QueryLamp: { lit: true } }),
+      spawn(optional, { QueryLamp: { lit: false } }),
+    ];
+    const seen: unknown[] = [];
+
+    query(world, [Lamp], (e) => {
+      seen.push(e.QueryLamp.lit);
+      e.QueryLamp.lit = !e.QueryLamp.lit;
+    });
+
+    expect(seen).toStrictEqual([true, false]);
+    expect(ids.map((id) => get(world, id, Lamp.lit))).toStrictEqual([false, true]);
+  });
+});
+
+describe("query — an any component named like a storage field", () => {
+  it("reads as absent", () => {
+    const Count = component("n", { x: 0 });
+    const Mask = component("mask");
+    const world = createWorld();
+    spawn(register(world, archetype([Position], [Stunned])), { QueryStunned: true });
+    const seen: unknown[] = [];
+
+    query(world, { all: [Position], any: [Stunned, Count, Mask] }, (e) => {
+      seen.push(e.n === undefined, e.n?.x, e.mask);
+    });
+
+    expect(seen).toStrictEqual([true, undefined, undefined]);
+  });
+});
+
 describe("query — nested iteration", () => {
   it("query-in-query cross-archetype visit accounting is correct", () => {
     const world = createWorld();
@@ -446,6 +821,20 @@ describe("query — nested iteration", () => {
     });
 
     expect(pairs).toStrictEqual([[m1, t1]]);
+  });
+
+  it("reads and writes the outer view inside a nested query", () => {
+    const { world, required, optional, held, enabled } = mixedHealth();
+
+    query(world, [Health], (outer) => {
+      query(world, [OnFire], () => {
+        outer.QueryHealth.hp += 1;
+      });
+    });
+
+    // Two rows are on fire.
+    expect(get(required, held, Health.hp)).toBe(12);
+    expect(get(optional, enabled, Health.hp)).toBe(22);
   });
 });
 

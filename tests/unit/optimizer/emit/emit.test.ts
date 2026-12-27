@@ -6,16 +6,15 @@ import { declarationCounts, ROW_LOOP } from "../printed.js";
 import { closeProject, projectPath, SPAWN_TIMEOUT_MS, writeProject } from "../project.js";
 import {
   CASE_PRELUDE,
+  eachRewrites,
   EmitProject,
   everyMode,
   everyRun,
   filterOutcome,
   MODE_SOURCE,
   MODES,
-  type PlannedCase,
   RUN_TIMEOUT_MS,
   rewriteAt,
-  writeCycle,
 } from "./emit-project.js";
 
 /** The shape guard of a loop, capturing the shape key it checks the storage against. */
@@ -158,29 +157,6 @@ const CYCLE_RUNTIME_FILTER_ENTRY_SOURCE = cycleGuardedSource(true);
 /** The module path, relative to `app/`, of `planned`'s case file as written, which runs on the runtime. */
 function runtimeModule(planned: { readonly rel: string }): string {
   return `./${planned.rel.slice("app/".length, -".ts".length)}.js`;
-}
-
-/**
- * Plans and emits the cycle whose entry module is `entry`, writes it and its emitted rewrite as the
- * project directories `${dir}-runtime` and `${dir}-rewritten`, and runs both with the checks on and
- * stripped.
- *
- * @param dir - The prefix of the two directories' names.
- * @param entry - The entry module's text.
- * @returns The planned case, the emitted text, and each setting's result keyed by `runtime` and
- *   `rewritten`.
- */
-async function runCycle(
-  dir: string,
-  entry: string,
-): Promise<{ planned: PlannedCase; text: string; checked: unknown; stripped: unknown }> {
-  const planned = await project.planned(entry);
-  const { text } = await project.emit(planned);
-  const modules = {
-    runtime: writeCycle(project.root, `${dir}-runtime`, entry),
-    rewritten: writeCycle(project.root, `${dir}-rewritten`, text),
-  };
-  return { planned, text, ...(await project.runSettings(modules)) };
 }
 
 /** Two `each` calls over Mover storages and one over a Statue storage, in a strict-mode file. */
@@ -536,7 +512,7 @@ describe("EmitFile", () => {
       ])(
         "runs $name as the runtime call does, with checks on and stripped",
         async ({ dir, entry, filter, expected }) => {
-          const { planned, checked, stripped } = await runCycle(dir, entry);
+          const { planned, checked, stripped } = await project.runCycle(dir, entry);
 
           expect({
             filter: filterOutcome(rewriteAt(planned, 0)),
@@ -559,7 +535,10 @@ describe("EmitFile", () => {
         async ({ op, call, expected }) => {
           const source = cycleSpawnSource(call);
 
-          const { planned, text, checked, stripped } = await runCycle(`cycle-${op}`, source);
+          const { planned, text, checked, stripped } = await project.runCycle(
+            `cycle-${op}`,
+            source,
+          );
 
           expect({
             mode: rewriteAt(planned, 0).mode,
@@ -752,7 +731,9 @@ export function scenario(): unknown {
 
         const { text } = await project.emit(planned);
 
-        expect(guards(text)).toStrictEqual(planned.rewrites.map(({ shape }) => shapeKey(shape)));
+        expect(guards(text)).toStrictEqual(
+          eachRewrites(planned).map(({ shape }) => shapeKey(shape)),
+        );
         expect(new Set(guards(text)).size).toBe(2);
       });
     });

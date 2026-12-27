@@ -57,6 +57,9 @@ const SHAPE_LABEL = "shape guard";
 /** What problems call the guard on `assertFilterMember`. */
 const FILTER_LABEL = "filter-element guard";
 
+/** What problems call the guard on `assertComponentShape`. */
+const COMPONENT_LABEL = "component-shape guard";
+
 /** What problems call the guard on `throwNotEnabled`. */
 const NOT_ENABLED_LABEL = "not-enabled guard";
 
@@ -74,6 +77,9 @@ export const NO_SHAPE_GUARDS = nothingToCheck(SHAPE_LABEL);
 /** The problem reported when no module holds a filter-element guard, so that the check cannot pass vacuously. */
 export const NO_FILTER_GUARDS = nothingToCheck(FILTER_LABEL);
 
+/** The problem reported when no module holds a component-shape guard, so that the check cannot pass vacuously. */
+export const NO_COMPONENT_GUARDS = nothingToCheck(COMPONENT_LABEL);
+
 /** A guard the emitter writes under the debug gate. */
 interface GuardKind {
   /** The export of {@link INTERNAL_ENTRY} the guard calls. */
@@ -87,6 +93,7 @@ const GUARD_KINDS: ReadonlyMap<string, GuardKind> = new Map(
   [
     { name: "assertShape", label: SHAPE_LABEL },
     { name: "assertFilterMember", label: FILTER_LABEL },
+    { name: "assertComponentShape", label: COMPONENT_LABEL },
     { name: "throwNotEnabled", label: NOT_ENABLED_LABEL },
     { name: "isStorageComponent", label: STORAGE_COMPONENT_LABEL },
   ].map((kind) => [kind.name, kind]),
@@ -126,7 +133,7 @@ interface Scope {
   readonly outer: Scope | undefined;
   readonly names: ReadonlySet<string>;
   /**
-   * The initializer of each `const` a block declares alone, by name. The file's top level gives none:
+   * The initializer of each `const` a block declares as an identifier, by name. The file's top level gives none:
    * a circular import can run a guard before the top-level `const` that gates it is initialized.
    */
   readonly consts: ReadonlyMap<string, Expression>;
@@ -146,12 +153,11 @@ function enter(scope: Scope | undefined, node: Node): Scope | undefined {
   return names.size === 0 ? scope : { outer: scope, names, consts: blockConsts(node) };
 }
 
-/** The initializer of each `const` that `node` declares alone, by name, when `node` is a block. */
+/** The initializer of each `const` that `node` declares as an identifier, by name, when `node` is a block. */
 function blockConsts(node: Node): Map<string, Expression> {
   const consts = new Map<string, Expression>();
   for (const statement of isBlock(node) ? node.statements : []) {
-    const found = soleConst(statement);
-    if (found !== undefined) consts.set(found.name, found.initializer);
+    for (const { name, initializer } of declaredConsts(statement)) consts.set(name, initializer);
   }
   return consts;
 }
@@ -240,18 +246,21 @@ function blockBindings(node: Node, names: Set<string>): void {
   }
 }
 
-/** The name and initializer of `statement` when it is a `const` declaring one identifier with an initializer. */
-function soleConst(statement: Statement): { name: string; initializer: Expression } | undefined {
-  if (!isVariableStatement(statement)) return undefined;
+/** A `const` that names one identifier, and what it is initialized to. */
+interface DeclaredConst {
+  readonly name: string;
+  readonly initializer: Expression;
+}
+
+/** Each identifier `statement` declares as a `const` with an initializer, leaving out destructuring patterns. */
+function declaredConsts(statement: Statement): DeclaredConst[] {
+  if (!isVariableStatement(statement)) return [];
   const list = statement.declarationList;
-  const [declaration, ...rest] = list.declarations;
   const scoping: NodeFlags = list.flags & NodeFlags.BlockScoped;
-  if (scoping !== NodeFlags.Const) return undefined;
-  if (declaration === undefined || rest.length > 0 || !isIdentifier(declaration.name)) {
-    return undefined;
-  }
-  const { initializer } = declaration;
-  return initializer === undefined ? undefined : { name: declaration.name.text, initializer };
+  if (scoping !== NodeFlags.Const) return [];
+  return list.declarations.flatMap(({ name, initializer }) =>
+    isIdentifier(name) && initializer !== undefined ? [{ name: name.text, initializer }] : [],
+  );
 }
 
 /** The named bindings of `statement` when it is a value import of {@link INTERNAL_ENTRY}. */
@@ -516,7 +525,7 @@ function fileProblems(
  *   under `src/` are left out.
  * @param runtime - The initializer of `DEBUG` in `src/ecstatic/debug.ts`.
  * @returns The problems in file name order, then one for each guard that no module left in holds,
- *   in this order: shape, filter-element, not-enabled and storage-component guard.
+ *   in this order: shape, filter-element, component-shape, not-enabled and storage-component guard.
  */
 export function unstrippedProblems(
   outputs: ReadonlyMap<string, SourceFile>,
@@ -546,8 +555,8 @@ export function unstrippedProblems(
  */
 export function runtimeDebug(file: SourceFile): Expression {
   for (const statement of file.statements) {
-    const declared = soleConst(statement);
-    if (declared?.name === "DEBUG") return declared.initializer;
+    const debug = declaredConsts(statement).find(({ name }) => name === "DEBUG");
+    if (debug !== undefined) return debug.initializer;
   }
   throw new Error(`${file.fileName} declares no top-level const DEBUG with an initializer`);
 }

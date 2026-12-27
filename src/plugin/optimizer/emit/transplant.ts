@@ -68,7 +68,7 @@ import {
 import { visitNode } from "typescript/ast/visitor";
 
 import { type NodeTable, tableNode } from "../nodes.js";
-import type { EachInlining } from "../plan.js";
+import type { Inlining } from "../plan.js";
 import { boundNames } from "../syntax.js";
 import { bodyRule, inDeadZone, inOwnCode, isCodeBoundary, outerReferences } from "./body-rules.js";
 import type { Rule } from "./catalog.js";
@@ -118,7 +118,7 @@ export interface TransplantParts {
   /** The node table of the file, which maps the inlining's node IDs. */
   readonly table: NodeTable;
   /** The inlining whose callback is transplanted. */
-  readonly inlining: EachInlining;
+  readonly inlining: Inlining;
   /** The inlined call. */
   readonly call: CallExpression;
   /** The body of the call's callback. */

@@ -276,31 +276,9 @@ export class RuntimeFilterPass implements RowFilter {
   }
 
   /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call, for
-   * the filtered loop alone.
-   *
-   * @returns The statement, or none in realloc-safe mode.
-   * @throws Error when {@link RuntimeFilterPass.matcher} has not run.
-   */
-  hoists(): Statement[] {
-    this.#requireMatcher();
-    return this.#slot.hoists(this.#parts.mode, this.#parts.names);
-  }
-
-  /**
-   * The test a row of the filtered loop must pass to be visited.
-   *
-   * @param row - The name of the row index.
-   * @returns `matched[i] !== 0`, through the matcher in realloc-safe mode.
-   * @throws Error when {@link RuntimeFilterPass.matcher} has not run.
-   */
-  rowTest(row: string): Expression {
-    return rowFlagTest(this.#requireMatcher(), this.#slot.matched, row);
-  }
-
-  /**
    * The branch between the unfiltered and the filtered row loop, which hoists the filtered loop's
-   * statements into the branch.
+   * statements into the branch. In hoisted mode the filtered loop alone reads the matcher's row
+   * flags into a local once per call; in realloc-safe mode it reads them through the matcher.
    *
    * @param row - The name of the row index.
    * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
@@ -311,8 +289,10 @@ export class RuntimeFilterPass implements RowFilter {
    */
   loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[] {
     const unfiltered = rowLoop(undefined);
-    const filtered = [...this.hoists(), rowLoop(this.rowTest(row))];
-    return [this.#branch(unfiltered, filtered)];
+    const matcher = this.#requireMatcher();
+    const hoists = this.#slot.hoists(this.#parts.mode, this.#parts.names);
+    const filtered = [...hoists, rowLoop(rowFlagTest(matcher, this.#slot.matched, row))];
+    return [matcherBranch(matcher, unfiltered, filtered)];
   }
 
   /**
@@ -330,21 +310,6 @@ export class RuntimeFilterPass implements RowFilter {
       keyword(SyntaxKind.FalseKeyword),
     );
     return [createIfStatement(resolved, createBlock(counted, true))];
-  }
-
-  /**
-   * The branch between the two loops.
-   *
-   * @param unfiltered - The loop visiting every row.
-   * @param filtered - The statements of the loop visiting the rows the matcher flags.
-   * @returns `if (<masks are 0>) { unfiltered } else { filtered }`.
-   * @throws Error when {@link RuntimeFilterPass.matcher} has not run.
-   */
-  #branch(unfiltered: Statement, filtered: Statement[]): Statement {
-    const matcher = this.#requireMatcher();
-    const zero = (mask: string): Expression => same(member(id(matcher), mask), numeric("0"));
-    const trivial = every(zero("allMask"), zero("anyMask"), zero("noneMask"));
-    return createIfStatement(trivial, createBlock([unfiltered], true), createBlock(filtered, true));
   }
 
   /**
@@ -481,4 +446,23 @@ export class RuntimeFilterPass implements RowFilter {
     }
     return matcher;
   }
+}
+
+/**
+ * The branch between the row loop visiting every row and the one visiting the rows a matcher flags,
+ * as `eachStorageMatched` tells the trivial matcher from the others.
+ *
+ * @param matcher - The name of the matcher local.
+ * @param unfiltered - The loop visiting every row.
+ * @param filtered - The statements of the loop visiting the rows the matcher flags.
+ * @returns `if (<masks are 0>) { unfiltered } else { filtered }`.
+ */
+export function matcherBranch(
+  matcher: string,
+  unfiltered: Statement,
+  filtered: Statement[],
+): Statement {
+  const zero = (mask: string): Expression => same(member(id(matcher), mask), numeric("0"));
+  const trivial = every(zero("allMask"), zero("anyMask"), zero("noneMask"));
+  return createIfStatement(trivial, createBlock([unfiltered], true), createBlock(filtered, true));
 }

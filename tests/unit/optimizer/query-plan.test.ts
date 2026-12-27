@@ -5,6 +5,7 @@ import type {
   Callback,
   Component,
   NodeID,
+  Op,
   Position,
   Reason,
   Return,
@@ -12,7 +13,12 @@ import type {
   Site,
   ViewEscape,
 } from "../../../src/plugin/optimizer/facts.js";
-import { type Bail, plan, type QueryInlining } from "../../../src/plugin/optimizer/plan.js";
+import {
+  type Bail,
+  type Inlining,
+  plan,
+  type QueryInlining,
+} from "../../../src/plugin/optimizer/plan.js";
 import {
   at,
   bailAt,
@@ -185,39 +191,69 @@ describe("plan", () => {
     });
   });
 
-  describe("when a query nests with an each", () => {
-    it("plans an inlining for an each whose callback holds an inlined query", () => {
-      const result = plan([eachAt(1, 10, viewCallback(), queryAt(2, 30, viewCallback()))]);
+  describe("when a query nests with an each or another query", () => {
+    const EACH_LOOP = inliningOver(SHAPE, 2, 30);
+    const QUERY_LOOP = inlinedAt(2, 30);
+    const intoInner = escaping({ kind: "nested-loop", loop: 2 });
 
-      expect(result).toStrictEqual({
-        bails: [],
-        rewrites: [inlinedAt(2, 30), inliningOver(SHAPE, 1, 10)],
-      });
-    });
+    it.each<{ name: string; site: Site; op: Op; inner: Inlining }>([
+      {
+        name: "an each that holds an inlined query",
+        site: eachAt(1, 10, viewCallback(), queryAt(2, 30, viewCallback())),
+        op: "each",
+        inner: QUERY_LOOP,
+      },
+      {
+        name: "a query that holds an inlined each",
+        site: queryAt(1, 10, viewCallback(), eachAt(2, 30, viewCallback())),
+        op: "query",
+        inner: EACH_LOOP,
+      },
+      {
+        name: "a query that holds an inlined query",
+        site: queryAt(1, 10, viewCallback(), queryAt(2, 30, viewCallback())),
+        op: "query",
+        inner: QUERY_LOOP,
+      },
+      {
+        name: "an each whose view an inlined query reads",
+        site: eachAt(1, 10, intoInner, queryAt(2, 30, viewCallback())),
+        op: "each",
+        inner: QUERY_LOOP,
+      },
+      {
+        name: "a query whose view an inlined query reads",
+        site: queryAt(1, 10, intoInner, queryAt(2, 30, viewCallback())),
+        op: "query",
+        inner: QUERY_LOOP,
+      },
+    ])(
+      "keeps the runtime call of $name silently and plans the inner alone",
+      ({ site, op, inner }) => {
+        const result = plan([site]);
 
-    it("reports the escape of an each's view into the callback of an inlined query", () => {
-      const outer = escaping({ kind: "nested-loop", loop: 2 });
+        expect(result).toStrictEqual({
+          bails: [bailAt(1, 10, "OP_NOT_REWRITTEN", op)],
+          rewrites: [inner],
+        });
+      },
+    );
 
-      const result = plan([eachAt(1, 10, outer, queryAt(2, 30, viewCallback()))]);
+    it("reports the escape of an each's view into the callback of a query that keeps its call", () => {
+      const inner = queryAt(2, 30, callback({ async: true }));
+
+      const result = plan([eachAt(1, 10, intoInner, inner)]);
 
       expect(result).toStrictEqual({
         bails: [
+          bailAt(2, 30, "CALLBACK_ASYNC", "query"),
           {
             ...bailAt(1, 10, "VIEW_ESCAPES"),
             detail:
               "line 3, column 7: a reference from a nested callback that keeps its runtime call",
           },
         ],
-        rewrites: [inlinedAt(2, 30)],
-      });
-    });
-
-    it("keeps a query that holds an inlined each a runtime call silently", () => {
-      const result = plan([queryAt(1, 10, viewCallback(), eachAt(2, 30, viewCallback()))]);
-
-      expect(result).toStrictEqual({
-        bails: [bailAt(1, 10, "OP_NOT_REWRITTEN", "query")],
-        rewrites: [inliningOver(SHAPE, 2, 30)],
+        rewrites: [],
       });
     });
   });

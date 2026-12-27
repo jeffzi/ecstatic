@@ -411,11 +411,7 @@ function entityInRow(call: RowCall, callback: Callback): boolean {
 class Planner {
   readonly bails: Bail[] = [];
   readonly rewrites: Inlining[] = [];
-  /**
-   * The call of every `each` decided so far that is rewritten. A planned `query` is left out because
-   * the rewriter keeps its runtime call: its callback stays a function, from which a reference to an
-   * enclosing view escapes, and counting it would cost an `each` around it that call's own loop.
-   */
+  /** The call of every `each` and `query` decided so far that is rewritten. */
   readonly #inlined = new Set<NodeID>();
 
   /**
@@ -429,7 +425,7 @@ class Planner {
       if ("reason" in outcome) {
         this.bails.push(outcome);
       } else {
-        if (outcome.op === "each") this.#inlined.add(outcome.call);
+        this.#inlined.add(outcome.call);
         this.rewrites.push(outcome);
       }
     }
@@ -498,7 +494,7 @@ class Planner {
     const escape = this.#escapeVerdict(site, reason);
     if (escape !== undefined) return escape;
     // Keep the runtime call for a filter an inlined loop cannot read (unreported or of unsupported
-    // form), and for a call that holds an inlined each, which would need loop composition.
+    // form), and for a call that holds an inlined loop, which would need loop composition.
     if (filterKeepsCall(site) || this.#holdsInlined(site.nested)) {
       return { reason: "OP_NOT_REWRITTEN" };
     }
@@ -509,7 +505,7 @@ class Planner {
 
   /**
    * The verdict of the first escaping reference of a callback, in source order. A reference from
-   * the callback of an inlined nested `each` is a use of the view, not an escape.
+   * the callback of an inlined nested loop is a use of the view, not an escape.
    *
    * @param site - Site whose callback is checked.
    * @param callback - The site's callback.
@@ -533,7 +529,7 @@ class Planner {
   }
 
   /**
-   * Whether a loop is an inlined `each` nested directly in a site. A site that holds an inlined `each`
+   * Whether a loop is an inlined one nested directly in a site. A site that holds an inlined loop
    * keeps its runtime call, so a deeper loop always sits inside a call that is not inlined, and a
    * reference from it escapes.
    *
@@ -546,10 +542,10 @@ class Planner {
   }
 
   /**
-   * Whether any of sites, at any depth, is an inlined `each`.
+   * Whether any of sites, at any depth, is an inlined loop.
    *
    * @param sites - Sites to search.
-   * @returns `true` when one of them or of their nested sites is an inlined `each`.
+   * @returns `true` when one of them or of their nested sites is an inlined loop.
    */
   #holdsInlined(sites: readonly Site[]): boolean {
     return sites.some((site) => this.#inlined.has(site.call) || this.#holdsInlined(site.nested));

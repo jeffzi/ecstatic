@@ -30,6 +30,20 @@ export const RULES = [
   // Checks under DEBUG that each literal element is, or is not, in the storage, as the fold took it.
   "filter-element-guard",
 
+  // Resolves a literal query target built once per file run, in the call site's slot, so every call
+  // after the first finds the resolution the runtime cached for it.
+  "query-target-hoisted",
+  // Resolves a literal query target built on every call, as it reads a binding that can change.
+  "query-target-kept",
+  // Resolves a query target that is no literal, whose value the call evaluates.
+  "query-target-value",
+  // Checks under DEBUG that each component the callback of a query touches has, in each storage
+  // holding it, the fields its type claims.
+  "component-guard",
+  // Tests a slot of a query's view against what the iterated storage holds: a component it
+  // requires, keeps optional, or lacks.
+  "storage-presence",
+
   "entity-id",
   "read-required-field",
   "read-optional-field",

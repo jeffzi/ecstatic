@@ -61,53 +61,42 @@ export const FILTER_LOCALS = {
  */
 export const SLOT = { storage: "s", filter: "f", matcher: "m" } as const;
 
+/** What decides which rows of a storage a loop visits. */
+export interface RowSelection {
+  /** The base names of the locals the pass adds to a loop. */
+  readonly locals: readonly string[];
+  /**
+   * The row loops of one storage. A {@link RowFilter} takes its matcher first, through
+   * {@link RowFilter.matcher}.
+   *
+   * @param row - The name of the row index.
+   * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
+   *   every row.
+   * @returns The pass's hoisted statements and its loop, or the branch between the unfiltered and
+   *   filtered loops for a matcher resolved at runtime.
+   * @throws Error when a filter resolved at runtime has its matcher read before it is resolved.
+   */
+  loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[];
+}
+
 /** What a loop reads from its filter's pass, whether the filter is folded or resolved at runtime. */
-export interface RowFilter {
+export interface RowFilter extends RowSelection {
   /** Whether the pass leaves no row the loop could visit, so the loop runs no row loop at all. */
   readonly skips: boolean;
   /** The file-level slot the pass caches its resolution in, once its matcher has been read. */
   readonly site: string | undefined;
-  /** The base names of the locals the pass adds to a loop. */
-  readonly locals: readonly string[];
   /** The statements evaluating the filter into the temps the loop reads it from. */
   temps(): Statement[];
   /** The `DEBUG` check of the filter's elements against the storage; none for a pass without one. */
   guard(storage: string): Statement[];
   /**
    * Resolves the filter against the storage into the pass's matcher, which the pass caches in its
-   * call site's slot. Call it before {@link RowFilter.hoists} and {@link RowFilter.rowTest}, which
-   * read the matcher it takes.
+   * call site's slot. Call it before {@link RowSelection.loops}, which reads the matcher it takes.
    *
    * @param storage - The name of the loop's storage local.
    * @returns The statements resolving the filter into the matcher.
    */
   matcher(storage: string): Statement[];
-  /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call. Call
-   * it after {@link RowFilter.matcher} and before {@link RowFilter.rowTest}, which reads the local.
-   *
-   * @returns The statement, or none in realloc-safe mode.
-   */
-  hoists(): Statement[];
-  /**
-   * The test a row must pass to be visited. Call it after {@link RowFilter.matcher} and
-   * {@link RowFilter.hoists}.
-   *
-   * @param row - The name of the row index.
-   * @returns The test, or `undefined` when the loop visits every row.
-   */
-  rowTest(row: string): Expression | undefined;
-  /**
-   * The row loops of the call. Call it after {@link RowFilter.matcher}.
-   *
-   * @param row - The name of the row index.
-   * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
-   *   every row.
-   * @returns The pass's hoisted statements and its loop, or the branch between the unfiltered and
-   *   filtered loops for a filter resolved at runtime.
-   * @throws Error when a filter resolved at runtime has its matcher read before it is resolved.
-   */
-  loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[];
   /**
    * The row count read and the loops, gated on the filter's resolution. Call it after
    * {@link RowFilter.matcher}.
@@ -326,38 +315,22 @@ export class FilterPass implements RowFilter {
   }
 
   /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call: a
-   * hoisted body never grows the storage, and `enable` and `disable` write into that same array.
-   *
-   * @returns The statement, or none in realloc-safe mode or without a matcher.
-   */
-  hoists(): Statement[] {
-    return this.#slot.hoists(this.#parts.mode, this.#parts.names);
-  }
-
-  /**
-   * The test a row must pass to be visited, which reads the row's flag when the loop reaches it:
-   * in realloc-safe mode through the matcher, whose `matched` growth replaces.
-   *
-   * @param row - The name of the row index.
-   * @returns `matched[i] !== 0`, or `undefined` when the loop visits every row.
-   */
-  rowTest(row: string): Expression | undefined {
-    const matcher = this.#slot.matcher;
-    if (matcher === undefined) return undefined;
-    return rowFlagTest(matcher, this.#slot.matched, row);
-  }
-
-  /**
-   * The row loop under the matcher's row test, after the hoisted statement it reads.
+   * The row loop under the matcher's row test, which reads the row's flag when the loop reaches it.
+   * In hoisted mode the flags are read into a local once per call: a hoisted body never grows the
+   * storage, and `enable` and `disable` write into that same array. In realloc-safe mode they are
+   * read through the matcher, whose `matched` growth replaces.
    *
    * @param row - The name of the row index.
    * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
    *   every row.
-   * @returns The hoisted statement, if any, and the row loop.
+   * @returns The hoisted statement, if any, and the row loop, which visits every row without a
+   *   matcher.
    */
   loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[] {
-    return [...this.hoists(), rowLoop(this.rowTest(row))];
+    const hoists = this.#slot.hoists(this.#parts.mode, this.#parts.names);
+    const { matcher, matched } = this.#slot;
+    const rowTest = matcher === undefined ? undefined : rowFlagTest(matcher, matched, row);
+    return [...hoists, rowLoop(rowTest)];
   }
 
   /**

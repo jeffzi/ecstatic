@@ -15,7 +15,7 @@ import {
 import { bailDiagnostics } from "../../../src/plugin/optimizer/diagnostics.js";
 import type { EmitFile } from "../../../src/plugin/optimizer/emit/emit.js";
 import type { Position, ViewUse } from "../../../src/plugin/optimizer/facts.js";
-import type { Bail, EachInlining } from "../../../src/plugin/optimizer/plan.js";
+import type { Bail, Inlining } from "../../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
   type Rewriter,
@@ -208,7 +208,7 @@ declare const world: ReturnType<typeof createWorld>;
 
 `;
 
-/** A `query` call the plan marks as inlined, whose callback declares an `NDEBUG` of its own. */
+/** An eligible `query` call, whose callback declares an `NDEBUG` of its own. */
 const QUERY_CALL = `query(world, [Spot], (q) => {
     const NDEBUG = 1;
     q.Spot.x += NDEBUG;
@@ -353,7 +353,7 @@ function positionIn(text: string, index: number): { line: number; column: number
 /** Emits each inlining as the rewriter does, except that emitting the one at `target` throws. */
 function throwingEmitAt(target: Position): RewriteSeams {
   return {
-    inline: (file: EmitFile, inlining: EachInlining, uses: readonly ViewUse[]) => {
+    inline: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => {
       if (inlining.pos.offset === target.offset) throw new Error(THROWN);
       file.inline(inlining, uses);
     },
@@ -533,21 +533,28 @@ describe("createRewriter", () => {
       });
     });
 
-    describe("when the module holds a query planned as inlined", () => {
-      it("leaves the module unchanged and reports nothing for the query", async () => {
-        const rewritten = await rewriteFile(QUERY_FILE);
+    describe("when the module holds an eligible query", () => {
+      it.each([
+        { name: "a query on its own", rel: QUERY_FILE, kept: [] },
+        { name: "a query inside an each, which stays", rel: EACH_OVER_QUERY_FILE, kept: ["each("] },
+      ])("turns $name into a loop and reports nothing for it", async ({ rel, kept }) => {
+        const rewritten = await rewriteFile(rel);
 
-        expect(rewritten.output).toBeUndefined();
+        const text = outputText(rewritten);
+        expect(text).toContain(ROW_LOOP);
+        expect(keptCalls(text, ["query(", "each("])).toStrictEqual(kept);
         expect(queryReasons(rewritten.bails)).toStrictEqual([]);
       });
 
-      it("turns the each call around it into a loop and keeps the query a runtime call", async () => {
-        const rewritten = await rewriteFile(EACH_OVER_QUERY_FILE);
+      it("names query in the INTERNAL bail when emitting it throws", async () => {
+        const target = locate(path(QUERY_FILE), QUERY_PRELUDE + QUERY_CALL, "query(world");
 
-        const text = outputText(rewritten);
-        expect(occurrences(text, ROW_LOOP)).toBe(1);
-        expect(text).toContain("query(world, [Spot], (q) => {");
-        expect(queryReasons(rewritten.bails)).toStrictEqual([]);
+        const rewritten = await rewriteFile(QUERY_FILE, throwingEmitAt(target));
+
+        expect(rewritten.output).toBeUndefined();
+        expect(bailsOf(rewritten.bails).filter(({ op }) => op === "query")).toStrictEqual([
+          { op: "query", reason: "INTERNAL", pos: target, detail: THROWN },
+        ]);
       });
     });
 

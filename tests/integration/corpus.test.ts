@@ -424,7 +424,7 @@ function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boole
   return shape.optional.some((component) => component.name === name);
 }
 
-/** The each calls `planned` turns into loops; a planned query keeps its runtime call. */
+/** The each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
 function plannedEach(planned: PlanResult | undefined): EachInlining[] {
   return (planned?.rewrites ?? []).filter((inlining) => inlining.op === "each");
 }
@@ -479,6 +479,11 @@ function helperCallLine(text: string): number {
     );
   }
   return lineOf(text, each);
+}
+
+/** The 1-based line of every query call written in `text`, read without the analysis under test. */
+function queryCallLines(text: string): number[] {
+  return [...text.matchAll(/(?<![\w.])query\(/gu)].map(({ index }) => lineOf(text, index));
 }
 
 /** Each storage form the shape analysis distinguishes, with its fixture and whether its shape resolves. */
@@ -570,8 +575,8 @@ describe("fixture corpus", () => {
       expect(found().get(fixture) ?? []).toStrictEqual(wanted(all, strict));
     });
 
-    it("output is rewritten exactly when an each call plans a rewrite", () => {
-      const rewrites = plannedEach(run.planned.get(input)).length;
+    it("output is rewritten exactly when a call plans a rewrite", () => {
+      const rewrites = run.planned.get(input)?.rewrites.length ?? 0;
 
       const rewritten = moduleOf(run, input).output !== undefined;
 
@@ -631,12 +636,13 @@ describe("benchmarks", () => {
   const systemsFile = join(BENCHMARK_ROOT, "systems.ts");
   const iterationFile = join(BENCHMARK_ROOT, "iteration.bench.ts");
   const inLoopFile = join(BENCHMARK_ROOT, "in-loop.bench.ts");
+  const queryFile = join(BENCHMARK_ROOT, "query.bench.ts");
   let session: Session;
   let run: CorpusRun;
 
   beforeAll(async () => {
     session = await openSession(join(BENCHMARK_ROOT, "tsconfig.json"));
-    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile]);
+    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile, queryFile]);
   }, CORPUS_TIMEOUT_MS);
 
   afterAll(() => session.close());
@@ -660,6 +666,22 @@ describe("benchmarks", () => {
       .map(({ mode }) => mode);
 
     expect(modes).toStrictEqual(["realloc-safe"]);
+  });
+
+  it("compile every query call of the query suite into a loop", () => {
+    const written = queryCallLines(readFileSync(queryFile, "utf8"));
+
+    const { output, bails } = moduleOf(run, queryFile);
+
+    const planned = run.planned
+      .get(queryFile)
+      ?.rewrites.filter(({ op }) => op === "query")
+      .map(({ pos }) => pos.line)
+      .toSorted((a, b) => a - b);
+    expect(written).not.toHaveLength(0);
+    expect(planned).toStrictEqual(written);
+    expect(bails.filter(({ op }) => op === "query")).toStrictEqual([]);
+    expect(output?.text.split("resolveQueryTarget(")).toHaveLength(written.length + 1);
   });
 
   it("rewrite the op call of every in-loop benchmark whose op and form have a rewrite", () => {
