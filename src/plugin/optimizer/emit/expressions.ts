@@ -19,14 +19,18 @@ import {
   type VariableDeclaration,
 } from "typescript/ast";
 import {
+  createArrayLiteralExpression,
   createBinaryExpression,
   createCallExpression,
+  createComputedPropertyName,
   createConditionalExpression,
   createElementAccessExpression,
   createIdentifier,
   createKeywordExpression,
   createNumericLiteral,
+  createObjectLiteralExpression,
   createParenthesizedExpression,
+  createPrefixUnaryExpression,
   createPropertyAccessExpression,
   createPropertyAssignment,
   createStringLiteral,
@@ -37,14 +41,30 @@ import {
   createVoidExpression,
 } from "typescript/ast/factory";
 import {
+  isArrowFunction,
+  isClassExpression,
   isElementAccessExpression,
   isExpression,
   isExpressionStatement,
+  isFunctionExpression,
   isPropertyAccessExpression,
 } from "typescript/ast/is";
 
-import type { ViewUse } from "../facts.js";
-import { outermostParens, skipParens } from "../syntax.js";
+import type { Field, ViewUse } from "../facts.js";
+import { outermostParens, skipErased, skipParens } from "../syntax.js";
+
+const DEFINED_LITERALS: ReadonlySet<SyntaxKind> = new Set([
+  SyntaxKind.NumericLiteral,
+  SyntaxKind.StringLiteral,
+  SyntaxKind.NoSubstitutionTemplateLiteral,
+  SyntaxKind.TemplateExpression,
+  SyntaxKind.TrueKeyword,
+  SyntaxKind.FalseKeyword,
+  SyntaxKind.ObjectLiteralExpression,
+  SyntaxKind.ArrayLiteralExpression,
+  SyntaxKind.ArrowFunction,
+  SyntaxKind.FunctionExpression,
+]);
 
 /** Visits a node of the body, returning what it becomes. */
 export type Visit = (node: Node) => Node;
@@ -167,6 +187,54 @@ export function propertyAssignment(key: PropertyName, value: Expression): Object
 }
 
 /**
+ * An array literal printed on one line.
+ *
+ * @param elements - Its elements.
+ * @returns `[...elements]`.
+ */
+export function arrayLiteral(elements: readonly Expression[]): Expression {
+  return createArrayLiteralExpression(elements, false);
+}
+
+/**
+ * The key that gives an object literal an own property.
+ *
+ * @param name - The property's name.
+ * @returns `name`, as a string when it is no identifier, and as `["__proto__"]` for `__proto__`: any
+ *   other spelling of that key sets the literal's prototype and adds no property.
+ */
+function propertyKey(name: string): PropertyName {
+  if (name === "__proto__") return createComputedPropertyName(string(name));
+  return IDENTIFIER_NAME.test(name) ? createIdentifier(name) : string(name);
+}
+
+/**
+ * An object literal printed on one line.
+ *
+ * @param entries - The name and value of each property, in order.
+ * @returns `{ name: value, ... }`, a name that is no identifier spelled as a string.
+ */
+export function recordLiteral(
+  entries: readonly (readonly [name: string, value: Expression])[],
+): Expression {
+  return createObjectLiteralExpression(
+    entries.map(([name, value]) => propertyAssignment(propertyKey(name), value)),
+    false,
+  );
+}
+
+/**
+ * A plain, non-optional call.
+ *
+ * @param callee - The function called.
+ * @param args - The arguments.
+ * @returns `callee(...args)`.
+ */
+export function call(callee: Expression, args: readonly Expression[]): Expression {
+  return createCallExpression(callee, undefined, undefined, args, NodeFlags.None);
+}
+
+/**
  * A call of a member of the internal entry's namespace import.
  *
  * @param namespace - The name of the namespace import.
@@ -179,26 +247,28 @@ export function namespaceCall(
   name: string,
   args: readonly Expression[],
 ): Expression {
-  return createCallExpression(
-    member(createIdentifier(namespace), name),
-    undefined,
-    undefined,
-    args,
-    NodeFlags.None,
-  );
+  return call(member(createIdentifier(namespace), name), args);
 }
 
 /**
- * A check that runs only where the runtime's `DEBUG` holds. The gate is a parenthesized copy of
- * the runtime's `DEBUG` initializer, which reads no binding of the file, so the check runs even
- * before the module's body has.
+ * A copy of the runtime's `DEBUG` initializer. It reads no binding of the file, so it can be
+ * evaluated even before the module's body has run.
  *
  * @param debug - The runtime's `DEBUG` initializer.
- * @param check - The check.
- * @returns `(<DEBUG initializer>) && check`.
+ * @returns `(<DEBUG initializer>)`.
  */
-export function debugGated(debug: Expression, check: Expression): Expression {
-  const gate = parenthesized(getSynthesizedDeepClone(debug));
+export function debugGate(debug: Expression): Expression {
+  return parenthesized(getSynthesizedDeepClone(debug));
+}
+
+/**
+ * A check that runs only where the runtime's `DEBUG` holds.
+ *
+ * @param gate - A {@link debugGate}, or a local of the loop holding one.
+ * @param check - The check.
+ * @returns `gate && check`.
+ */
+export function debugGated(gate: Expression, check: Expression): Expression {
   return binary(gate, SyntaxKind.AmpersandAmpersandToken, check);
 }
 
@@ -238,6 +308,27 @@ export function assignTo(target: Expression, value: Expression): Expression {
 }
 
 /**
+ * A value that keeps the name it has where it is written, wherever the lowering moves it. JavaScript
+ * names an anonymous function or class after the binding, assigned variable or property key it is
+ * the whole value of, so moving one renames it.
+ *
+ * @param value - The value moved.
+ * @param name - The name an anonymous function or class has where it is written: that of its
+ *   binding or key, or `""` where it is an argument or is assigned to a member.
+ * @returns `{ name: value }.name`, or `(0, value)` when `name` is empty, for an anonymous function
+ *   or class; any other value alone.
+ */
+export function keepName(value: Expression, name: string): Expression {
+  const inner = skipErased(value);
+  const anonymous =
+    isArrowFunction(inner) ||
+    ((isFunctionExpression(inner) || isClassExpression(inner)) && inner.name === undefined);
+  if (!anonymous) return value;
+  if (name === "") return commaList(numeric("0"), value);
+  return member(recordLiteral([[name, value]]), name);
+}
+
+/**
  * The boolean field getter's decoding of a stored element.
  *
  * @param element - The stored element.
@@ -245,6 +336,26 @@ export function assignTo(target: Expression, value: Expression): Expression {
  */
 export function decode(element: Expression): Expression {
   return parenthesized(binary(element, SyntaxKind.ExclamationEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A strict test against 0, parenthesized to stand as an operand.
+ *
+ * @param value - The number.
+ * @returns `(value === 0)`.
+ */
+export function isZero(value: Expression): Expression {
+  return parenthesized(binary(value, SyntaxKind.EqualsEqualsEqualsToken, numeric("0")));
+}
+
+/**
+ * A logical not, with no parentheses of its own.
+ *
+ * @param operand - What is negated.
+ * @returns `!operand`.
+ */
+export function negate(operand: Expression): Expression {
+  return createPrefixUnaryExpression(SyntaxKind.ExclamationToken, operand);
 }
 
 /**
@@ -257,6 +368,39 @@ export function decode(element: Expression): Expression {
 export function encode(value: Expression): Expression {
   const isTrue = binary(value, SyntaxKind.EqualsEqualsEqualsToken, keyword(SyntaxKind.TrueKeyword));
   return conditional(isTrue, numeric("1"), numeric("0"));
+}
+
+/**
+ * A stored element as the field's getter yields it.
+ *
+ * @param field - The field the element belongs to.
+ * @param element - The stored element.
+ * @returns `(element !== 0)` for a boolean field, else `element`.
+ */
+export function decodeField(field: Field, element: Expression): Expression {
+  return field.kind === "boolean" ? decode(element) : element;
+}
+
+/**
+ * A value as the field's setter stores it.
+ *
+ * @param field - The field written.
+ * @param value - The value assigned.
+ * @returns `(value === true ? 1 : 0)` for a boolean field, else `value`.
+ */
+export function encodeField(field: Field, value: Expression): Expression {
+  return field.kind === "boolean" ? encode(value) : value;
+}
+
+/**
+ * The bits of a row's mask that some presence bits select.
+ *
+ * @param mask - The mask, or its complement.
+ * @param bits - The presence bits.
+ * @returns `(mask & bits)`.
+ */
+export function maskBits(mask: Expression, bits: Expression): Expression {
+  return parenthesized(binary(mask, SyntaxKind.AmpersandToken, bits));
 }
 
 /**
@@ -295,6 +439,22 @@ export function orUndefined(condition: Expression, whenTrue: Expression): Expres
 }
 
 /**
+ * An assignment that leaves its target as it is when the value is `undefined`.
+ *
+ * @param local - The variable that holds the value.
+ * @param assignment - The assignment.
+ * @returns `local !== void 0 && (assignment)`.
+ */
+export function unlessUndefined(local: string, assignment: Expression): Expression {
+  const defined = binary(
+    createIdentifier(local),
+    SyntaxKind.ExclamationEqualsEqualsToken,
+    undefinedValue(),
+  );
+  return binary(defined, SyntaxKind.AmpersandAmpersandToken, parenthesized(assignment));
+}
+
+/**
  * The `undefined` value, spelled so no binding named `undefined` can shadow it.
  *
  * @returns `void 0`.
@@ -323,6 +483,17 @@ export function keyword(
  */
 export function isValueUsed(node: Node): boolean {
   return !isExpressionStatement(outermostParens(node).parent);
+}
+
+/**
+ * Whether an expression's syntax alone shows that its value is not `undefined`. Its type cannot: a
+ * cast can hide `undefined`.
+ *
+ * @param node - The expression as written.
+ * @returns Whether it is a literal, under any parentheses and casts.
+ */
+export function isDefinedLiteral(node: Expression): boolean {
+  return DEFINED_LITERALS.has(skipErased(node).kind);
 }
 
 /**

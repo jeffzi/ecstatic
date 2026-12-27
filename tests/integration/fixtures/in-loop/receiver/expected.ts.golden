@@ -1,0 +1,70 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: row-has
+// oxlint-disable-next-line import/no-namespace -- a call through a namespace import is the form under test
+import * as ecs from "ecstatic";
+
+const Spot = ecs.component("ReceiverSpot", { x: 0 });
+const Mark = ecs.component("ReceiverMark");
+
+function absentApi(): typeof ecs | undefined {
+  return undefined;
+}
+
+/**
+ * Tests the current entity through a namespace import, an element read by a counted index, and an
+ * absent receiver. Only the first is rewritten: the second counts once per row, and the third
+ * throws at the first row.
+ *
+ * @returns How far the index counted, and what each test gave, in call order.
+ */
+export function scenario(): unknown {
+  const storage = ecs.register(ecs.createWorld(), ecs.archetype([Spot], [Mark]));
+  ecs.spawn(storage, { ReceiverSpot: { x: 1 }, ReceiverMark: true });
+  ecs.spawn(storage, { ReceiverSpot: { x: 2 } });
+  const apis = [ecs, ecs];
+  const absent = absentApi();
+  let trace = "";
+  let n = 0;
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c12:ReceiverSpot{1:x=n}|c12:ReceiverMark{}");
+      const n_1 = storage_1.n;
+      if (n_1 > 0) {
+          const entities = storage_1.entities, mask = storage_1.mask;
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_1;
+          for (let i = n_1 - 1; i >= 0; i--) {
+              trace += `${(component_1 = Mark, (debug && !ecstatic_internal.isStorageComponent(storage_1, "ReceiverMark", component_1) ? ecs.has(storage, entities[i], component_1) : ((mask[i] & 1) !== 0)))},`;
+          }
+      }
+  }
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c12:ReceiverSpot{1:x=n}|c12:ReceiverMark{}");
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const entities_1 = storage_2.entities;
+          for (let i_1 = n_2 - 1; i_1 >= 0; i_1--) {
+              trace += `${(apis[n++]!).has(storage, entities_1[i_1], Mark)},`;
+          }
+      }
+  }
+  try {
+    {
+        const storage_3 = storage;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c12:ReceiverSpot{1:x=n}|c12:ReceiverMark{}");
+        const n_3 = storage_3.n;
+        if (n_3 > 0) {
+            const entities_2 = storage_3.entities;
+            for (let i_2 = n_3 - 1; i_2 >= 0; i_2--) {
+                trace += `${(absent!).has(storage, entities_2[i_2], Mark)},`;
+            }
+        }
+    }
+  } catch (error) {
+    trace += error instanceof TypeError ? "threw" : "threw another error";
+  }
+
+  return { n, trace };
+}

@@ -5,12 +5,11 @@ import type {
   Callback,
   EscapeKind,
   Filter,
-  FilterElement,
   FilterForm,
   LiteralFilter,
+  NamedComponent,
   NodeID,
   NonLiteralFilter,
-  Op,
   Position,
   Reason,
   Return,
@@ -28,63 +27,17 @@ import {
   type PlanResult,
   type RuntimeFilterForm,
 } from "../../../src/plugin/optimizer/plan.js";
-
-/** The position of a call starting at `offset` on the first line of main.ts. */
-function at(offset: number): Position {
-  return { file: "main.ts", offset, line: 1, column: offset + 1 };
-}
-
-/** An inline callback with the given summary, every list empty unless overridden. */
-function callback(overrides: Partial<Callback> = {}): Callback {
-  return {
-    functionLocal: [],
-    viewUses: [],
-    escapes: [],
-    returns: [],
-    varDecls: [],
-    paramRedeclarations: [],
-    hazards: [],
-    spawnTargets: [],
-    params: 0,
-    firstParam: "none",
-    async: false,
-    generator: false,
-    ndebugBound: false,
-    ...overrides,
-  };
-}
-
-/** A callback with one plain identifier parameter, which passes every callback check. */
-function viewCallback(overrides: Partial<Callback> = {}): Callback {
-  return callback({ params: 1, firstParam: "identifier", ...overrides });
-}
-
-/** A callback that keeps its call a runtime call: it takes two parameters. */
-function keptCallback(): Callback {
-  return callback({ params: 2, firstParam: "identifier" });
-}
-
-/** A site for `op` whose call is the whole expression of a statement. */
-function statement(op: Op, cb: Callback | undefined, ...reasons: Reason[]): Site {
-  return {
-    callback: cb,
-    reasons,
-    nested: [],
-    shapes: [],
-    declarationFiles: [],
-    root: "",
-    pos: at(0),
-    call: 0,
-    op,
-    context: "expression-statement",
-    arrayLiteral: false,
-  };
-}
-
-/** `site` with its call ID, position, and nested sites set. */
-function placed(site: Site, call: NodeID, offset: number, ...nested: Site[]): Site {
-  return { ...site, call, pos: at(offset), nested };
-}
+import {
+  at,
+  bailAt,
+  callback,
+  eachOver,
+  inliningOver,
+  keptCallback,
+  placed,
+  statement,
+  viewCallback,
+} from "./plan-sites.js";
 
 const MOVER_SHAPE: ArchShape = {
   required: [
@@ -115,7 +68,7 @@ const SHIP_SHAPE: ArchShape = {
 };
 
 /** The element of a literal filter naming `name`, at node `node`. */
-function element(node: NodeID, name: string): FilterElement {
+function element(node: NodeID, name: string): NamedComponent {
   return { node, name };
 }
 
@@ -149,12 +102,12 @@ function filteredBy(site: Site, filter: Filter): Site {
 
 /** An each call over the mover shape with ID `call` at `offset`, holding `nested`. */
 function eachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[]): Site {
-  return { ...placed(statement("each", cb), call, offset, ...nested), shapes: [MOVER_SHAPE] };
+  return placed(eachOver(MOVER_SHAPE, cb), call, offset, ...nested);
 }
 
 /** An each call over the ship shape with ID `call` at `offset`, holding `nested`. */
 function shipEachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[]): Site {
-  return { ...eachAt(call, offset, cb, ...nested), shapes: [SHIP_SHAPE] };
+  return placed(eachOver(SHIP_SHAPE, cb), call, offset, ...nested);
 }
 
 /** An each call over the ship shape with ID `call` at `offset`, filtered by {@link SHIELDED_FILTER}. */
@@ -164,25 +117,12 @@ function shieldedEachAt(call: NodeID, offset: number, cb: Callback, ...nested: S
 
 /** The hoisted inlining of an each call over the mover shape with ID `call` at `offset`. */
 function inlinedAt(call: NodeID, offset: number): EachInlining {
-  return {
-    call,
-    pos: at(offset),
-    shape: MOVER_SHAPE,
-    mode: "hoisted",
-    continues: [],
-    varToLet: [],
-    spawnTargets: [],
-  };
+  return inliningOver(MOVER_SHAPE, call, offset);
 }
 
 /** The inlining of each call 3 at offset 40 over the ship shape in `mode`, with `filter`. */
 function shipInlinedAt(mode: Mode, filter: PlannedFilter): EachInlining {
   return { ...inlinedAt(3, 40), shape: SHIP_SHAPE, mode, filter };
-}
-
-/** The bail of the call of `op` with ID `call` at `offset` for `reason`. */
-function bailAt(call: NodeID, offset: number, reason: Reason, op: Op = "each"): Bail {
-  return { call, op, reason, pos: at(offset) };
 }
 
 /** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
@@ -283,6 +223,19 @@ describe("plan", () => {
         name: "arg count before not statement",
         site: { ...statement("each", undefined, "ARG_COUNT"), context: "other-expression" },
         want: "ARG_COUNT",
+      },
+      {
+        name: "recorded call form with no rewrite before not statement",
+        site: {
+          ...statement("each", viewCallback(), "OP_NOT_REWRITTEN"),
+          context: "other-expression",
+        },
+        want: "OP_NOT_REWRITTEN",
+      },
+      {
+        name: "recorded call form with no rewrite before async",
+        site: statement("each", callback({ async: true }), "OP_NOT_REWRITTEN"),
+        want: "OP_NOT_REWRITTEN",
       },
       {
         name: "not statement before callback not inline",

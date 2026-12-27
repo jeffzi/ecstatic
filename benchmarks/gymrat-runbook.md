@@ -32,7 +32,7 @@ without that line is a guess.
 
 **Waiting is the whole job while `iterate` runs.** `iterate` builds both worktrees and runs
 `samples` (6) passes over each — twelve passes — and a regression verdict adds a confirmation rerun
-of the whole suite, so expect an `iterate` to take about 11 minutes, roughly double with a
+of the whole suite, so expect an `iterate` to take about 20 minutes, roughly double with a
 confirmation rerun. Launch it, then wait for the completion notification and nothing else: no
 polling the process, no tailing its output, no other commands. Every poll spends context for zero
 information. Launch a benchmark command only when none is running.
@@ -50,12 +50,13 @@ until the session ends: a rebuild changes the harness under both sides.
 
 ## Benchmark suite
 
-31 benchmarks in 5 groups: `access` (5), `entity` (6), `iteration` (11), `many` (7), `reference`
-(2), each one a `bench()` call in `benchmarks/<group>.bench.ts`. gymrat's bench command passes
-`--runtime node`, so the session records 31 gating `#time` metrics, named `node/<group>/<name>#time`
-(`node/access/get_1field`). Memory is the allocation gate's job. No `filter` is configured: gymrat
-names metrics with their runtime, and repset's `--filter` takes one regular expression over case
-ids, so all 31 gate a `keep`. The primary metric is the geomean of all of them (gymrat's default).
+55 benchmarks in 6 groups: `access` (5), `entity` (6), `in-loop` (24), `iteration` (11), `many` (7),
+`reference` (2), each one a `bench()` call in `benchmarks/<group>.bench.ts`. gymrat's bench command
+passes `--runtime node`, so the session records 55 gating `#time` metrics, named
+`node/<group>/<name>#time` (`node/access/get_1field`). Memory is the allocation gate's job. No
+`filter` is configured: gymrat names metrics with their runtime, and repset's `--filter` takes one
+regular expression over case ids, so all 55 gate a `keep`. The primary metric is the geomean of all
+of them (gymrat's default).
 
 `task bench` compiles the suite to JavaScript under `.bench/plain/`, then runs repset on it;
 `task bench-optimized` does the same under `.bench/optimized/`, with every `each()` call the

@@ -3,8 +3,124 @@
  * wording never depends on the compiler.
  */
 
-import { compareCodeUnits, DETAIL_PLACEHOLDER, type Position, reasonInfo } from "./facts.js";
+import { compareCodeUnits, type Position, type Reason } from "./facts.js";
 import type { Bail } from "./plan.js";
+
+/**
+ * When a reason is reported. `silent` marks a call the optimizer leaves alone by design and is never
+ * reported. `strict` marks an eligible call that could not be proven: an error under strict, nothing
+ * otherwise. `warning` marks a contract violation reported in every build: an error under strict, a
+ * warning otherwise.
+ */
+export type Category = "silent" | "strict" | "warning";
+
+export interface ReasonInfo {
+  readonly id: Reason;
+  /** Fills the parenthesis of the diagnostic message. */
+  readonly text: string;
+  /** Follows the message; absent when the reason has none. */
+  readonly hint?: string;
+  /** The diagnostic code; absent for a silent reason, which is never reported. */
+  readonly code?: number;
+  readonly category: Category;
+}
+
+/** Where the diagnostic writer substitutes a bail's detail in the text of a reason. */
+export const DETAIL_PLACEHOLDER = "<detail>";
+
+// Codes are never reused: a reason that leaves the catalog leaves its code retired.
+const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
+  SHAPE_UNRESOLVED: {
+    code: 99_910,
+    category: "strict",
+    text: "the storage's archetype shape is not known statically",
+    hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
+  },
+  STORAGES_DYNAMIC: {
+    code: 99_912,
+    category: "strict",
+    text: "the storages argument is not an array literal of typed storages",
+  },
+  CALLBACK_NOT_INLINE: {
+    code: 99_913,
+    category: "strict",
+    text: "the callback is not written inline",
+    hint: "Write `(e) => { ... }` at the call site.",
+  },
+  CALLBACK_PARAMS: {
+    code: 99_914,
+    category: "strict",
+    text:
+      "the callback has a defaulted, rest, or array-pattern parameter, more than one parameter, " +
+      "or a `var` redeclaring a destructured parameter",
+    hint: "Use `(e)` or an object pattern.",
+  },
+  CALLBACK_ASYNC: {
+    code: 99_915,
+    category: "warning",
+    text: "the callback is async",
+    hint: "Views are valid only until the callback returns; collect ids and await between passes.",
+  },
+  CALLBACK_GENERATOR: {
+    code: 99_916,
+    category: "strict",
+    text: "the callback is a generator function",
+  },
+  CALLBACK_FUNCTION_BINDINGS: {
+    code: 99_917,
+    category: "strict",
+    text: "the callback uses `this`, `arguments`, `new.target`, or its own name",
+    hint: "Use an arrow function.",
+  },
+  VIEW_ESCAPES: {
+    code: 99_918,
+    category: "strict",
+    text: `the view \`e\` is used as a value (\`${DETAIL_PLACEHOLDER}\`)`,
+    hint: "Read fields on `e`, or keep `e.id`.",
+  },
+  UNSUPPORTED_ASSIGNMENT: {
+    code: 99_919,
+    category: "strict",
+    text: "a field is the target of a destructuring assignment or a `for…of` head",
+  },
+  INTERNAL: {
+    code: 99_920,
+    category: "strict",
+    text: `internal error (\`${DETAIL_PLACEHOLDER}\`); please report it`,
+  },
+  NDEBUG_BOUND: {
+    code: 99_921,
+    category: "warning",
+    text: "`NDEBUG` is declared in scope at the call",
+    hint: "Rename the declaration; the optimized loop's debug check reads the global `NDEBUG`.",
+  },
+  ARG_COUNT: {
+    category: "silent",
+    text: "argument count matches no rewritable overload",
+  },
+  NOT_STATEMENT: {
+    category: "silent",
+    text: "the call's value is used",
+  },
+  OP_NOT_REWRITTEN: {
+    category: "silent",
+    text: "the call form has no rewrite in this version",
+  },
+  ELISION_UNSAFE: {
+    category: "silent",
+    text: "the current entity can have left the loop's row by the time the call runs",
+  },
+};
+
+/**
+ * The catalog row of a reason, built anew on each call.
+ *
+ * @param reason - Reason to describe.
+ * @returns The catalog entry for `reason`, with its `id` set to `reason`.
+ */
+export function reasonInfo(reason: Reason): ReasonInfo {
+  return { id: reason, ...REASON_CATALOG[reason] };
+}
 
 /** An `INTERNAL` bail covering a whole file: analyzing the file threw, so it names no call. */
 export interface FileBail {

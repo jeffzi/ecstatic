@@ -13,7 +13,8 @@ const Tally = component("SignTally", { first: ref<number>(), second: ref<number>
  * the columns, and nested field reads whose bindings stay assignable; then field defaults that see the enclosing
  * scope but not the names the body declares.
  *
- * @returns What the bodies bound, with each id as its index in spawn order, and each row's fields after the loops.
+ * @returns What the bodies bound, with each id as its index in spawn order, and each row's position and pace after
+ * the loops.
  */
 export function scenario(): unknown {
   const storage = register(createWorld(), archetype([Spot, Pace, Tally]));
@@ -84,6 +85,7 @@ export function scenario(): unknown {
     fields: ids.map((id) => [
       get(storage, id, Spot.x),
       get(storage, id, Spot.y),
+      get(storage, id, Pace.dx),
       get(storage, id, Pace.dy),
     ]),
   };

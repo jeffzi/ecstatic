@@ -5,11 +5,14 @@ import {
   components,
   createWorld,
   despawn,
+  disable,
   each,
+  enable,
   f32,
   get,
   i16,
   register,
+  relation,
   set,
   spawn,
   spawnMany,
@@ -235,6 +238,70 @@ describe("each — edge cases", () => {
 
     assert(col != null);
     expect(col["active"]?.[0]).toBe(1);
+  });
+});
+
+describe("each — ops on the current entity", () => {
+  const { EachTestArmor: Armor } = components({ EachTestArmor: { hp: 5 } });
+
+  /** A world and its storage of four rows whose x is 1 to 4, each wearing armor. */
+  function createArmored() {
+    const world = createWorld();
+    const storage = register(world, archetype([Position], [Armor]));
+    for (const x of [1, 2, 3, 4]) {
+      spawn(storage, { EachTestPosition: { x }, EachTestArmor: {} });
+    }
+    return { world, storage };
+  }
+
+  it("enable errors for a relation a cast hides #checked", () => {
+    const Bond = relation("EachTestBond");
+    const hidden = Bond as unknown as typeof Armor;
+    const { storage } = createArmored();
+
+    expect(() => {
+      each(storage, (e) => {
+        enable(storage, e.id, hidden);
+      });
+    }).toThrow(/EachTestBond.*link\(\)/u);
+  });
+
+  it("set errors for a component its own value disables #checked", () => {
+    const { storage } = createArmored();
+
+    // The scan in tests/integration/unstripped.test.ts needs a module of this suite whose output
+    // holds a not-enabled guard, and this call compiles to the only one.
+    expect(() => {
+      each(storage, { all: [Armor] }, (e) => {
+        set(storage, e.id, Armor.hp, (disable(storage, e.id, Armor), 7));
+      });
+    }).toThrow(/EachTestArmor.*not enabled/u);
+  });
+
+  it("a pass visits every entity once when some despawn themselves", () => {
+    const { storage } = createArmored();
+
+    let visited = "";
+    each(storage, (e) => {
+      visited += `${e.EachTestPosition.x};`;
+      if (e.EachTestPosition.x % 2 === 1) despawn(storage, e.id);
+    });
+
+    expect(visited).toBe("4;3;2;1;");
+    expect(storage.n).toBe(2);
+  });
+
+  it("a filtered pass visits every match once when some despawn themselves", () => {
+    const { world, storage } = createArmored();
+
+    let visited = "";
+    each(storage, { all: [Armor] }, (e) => {
+      visited += `${e.EachTestPosition.x};`;
+      if (e.EachTestPosition.x % 2 === 1) despawn(world, e.id);
+    });
+
+    expect(visited).toBe("4;3;2;1;");
+    expect(storage.n).toBe(2);
   });
 });
 

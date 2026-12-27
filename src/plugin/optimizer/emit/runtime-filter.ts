@@ -16,14 +16,12 @@
 
 import { type Expression, NodeFlags, type Statement, SyntaxKind } from "typescript/ast";
 import {
-  createArrayLiteralExpression,
   createBlock,
   createExpressionStatement,
   createForStatement,
   createIdentifier,
   createIfStatement,
   createPostfixUnaryExpression,
-  createPrefixUnaryExpression,
   createSpreadElement,
   createTypeOfExpression,
   createVariableDeclarationList,
@@ -35,6 +33,7 @@ import { type NodeTable, tableNode } from "../nodes.js";
 import type { Mode, RuntimePlannedFilter } from "../plan.js";
 import type { Rule } from "./catalog.js";
 import {
+  arrayLiteral,
   assignTo,
   binary,
   conditional,
@@ -45,6 +44,7 @@ import {
   letStatement,
   member,
   namespaceCall,
+  negate,
   numeric,
   string,
   undefinedValue,
@@ -154,7 +154,7 @@ function every(...operands: readonly [Expression, ...Expression[]]): Expression 
  * @returns `[...iterable]`.
  */
 function copied(iterable: Expression): Expression {
-  return createArrayLiteralExpression([createSpreadElement(iterable)], false);
+  return arrayLiteral([createSpreadElement(iterable)]);
 }
 
 /**
@@ -163,7 +163,7 @@ function copied(iterable: Expression): Expression {
  * @returns `[]`.
  */
 function emptyArray(): Expression {
-  return createArrayLiteralExpression([], false);
+  return arrayLiteral([]);
 }
 
 /** The statements and reads a non-literal filter adds to one inlined loop. */
@@ -271,10 +271,7 @@ export class RuntimeFilterPass implements RowFilter {
       letStatement([declaration(hit, identities)]),
       ...axes.map((axis) => this.#elementCheck(axis, slot(IDS[axis.key]), locals)),
       letStatement([declaration(matcher, slot(SLOT.matcher))]),
-      createIfStatement(
-        createPrefixUnaryExpression(SyntaxKind.ExclamationToken, id(hit)),
-        createBlock(this.#miss(storage, axes, own, slot), true),
-      ),
+      createIfStatement(negate(id(hit)), createBlock(this.#miss(storage, axes, own, slot), true)),
     ];
   }
 

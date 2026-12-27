@@ -70,12 +70,13 @@ export const Sized = archetype([Position, Scale]);
 
 // guarded registers a Guarded storage holding a row with every optional enabled, then a row with none.
 export function guarded() {
-    const storage = register(createWorld(), Guarded);
+    const world = createWorld();
+    const storage = register(world, Guarded);
     const ids = [
         spawn(storage, { Position: { x: 1, y: 0 }, Flags: { on: true }, Shield: { hp: 5, up: true, level: 2 }, Boost: true }),
         spawn(storage, { Position: { x: 2, y: 0 } }),
     ];
-    return { storage, ids };
+    return { world, storage, ids };
 }
 
 // marked registers a Marked storage holding a row whose Mark is enabled with both fields unset, then a row without it.
@@ -131,7 +132,10 @@ export interface RunCase {
  * @param modes - The modes the scenario ran in.
  * @returns `expected` keyed by `runtime` and by each mode.
  */
-export function everyMode(expected: unknown, modes: readonly Mode[] = MODES): unknown {
+export function everyMode(
+  expected: unknown,
+  modes: readonly Mode[] = MODES,
+): Record<string, unknown> {
   return Object.fromEntries(["runtime", ...modes].map((run) => [run, expected]));
 }
 
@@ -384,8 +388,11 @@ export class EmitProject {
   /**
    * Plans `source`, opened by {@link CASE_PRELUDE}, and writes its rewrite in each of `modes`.
    *
+   * @param source - The case file's text after the prelude, exporting a `scenario` function.
+   * @param modes - The modes the rewrite runs in.
    * @returns The module paths, relative to `app/`, of the case file under `runtime` and of each
    *   rewrite under its mode.
+   * @throws Error when the plan rewrites no site.
    */
   async #emitModes(source: string, modes: readonly Mode[]): Promise<Record<string, string>> {
     const planned = await this.planned(CASE_PRELUDE + source);

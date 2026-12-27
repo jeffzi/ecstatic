@@ -23,11 +23,7 @@ import {
   type VariableDeclaration,
   type VariableDeclarationList,
 } from "typescript/ast";
-import {
-  createIdentifier,
-  createPrefixUnaryExpression,
-  createVariableDeclarationList,
-} from "typescript/ast/factory";
+import { createIdentifier, createVariableDeclarationList } from "typescript/ast/factory";
 import {
   isBinaryExpression,
   isBindingElement,
@@ -43,6 +39,8 @@ import {
   type ArchShape,
   componentField,
   type Field,
+  optionalBit,
+  optionalComponent,
   shapeComponent,
   type ViewUse,
 } from "../facts.js";
@@ -53,18 +51,24 @@ import { lowerAssign, lowerUpdate } from "./assign.js";
 import type { Rule } from "./catalog.js";
 import {
   binary,
+  call,
   constStatement,
+  debugGate,
   declaration,
   decode,
+  decodeField,
   elementAt,
   IDENTIFIER_NAME,
   keyword,
   letStatement,
+  maskBits,
   member,
+  negate,
   numeric,
   orUndefined,
   parenthesized,
   slotOf,
+  string,
   type Visit,
 } from "./expressions.js";
 import type { NameGenerator } from "./names.js";
@@ -82,6 +86,17 @@ function anyNode(_node: Node): _node is Node {
   return true;
 }
 
+/**
+ * The name a local of a component or a field is named after.
+ *
+ * @param name - The component's or field's name.
+ * @param suffix - What the local holds.
+ * @returns `<name><suffix>` when `name` is an identifier, else the suffix in lowercase.
+ */
+function localBase(name: string, suffix: "Record" | "Component" | "Column"): string {
+  return IDENTIFIER_NAME.test(name) ? `${name}${suffix}` : suffix.toLowerCase();
+}
+
 /** The loop a {@link Lowering} lowers the body of, and where it records its names and rules. */
 export interface LoopFrame {
   readonly shape: ArchShape;
@@ -94,40 +109,50 @@ export interface LoopFrame {
   readonly storage: string;
   /** The name of the row index. */
   readonly row: string;
+  /** The runtime's `DEBUG` initializer. */
+  readonly debug: Expression;
 }
 
 /**
- * The storage reads and view-use lowerings of one inlined loop. Its public members past
- * {@link Lowering.lower} are the row accessors the sibling lowerings of assignments and patterns
- * build from.
+ * The storage reads and view-use lowerings of one inlined loop. Besides the entry points the loop
+ * itself calls, its public members are the row accessors the sibling lowerings of assignments,
+ * patterns, and row calls build from.
  */
 export class Lowering {
   /** Whether the loop hoists the storage's arrays. */
   readonly mode: Mode;
+  /** The name of the local holding the storage. */
+  readonly storage: string;
+  /** The name of the row index. */
+  readonly row: string;
   readonly #shape: ArchShape;
   readonly #names: NameGenerator;
   readonly #applied: Set<Rule>;
-  readonly #storage: string;
-  readonly #row: string;
   readonly #uses = new Map<Node, ViewUse>();
   /** The record local of each component the body touches, in the order its uses first name them. */
   readonly #records = new Map<string, string>();
   /** The columns the body touches, keyed by component and field, in the order its uses first name them. */
   readonly #columns = new Map<string, Column>();
+  /** The local holding the storage's descriptor of each component a primitive takes, by name. */
+  readonly #descriptors = new Map<string, string>();
   readonly #temps: string[] = [];
   /** The base name of every local the loop declares. */
   readonly #bases: string[] = [];
   #entities: string | undefined;
   #mask: string | undefined;
+  readonly #debug: Expression;
+  /** The local holding whether the runtime's `DEBUG` holds. */
+  #debugHolds: string | undefined;
 
   /** @param frame - The loop. */
-  constructor({ shape, mode, names, applied, storage, row }: LoopFrame) {
+  constructor({ shape, mode, names, applied, storage, row, debug }: LoopFrame) {
     this.#shape = shape;
     this.mode = mode;
     this.#names = names;
     this.#applied = applied;
-    this.#storage = storage;
-    this.#row = row;
+    this.storage = storage;
+    this.row = row;
+    this.#debug = debug;
   }
 
   /**
@@ -141,7 +166,7 @@ export class Lowering {
    */
   collect(table: NodeTable, use: ViewUse): void {
     this.#uses.set(tableNode(table, use.node, "view use", anyNode), use);
-    if (use.kind !== "id" && use.field !== "") this.#column(use);
+    if (use.kind !== "id" && use.field !== "") this.#column(use.comp, use.field);
   }
 
   /**
@@ -162,15 +187,16 @@ export class Lowering {
   /**
    * The statements declaring, once per call, the record of every component the body touched, read
    * through the storage's per-component alias; in hoisted mode every touched column, the entity
-   * array, and the presence mask; and the temps the lowerings hold values in. Call it once the
-   * body is lowered.
+   * array, and the presence mask; the component descriptors the row calls pass; whether the
+   * runtime's `DEBUG` holds, when a row call checks it; and the temps the lowerings hold values in.
+   * Call it once the body is lowered.
    *
    * @returns The statements, in that order.
    */
   hoists(): Statement[] {
     const statements: Statement[] = [];
     const records = [...this.#records].map(([comp, name]) =>
-      declaration(name, member(createIdentifier(this.#storage), comp)),
+      declaration(name, member(createIdentifier(this.storage), comp)),
     );
     const hoisted = [...this.#columns.values()].flatMap(({ record, field, local }) =>
       local === undefined ? [] : [declaration(local, member(createIdentifier(record), field))],
@@ -179,9 +205,17 @@ export class Lowering {
       [this.#entities, "entities"],
       [this.#mask, "mask"],
     ] as const) {
-      if (name !== undefined) hoisted.push(declaration(name, this.#storageArray(array)));
+      if (name !== undefined) hoisted.push(declaration(name, this.#storageMember(array)));
     }
-    for (const declarations of [records, hoisted]) {
+    const descriptors = [...this.#descriptors].map(([comp, name]) =>
+      declaration(
+        name,
+        call(member(this.#storageMember("componentByName"), "get"), [string(comp)]),
+      ),
+    );
+    const debugLocal =
+      this.#debugHolds === undefined ? [] : [declaration(this.#debugHolds, debugGate(this.#debug))];
+    for (const declarations of [records, hoisted, descriptors, debugLocal]) {
       if (declarations.length > 0) statements.push(constStatement(declarations));
     }
     if (this.#temps.length > 0) {
@@ -215,7 +249,7 @@ export class Lowering {
       case "field-update":
         return lowerUpdate(this, narrow(node, isUpdateExpression, use), use);
       case "presence":
-        this.noteSlot(use, "presence-required", "presence-optional");
+        this.noteSlot(use.comp, "presence-required", "presence-optional");
         return this.present(use, narrow(node, isExpression, use));
       case "compare":
         return this.#compare(narrow(node, isBinaryExpression, use), use);
@@ -297,7 +331,7 @@ export class Lowering {
    * @throws Error when the use goes through an alias with no slot expression.
    */
   tagValue(use: ViewUse, slot: Expression | undefined): Expression {
-    this.noteSlot(use, "required-tag", "optional-tag");
+    this.noteSlot(use.comp, "required-tag", "optional-tag");
     const isTrue = keyword(SyntaxKind.TrueKeyword);
     return this.isOptional(use.comp) ? orUndefined(this.present(use, slot), isTrue) : isTrue;
   }
@@ -327,14 +361,14 @@ export class Lowering {
   }
 
   /**
-   * Records the rule of a use's slot.
+   * Records the rule of an access to a component, by whether the loop's shape requires it.
    *
-   * @param use - The view use.
-   * @param required - The rule when the slot is a required component's.
-   * @param optional - The rule when it is an optional component's.
+   * @param component - The component's name.
+   * @param required - The rule when the component is required.
+   * @param optional - The rule when it is optional.
    */
-  noteSlot(use: ViewUse, required: Rule, optional: Rule): void {
-    this.note(this.isOptional(use.comp) ? optional : required);
+  noteSlot(component: string, required: Rule, optional: Rule): void {
+    this.note(this.isOptional(component) ? optional : required);
   }
 
   /**
@@ -360,14 +394,30 @@ export class Lowering {
       if (slot === undefined) throw new Error(`emit: the alias use of ${use.comp} has no slot`);
       return getSynthesizedDeepClone(skipWrappers(slot));
     }
-    const index = this.#shape.optional.findIndex(({ name }) => name === use.comp);
-    if (index < 0) return keyword(SyntaxKind.TrueKeyword);
-    const masked = binary(
-      this.atRow(this.#maskArray()),
-      SyntaxKind.AmpersandToken,
-      numeric(String(2 ** index)),
-    );
-    return decode(parenthesized(masked));
+    if (!this.isOptional(use.comp)) return keyword(SyntaxKind.TrueKeyword);
+    return decode(maskBits(this.rowMask(), this.presenceBits([use.comp])));
+  }
+
+  /**
+   * The presence bits of the optional components enabled on the row.
+   *
+   * @returns `mask[i]`.
+   */
+  rowMask(): Expression {
+    return this.atRow(this.#maskArray());
+  }
+
+  /**
+   * The presence bits of some optional components, as the mask of a row holds them.
+   *
+   * @param comps - The components' names, each an optional of the shape; order is irrelevant and
+   *   duplicates collapse into one bit.
+   * @returns Their combined bits, as an unsigned literal.
+   */
+  presenceBits(comps: readonly string[]): Expression {
+    let bits = 0;
+    for (const comp of comps) bits |= optionalBit(this.#shape, comp) ?? 0;
+    return numeric(String(bits >>> 0));
   }
 
   /**
@@ -395,7 +445,7 @@ export class Lowering {
    */
   read(use: ViewUse, array: Expression): Expression {
     const element = this.atRow(array);
-    return this.field(use).kind === "boolean" ? decode(element) : element;
+    return decodeField(this.field(use), element);
   }
 
   /**
@@ -405,7 +455,7 @@ export class Lowering {
    * @returns `array[i]`.
    */
   atRow(array: Expression): Expression {
-    return elementAt(array, createIdentifier(this.#row));
+    return elementAt(array, createIdentifier(this.row));
   }
 
   /**
@@ -417,10 +467,43 @@ export class Lowering {
    */
   columnArray(use: ViewUse): Expression {
     if (shapeComponent(this.#shape, use.comp)?.relation === true) this.note("relation-data-field");
-    const column = this.#column(use);
+    return this.columnOf(use.comp, use.field);
+  }
+
+  /**
+   * A column of a component, a relation's `target` included.
+   *
+   * @param comp - The component's name.
+   * @param field - The field's name.
+   * @returns The hoisted column, or in realloc-safe mode the record's current one.
+   */
+  columnOf(comp: string, field: string): Expression {
+    const column = this.#column(comp, field);
     return column.local === undefined
       ? member(createIdentifier(column.record), column.field)
       : createIdentifier(column.local);
+  }
+
+  /**
+   * The storage's own descriptor of a component, which an archetype never replaces, so both modes
+   * look it up once per call.
+   *
+   * @param comp - The component's name.
+   * @returns The local holding it.
+   */
+  descriptorOf(comp: string): Expression {
+    return createIdentifier(this.#componentLocal(this.#descriptors, comp, "Component"));
+  }
+
+  /**
+   * Whether the runtime's `DEBUG` holds, read once per call: a read of the `NDEBUG` global on every
+   * row can cost more than the runtime call a row call replaces.
+   *
+   * @returns The local holding it.
+   */
+  debugHolds(): Expression {
+    this.#debugHolds ??= this.#local("debug");
+    return createIdentifier(this.#debugHolds);
   }
 
   /**
@@ -430,7 +513,7 @@ export class Lowering {
    * @returns Whether it is optional.
    */
   isOptional(comp: string): boolean {
-    return this.#shape.optional.some(({ name }) => name === comp);
+    return optionalComponent(this.#shape, comp) !== undefined;
   }
 
   /**
@@ -462,7 +545,7 @@ export class Lowering {
   }
 
   #fieldRead(slot: Expression, use: ViewUse): Expression {
-    this.noteSlot(use, "read-required-field", "read-optional-field");
+    this.noteSlot(use.comp, "read-required-field", "read-optional-field");
     this.noteNonNull(slot);
     if (this.field(use).kind === "boolean") this.note("read-boolean-field");
     return this.read(use, this.guardedColumn(use, slot));
@@ -484,7 +567,7 @@ export class Lowering {
    * @returns `(present || right)`.
    */
   #coalesce(node: BinaryExpression, use: ViewUse, visit: Visit): Expression {
-    this.noteSlot(use, "coalesce-required", "coalesce-optional");
+    this.noteSlot(use.comp, "coalesce-required", "coalesce-optional");
     const right = visitNode(node.right, visit, isExpression);
     return parenthesized(binary(this.present(use, node.left), SyntaxKind.BarBarToken, right));
   }
@@ -510,7 +593,7 @@ export class Lowering {
       this.note(equal ? "compare-null-strict-equal" : "compare-null-strict-not-equal");
       return keyword(equal ? SyntaxKind.FalseKeyword : SyntaxKind.TrueKeyword);
     }
-    this.noteSlot(use, "presence-required", "presence-optional");
+    this.noteSlot(use.comp, "presence-required", "presence-optional");
     const present = this.present(use, slot);
     if (
       operator === SyntaxKind.EqualsEqualsEqualsToken ||
@@ -522,41 +605,45 @@ export class Lowering {
   }
 
   #entityArray(): Expression {
-    if (this.mode === "realloc-safe") return this.#storageArray("entities");
+    if (this.mode === "realloc-safe") return this.#storageMember("entities");
     this.#entities ??= this.#local("entities");
     return createIdentifier(this.#entities);
   }
 
   #maskArray(): Expression {
-    if (this.mode === "realloc-safe") return this.#storageArray("mask");
+    if (this.mode === "realloc-safe") return this.#storageMember("mask");
     this.#mask ??= this.#local("mask");
     return createIdentifier(this.#mask);
   }
 
-  #column(use: ViewUse): Column {
-    const key = `${use.comp}\u0000${use.field}`;
+  #column(comp: string, field: string): Column {
+    const key = `${comp}\u0000${field}`;
     let column = this.#columns.get(key);
     if (column === undefined) {
-      const record = this.#record(use.comp);
-      const base = IDENTIFIER_NAME.test(use.field) ? `${use.field}Column` : "column";
+      const record = this.#componentLocal(this.#records, comp, "Record");
+      const base = localBase(field, "Column");
       const local = this.mode === "hoisted" ? this.#local(base) : undefined;
-      column = { record, field: use.field, local };
+      column = { record, field, local };
       this.#columns.set(key, column);
     }
     return column;
   }
 
-  #record(comp: string): string {
-    let record = this.#records.get(comp);
-    if (record === undefined) {
-      record = this.#local(IDENTIFIER_NAME.test(comp) ? `${comp}Record` : "record");
-      this.#records.set(comp, record);
+  #componentLocal(
+    locals: Map<string, string>,
+    comp: string,
+    suffix: "Record" | "Component",
+  ): string {
+    let local = locals.get(comp);
+    if (local === undefined) {
+      local = this.#local(localBase(comp, suffix));
+      locals.set(comp, local);
     }
-    return record;
+    return local;
   }
 
-  #storageArray(name: string): Expression {
-    return member(createIdentifier(this.#storage), name);
+  #storageMember(name: string): Expression {
+    return member(createIdentifier(this.storage), name);
   }
 
   #local(base: string): string {
@@ -587,10 +674,6 @@ function noLowering(use: ViewUse): Error {
   return new Error(
     `emit: the view use of ${use.comp}.${use.field}, kind ${use.kind}, has no lowering`,
   );
-}
-
-function negate(operand: Expression): Expression {
-  return createPrefixUnaryExpression(SyntaxKind.ExclamationToken, operand);
 }
 
 /**

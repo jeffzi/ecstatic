@@ -1,0 +1,132 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: row-set-required
+// rewrite-applies: row-set-record
+import { archetype, component, createWorld, each, get, ref, register, set, spawn } from "ecstatic";
+
+const Sheet = component("LatchSheet", { count: 0, lit: false, text: "", held: ref() });
+const Lamp = component("LatchLamp", { watts: 0, on: false });
+
+/** The values a row is given. */
+interface Given {
+  readonly count: number;
+  readonly lit: boolean;
+  readonly text: string;
+  readonly held: string | undefined;
+}
+
+const FULL: Given = { count: 1, lit: true, text: "new", held: "new" };
+/** Values through a cast that hides that every one is `undefined`. */
+const BLANK = {} as Given;
+
+/**
+ * Writes records whose values can be `undefined`, which leaves the field as it is, beside literals, which cannot.
+ *
+ * @returns Every field of each row after each loop.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const storage = register(world, archetype([Sheet], [Lamp]));
+  const lamp = { watts: 40, on: true };
+  const ids = [
+    spawn(storage, { LatchSheet: { count: 0, text: "kept", held: "kept" }, LatchLamp: lamp }),
+    spawn(storage, { LatchSheet: { count: 1, text: "kept", held: "kept" }, LatchLamp: lamp }),
+  ];
+  const read = (): unknown[] =>
+    ids.map((id) => {
+      const held = get(storage, id, Sheet.held);
+      return [
+        get(storage, id, Sheet.count),
+        get(storage, id, Sheet.lit),
+        get(storage, id, Sheet.text),
+        typeof held === "function" ? "function" : held,
+        get(storage, id, Lamp.watts),
+        get(storage, id, Lamp.on),
+      ];
+    });
+  const passes: unknown[] = [];
+
+  {
+      const storage_1 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c10:LatchSheet{5:count=n,4:held=p,3:lit=b,4:text=p}|c9:LatchLamp{2:on=b,5:watts=n}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const LatchSheetRecord = storage_1.LatchSheet, LatchLampRecord = storage_1.LatchLamp;
+          const countColumn = LatchSheetRecord.count, litColumn = LatchSheetRecord.lit, textColumn = LatchSheetRecord.text, heldColumn = LatchSheetRecord.held, wattsColumn = LatchLampRecord.watts, onColumn = LatchLampRecord.on, entities = storage_1.entities, mask = storage_1.mask;
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_1, value, value_1, value_2, value_3, component_2, value_4, value_5;
+          for (let i = n - 1; i >= 0; i--) {
+              const next = countColumn[i] === 1 ? FULL : BLANK;
+              (component_1 = Sheet, value = next.count, value_1 = next.lit, value_2 = next.text, value_3 = next.held, (debug && !ecstatic_internal.isStorageComponent(storage_1, "LatchSheet", component_1) ? set(storage, entities[i], component_1, { count: value, lit: value_1, text: value_2, held: value_3 }) : (value !== void 0 && (countColumn[i] = value), value_1 !== void 0 && (litColumn[i] = (value_1 === true ? 1 : 0)), value_2 !== void 0 && (textColumn[i] = value_2), value_3 !== void 0 && (heldColumn[i] = value_3))));
+              (component_2 = Lamp, value_4 = 25, value_5 = next.lit, (debug && !ecstatic_internal.isStorageComponent(storage_1, "LatchLamp", component_2) ? set(storage, entities[i], component_2, { watts: value_4, on: value_5 }) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("LatchLamp") : (wattsColumn[i] = value_4, value_5 !== void 0 && (onColumn[i] = (value_5 === true ? 1 : 0))))));
+          }
+      }
+  }
+  passes.push(read());
+
+  {
+      const storage_2 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c10:LatchSheet{5:count=n,4:held=p,3:lit=b,4:text=p}|c9:LatchLamp{2:on=b,5:watts=n}");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          const LatchSheetRecord_1 = storage_2.LatchSheet, LatchLampRecord_1 = storage_2.LatchLamp;
+          const litColumn_1 = LatchSheetRecord_1.lit, textColumn_1 = LatchSheetRecord_1.text, heldColumn_1 = LatchSheetRecord_1.held, onColumn_1 = LatchLampRecord_1.on, wattsColumn_1 = LatchLampRecord_1.watts, entities_1 = storage_2.entities, mask_1 = storage_2.mask;
+          const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_3, value_6, value_7, value_8, component_4, value_9, value_10;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              (component_3 = Sheet, value_6 = false, value_7 = "plain", value_8 = { size: 1 }, (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "LatchSheet", component_3) ? set(storage, entities_1[i_1], component_3, { lit: value_6, text: value_7, held: value_8 }) : (litColumn_1[i_1] = (value_6 === true ? 1 : 0), textColumn_1[i_1] = value_7, heldColumn_1[i_1] = value_8)));
+              (component_4 = Lamp, value_9 = true, value_10 = 60, (debug_1 && !ecstatic_internal.isStorageComponent(storage_2, "LatchLamp", component_4) ? set(storage, entities_1[i_1], component_4, { on: value_9, watts: value_10 }) : (debug_1 && ((mask_1[i_1] & 1) === 0) ? ecstatic_internal.throwNotEnabled("LatchLamp") : (onColumn_1[i_1] = (value_9 === true ? 1 : 0), wattsColumn_1[i_1] = value_10))));
+          }
+      }
+  }
+  passes.push(read());
+
+  {
+      const storage_3 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c10:LatchSheet{5:count=n,4:held=p,3:lit=b,4:text=p}|c9:LatchLamp{2:on=b,5:watts=n}");
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const LatchSheetRecord_2 = storage_3.LatchSheet;
+          const countColumn_1 = LatchSheetRecord_2.count, textColumn_2 = LatchSheetRecord_2.text, heldColumn_2 = LatchSheetRecord_2.held, entities_2 = storage_3.entities;
+          const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_5, value_11, value_12;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              (component_5 = Sheet, value_11 = `row ${countColumn_1[i_2]}`, value_12 = [1], (debug_2 && !ecstatic_internal.isStorageComponent(storage_3, "LatchSheet", component_5) ? set(storage, entities_2[i_2], component_5, { text: value_11, held: value_12 }) : (textColumn_2[i_2] = value_11, heldColumn_2[i_2] = value_12)));
+          }
+      }
+  }
+  passes.push(read());
+
+  {
+      const storage_4 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c10:LatchSheet{5:count=n,4:held=p,3:lit=b,4:text=p}|c9:LatchLamp{2:on=b,5:watts=n}");
+      const n_3 = storage_4.n;
+      if (n_3 > 0) {
+          const LatchSheetRecord_3 = storage_4.LatchSheet;
+          const textColumn_3 = LatchSheetRecord_3.text, heldColumn_3 = LatchSheetRecord_3.held, entities_3 = storage_4.entities;
+          const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_6, value_13, value_14;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              (component_6 = Sheet, value_13 = `bare`, value_14 = { held: () => 1 }.held, (debug_3 && !ecstatic_internal.isStorageComponent(storage_4, "LatchSheet", component_6) ? set(storage, entities_3[i_3], component_6, { text: value_13, held: value_14 }) : (textColumn_3[i_3] = value_13, heldColumn_3[i_3] = value_14)));
+          }
+      }
+  }
+  passes.push(read());
+
+  {
+      const storage_5 = storage;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c10:LatchSheet{5:count=n,4:held=p,3:lit=b,4:text=p}|c9:LatchLamp{2:on=b,5:watts=n}");
+      const n_4 = storage_5.n;
+      if (n_4 > 0) {
+          const LatchSheetRecord_4 = storage_5.LatchSheet;
+          const countColumn_2 = LatchSheetRecord_4.count, heldColumn_4 = LatchSheetRecord_4.held, entities_4 = storage_5.entities;
+          const debug_4 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_7, value_15;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              (component_7 = Sheet, value_15 = countColumn_2[i_4] === 1 ? "last" : undefined, (debug_4 && !ecstatic_internal.isStorageComponent(storage_5, "LatchSheet", component_7) ? set(storage, entities_4[i_4], component_7.held, value_15) : heldColumn_4[i_4] = value_15));
+          }
+      }
+  }
+  passes.push(read());
+
+  return passes;
+}

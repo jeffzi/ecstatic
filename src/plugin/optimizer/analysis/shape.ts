@@ -38,14 +38,14 @@ import {
   isSymbolKeyed,
   symbolName,
 } from "./checker-fields.js";
+import { consultedType } from "./consulted.js";
+import type { PackageRoots } from "./roots.js";
 import {
   componentName,
   consultDeclarations,
   consultedProperty,
-  consultedType,
   consultTypeDeclarations,
-} from "./consulted.js";
-import type { PackageRoots } from "./roots.js";
+} from "./type-declarations.js";
 
 /** What an `each` call's storages argument says about the archetypes it iterates. */
 export interface ShapeResolution {

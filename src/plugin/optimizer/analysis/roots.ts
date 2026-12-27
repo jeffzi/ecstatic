@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-import type { CallExpression, Identifier, Node } from "typescript/ast";
+import { type CallExpression, type Identifier, type Node, NodeFlags } from "typescript/ast";
 import { isIdentifier, isPropertyAccessExpression } from "typescript/ast/is";
 
-import { type Checker, declarationFileNames, resolveSymbol } from "../compiler.js";
+import { type Checker, declarationFileNames, resolveSymbol, SymbolFlags } from "../compiler.js";
 import { type Op, opByName } from "../facts.js";
+import { skipWrappers } from "../syntax.js";
 import { symbolName } from "./checker-fields.js";
 
 /** A path, relative to a package root, inside its runtime: its sources or its build. */
@@ -113,8 +114,29 @@ export async function recognize(
 }
 
 /**
- * The identifier naming a callee: the callee itself (`each(...)`) or the property of a namespace
- * access (`ecs.each(...)`).
+ * Whether a rewrite may drop the callee of a recognized call: reading it runs no code, cannot throw,
+ * and never skips the call. That holds for a name on its own (`each(...)`) and for a property of a
+ * namespace import (`ecs.each(...)`), parenthesized or non-null-asserted. Any other receiver can have
+ * a side effect or be undefined, and an optional chain can skip the call.
+ *
+ * @param checker - Checker of the program holding `call`.
+ * @param call - The recognized call.
+ * @returns Whether the call can be replaced without evaluating its callee.
+ * @throws When the compiler process has exited.
+ */
+export async function hasDroppableCallee(checker: Checker, call: CallExpression): Promise<boolean> {
+  if ((call.flags & NodeFlags.OptionalChain) !== 0) return false;
+  const callee = call.expression;
+  if (!isPropertyAccessExpression(callee)) return true;
+  const receiver = skipWrappers(callee.expression);
+  if (!isIdentifier(receiver)) return false;
+  const symbol = await resolveSymbol(checker, receiver);
+  return symbol !== undefined && (symbol.flags & SymbolFlags.ValueModule) !== 0;
+}
+
+/**
+ * The identifier naming a callee: the callee itself (`each(...)`) or the property of an access
+ * (`ecs.each(...)`), whatever its receiver.
  *
  * @param callee - The call's callee.
  * @returns The identifier, or undefined for any other callee shape.

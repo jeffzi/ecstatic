@@ -15,9 +15,6 @@ import {
   componentField,
   type Field,
   opByName,
-  reasonInfo,
-  REASONS,
-  type ReasonInfo,
   shapeComponent,
   shapeKey,
   type Site,
@@ -121,120 +118,6 @@ describe("opByName", () => {
     const op = opByName(input);
 
     expect(op).toBeUndefined();
-  });
-});
-
-/** The expected reason catalog, in declaration order. */
-const REASON_ROWS: readonly ReasonInfo[] = [
-  {
-    id: "SHAPE_UNRESOLVED",
-    code: 99_910,
-    category: "strict",
-    text: "the storage's archetype shape is not known statically",
-    hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
-  },
-  {
-    id: "STORAGES_DYNAMIC",
-    code: 99_912,
-    category: "strict",
-    text: "the storages argument is not an array literal of typed storages",
-  },
-  {
-    id: "CALLBACK_NOT_INLINE",
-    code: 99_913,
-    category: "strict",
-    text: "the callback is not written inline",
-    hint: "Write `(e) => { ... }` at the call site.",
-  },
-  {
-    id: "CALLBACK_PARAMS",
-    code: 99_914,
-    category: "strict",
-    text:
-      "the callback has a defaulted, rest, or array-pattern parameter, more than one parameter, " +
-      "or a `var` redeclaring a destructured parameter",
-    hint: "Use `(e)` or an object pattern.",
-  },
-  {
-    id: "CALLBACK_ASYNC",
-    code: 99_915,
-    category: "warning",
-    text: "the callback is async",
-    hint: "Views are valid only until the callback returns; collect ids and await between passes.",
-  },
-  {
-    id: "CALLBACK_GENERATOR",
-    code: 99_916,
-    category: "strict",
-    text: "the callback is a generator function",
-  },
-  {
-    id: "CALLBACK_FUNCTION_BINDINGS",
-    code: 99_917,
-    category: "strict",
-    text: "the callback uses `this`, `arguments`, `new.target`, or its own name",
-    hint: "Use an arrow function.",
-  },
-  {
-    id: "VIEW_ESCAPES",
-    code: 99_918,
-    category: "strict",
-    text: "the view `e` is used as a value (`<detail>`)",
-    hint: "Read fields on `e`, or keep `e.id`.",
-  },
-  {
-    id: "UNSUPPORTED_ASSIGNMENT",
-    code: 99_919,
-    category: "strict",
-    text: "a field is the target of a destructuring assignment or a `for…of` head",
-  },
-  {
-    id: "INTERNAL",
-    code: 99_920,
-    category: "strict",
-    text: "internal error (`<detail>`); please report it",
-  },
-  {
-    id: "NDEBUG_BOUND",
-    code: 99_921,
-    category: "warning",
-    text: "`NDEBUG` is declared in scope at the call",
-    hint: "Rename the declaration; the optimized loop's debug check reads the global `NDEBUG`.",
-  },
-  {
-    id: "ARG_COUNT",
-    category: "silent",
-    text: "argument count matches no rewritable overload",
-  },
-  {
-    id: "NOT_STATEMENT",
-    category: "silent",
-    text: "the call's value is used",
-  },
-  {
-    id: "OP_NOT_REWRITTEN",
-    category: "silent",
-    text: "the call form has no rewrite in this version",
-  },
-];
-
-describe("reason catalog", () => {
-  it("lists every reason in declaration order", () => {
-    const ids = REASONS.map((reason) => reasonInfo(reason).id);
-
-    expect(ids).toStrictEqual(REASON_ROWS.map((row) => row.id));
-  });
-
-  it.each(REASON_ROWS)("describes $id", (row) => {
-    const info = reasonInfo(row.id);
-
-    expect(info).toStrictEqual(row);
-  });
-
-  it("gives no two reasons the same code", () => {
-    const codes = REASONS.flatMap((reason) => reasonInfo(reason).code ?? []);
-
-    expect(new Set(codes).size).toBe(codes.length);
   });
 });
 

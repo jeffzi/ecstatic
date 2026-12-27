@@ -138,6 +138,70 @@ describe("set", () => {
     expect(get(storage, id, Position.x)).toBe(42);
   });
 
+  describe("when the record holds undefined for a field", () => {
+    const Sheet = component("AccessSheet", {
+      count: 0,
+      total: 0,
+      lit: false,
+      text: "",
+      held: ref<string>(),
+    });
+    const Lamp = component("AccessLamp", { watts: 0, on: false });
+
+    /** An entity whose sheet holds no default value and whose lamp is disabled. */
+    function createSheet() {
+      const world = createWorld();
+      const storage = register(world, archetype([Sheet], [Lamp]));
+      const id = spawn(storage, {
+        AccessSheet: { count: 3, total: 4, lit: true, text: "kept", held: "kept" },
+      });
+      return { world, storage, id };
+    }
+
+    it.each(["storage", "world"] as const)(
+      "keeps the current value of that field and writes the others, in $0 form",
+      (form) => {
+        const sheet = createSheet();
+        const { storage, id } = sheet;
+
+        // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
+        set(sheet[form], id, Sheet, {
+          count: undefined,
+          lit: undefined,
+          text: undefined,
+          held: undefined,
+          total: 9,
+        });
+
+        expect({
+          count: get(storage, id, Sheet.count),
+          lit: get(storage, id, Sheet.lit),
+          text: get(storage, id, Sheet.text),
+          held: get(storage, id, Sheet.held),
+          total: get(storage, id, Sheet.total),
+        }).toStrictEqual({ count: 3, lit: true, text: "kept", held: "kept", total: 9 });
+      },
+    );
+
+    it("errors on an unknown field", () => {
+      const { storage, id } = createSheet();
+      const values: object = { banana: undefined };
+
+      expect(() => {
+        set(storage, id, Sheet, values);
+      }).toThrow("unknown field");
+    });
+
+    it("errors for a disabled optional component #checked", () => {
+      const { storage, id } = createSheet();
+
+      expect(() => {
+        // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
+        set(storage, id, Lamp, { watts: undefined, on: undefined });
+      }).toThrow("component AccessLamp not enabled on entity");
+    });
+  });
+
   it("errors on a stale entity ID #checked", () => {
     const world = createWorld();
     const Arch = archetype([Health]);
@@ -420,6 +484,19 @@ describe("set relation target field guard", () => {
     expect(() => {
       // @ts-expect-error cannot write relation target field — use link() instead
       set(storage, entityId, SetGuardRecord, { target: targetId });
+    }).toThrow("cannot write relation target field — use link() instead");
+  });
+
+  it("rejects an undefined target on the component-record form", () => {
+    const SetGuardUndefined = relation("SetGuardUndefined");
+    const world = createWorld();
+    const targetId = spawn(register(world, archetype([AccessSimple])));
+    const storage = register(world, archetype([AccessSimple, SetGuardUndefined]));
+    const entityId = spawn(storage, { SetGuardUndefined: { target: targetId } });
+
+    expect(() => {
+      // @ts-expect-error cannot write relation target field — use link() instead
+      set(storage, entityId, SetGuardUndefined, { target: undefined });
     }).toThrow("cannot write relation target field — use link() instead");
   });
 

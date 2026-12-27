@@ -1,10 +1,5 @@
 import type { CallExpression, Expression, Node, SourceFile } from "typescript/ast";
-import {
-  isArrayLiteralExpression,
-  isArrowFunction,
-  isCallExpression,
-  isExpressionStatement,
-} from "typescript/ast/is";
+import { isArrayLiteralExpression, isCallExpression } from "typescript/ast/is";
 
 import { type Checker, sourceFileName } from "../compiler.js";
 import {
@@ -15,14 +10,15 @@ import {
   type NodeID,
   type Reason,
   type Site,
-  type StmtContext,
 } from "../facts.js";
 import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
+import { calleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
-import { type PackageRoots, type Recognized, recognize } from "./roots.js";
+import { statementContext } from "./roles.js";
+import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
 import { resolveShapes, type ShapeResolution } from "./shape.js";
 
 /** The ecstatic call sites of one source file, with the node table their node IDs index. */
@@ -55,12 +51,14 @@ export async function analyze(
   const table = new NodeTable();
   if (roots.runtimeRoot(sourceFileName(file)) !== undefined) return { sites: [], table };
   const calls = callsIn(file);
-  const recognized = await Promise.all(calls.map(async (call) => recognize(checker, roots, call)));
   const found = new Map<Node, RecognizedCall>();
-  for (const [i, call] of calls.entries()) {
-    const site = recognized[i];
-    if (site !== undefined) found.set(call, { ...site, call });
-  }
+  await Promise.all(
+    calls.map(async (call) => {
+      const site = await recognize(checker, roots, call);
+      if (site === undefined) return;
+      found.set(call, { ...site, call, files: await calleeFiles(checker, call.expression, roots) });
+    }),
+  );
   const drafts: Draft[] = [];
   collect(file, found, table, drafts);
   const scope: CallbackScope = { checker, roots, table, file };
@@ -71,6 +69,8 @@ export async function analyze(
 /** A call into an ecstatic runtime, with its node. */
 interface RecognizedCall extends Recognized {
   readonly call: CallExpression;
+  /** The app files its callee is read through. */
+  readonly files: readonly string[];
 }
 
 /** A recognized call, its node registered, before its facts are gathered. */
@@ -155,8 +155,10 @@ async function prepareTree(scope: CallbackScope, draft: Draft): Promise<Prepared
 const FILTERED_EACH_ARG_COUNT = 3;
 
 /**
- * Gathers the facts of one site: its argument count, how an `each` passes its storages and filter
- * and what they resolve to, and the queries its inline callback needs.
+ * Gathers the facts of one site: its argument count, whether an `each` keeps its runtime form for
+ * its callee, how an `each` passes its storages and filter and what they resolve to, and the queries
+ * its inline callback needs. Its declaration files leave out the file holding the call, and take in
+ * those its callee, and that of every ecstatic call inside the callback, is read through.
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
@@ -170,13 +172,17 @@ async function prepareSite(
   draft: Draft,
 ): Promise<Omit<PreparedSite, "nested">> {
   const { call, op } = draft;
+  const pos = nodePosition(scope.file, call);
   const args = call.arguments;
   const mismatch = iterates(op) && !matchesArgCount(op, args.length);
+  const wellFormedEach = op === "each" && !mismatch;
+  const kept = wellFormedEach && !(await hasDroppableCallee(scope.checker, call));
   // A call that keeps its runtime form never needs its shapes.
-  const storages = op === "each" && !mismatch ? args[0] : undefined;
+  const storages = wellFormedEach && !kept ? args[0] : undefined;
   const filterArg = args.length === FILTERED_EACH_ARG_COUNT ? args[1] : undefined;
   const each = storages === undefined ? NO_EACH : await readEach(scope, storages, filterArg);
   const reasons: Reason[] = mismatch ? ["ARG_COUNT"] : [];
+  if (kept) reasons.push("OP_NOT_REWRITTEN");
   if (each.reason !== undefined) reasons.push(each.reason);
   const site: Site = {
     callback: undefined,
@@ -185,7 +191,7 @@ async function prepareSite(
     shapes: each.shapes,
     declarationFiles: [...each.declarationFiles],
     root: draft.root,
-    pos: nodePosition(scope.file, call),
+    pos,
     call: draft.id,
     op,
     context: statementContext(call),
@@ -193,7 +199,21 @@ async function prepareSite(
   };
   const registerCallback =
     draft.callback === undefined ? undefined : await prepareCallback(scope, site, draft.callback);
-  return { site, registerFilter: each.filter?.register, registerCallback };
+  const consulted = new Set([
+    ...site.declarationFiles,
+    ...withNested(draft).flatMap(({ files }) => files),
+  ]);
+  consulted.delete(pos.file);
+  return {
+    site: { ...site, declarationFiles: [...consulted].toSorted() },
+    registerFilter: each.filter?.register,
+    registerCallback,
+  };
+}
+
+/** Lists a draft and every draft inside its inline callback, at any depth. */
+function withNested(draft: Draft): Draft[] {
+  return [draft, ...draft.nested.flatMap(withNested)];
 }
 
 /** What the storages and filter arguments of an `each` call resolve to. */
@@ -259,17 +279,4 @@ function finish(prepared: PreparedSite): Site {
   const filter = prepared.registerFilter?.();
   const callback = prepared.registerCallback?.();
   return { ...prepared.site, filter, callback, nested: prepared.nested.map(finish) };
-}
-
-/**
- * Classifies where a call sits relative to the statement holding it.
- *
- * @param call - The call.
- * @returns The call's statement context.
- */
-function statementContext(call: CallExpression): StmtContext {
-  const { parent } = call;
-  if (isExpressionStatement(parent)) return "expression-statement";
-  if (isArrowFunction(parent) && parent.body === call) return "arrow-body";
-  return "other-expression";
 }

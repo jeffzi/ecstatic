@@ -30,5 +30,6 @@ group. repset reports each reading under its id and its runtime.
 | Entity    | `entity/`    | [entity.md](specifications/entity.md)       | [`benchmarks/entity.bench.ts`](../../benchmarks/entity.bench.ts)       |
 | Access    | `access/`    | [access.md](specifications/access.md)       | [`benchmarks/access.bench.ts`](../../benchmarks/access.bench.ts)       |
 | Iteration | `iteration/` | [iteration.md](specifications/iteration.md) | [`benchmarks/iteration.bench.ts`](../../benchmarks/iteration.bench.ts) |
+| In-loop   | `in-loop/`   | [in-loop.md](specifications/in-loop.md)     | [`benchmarks/in-loop.bench.ts`](../../benchmarks/in-loop.bench.ts)     |
 | Batch     | `many/`      | [batch.md](specifications/batch.md)         | [`benchmarks/many.bench.ts`](../../benchmarks/many.bench.ts)           |
 | Reference | `reference/` | [reference.md](specifications/reference.md) | [`benchmarks/reference.bench.ts`](../../benchmarks/reference.bench.ts) |

@@ -1,6 +1,7 @@
 import {
   type BinaryExpression,
   type BindingElement,
+  type CallExpression,
   type ElementAccessExpression,
   type Identifier,
   type Node,
@@ -9,6 +10,7 @@ import {
 } from "typescript/ast";
 import {
   isArrayLiteralExpression,
+  isArrowFunction,
   isAssignmentOperator,
   isBinaryExpression,
   isBindingElement,
@@ -16,6 +18,7 @@ import {
   isCallExpression,
   isConditionalExpression,
   isDoStatement,
+  isExpressionStatement,
   isForInStatement,
   isForOfStatement,
   isForStatement,
@@ -40,6 +43,7 @@ import {
 } from "typescript/ast/is";
 
 import { type Checker, type CheckerSymbol, resolveSymbol } from "../compiler.js";
+import type { StmtContext } from "../facts.js";
 import { declarationKind, outermostErased, outermostParens } from "../syntax.js";
 
 /**
@@ -273,19 +277,22 @@ export function literalElementKey(access: ElementAccessExpression): string | und
 }
 
 /**
- * Whether a node is an identifier that refers to the view parameter.
+ * Whether a node is an identifier that refers to a symbol.
  *
  * @param checker - Checker of the program holding `node`.
- * @param view - The view parameter's symbol; undefined when the callback has none.
+ * @param symbol - The symbol; undefined when there is none.
  * @param node - The node to test.
- * @returns Whether `node` reads the view.
+ * @returns Whether `node` is a reference to `symbol`.
+ * @throws When the compiler process has exited.
  */
-export async function isViewReference(
+export async function refersTo(
   checker: Checker,
-  view: CheckerSymbol | undefined,
+  symbol: CheckerSymbol | undefined,
   node: Node,
 ): Promise<boolean> {
-  return view !== undefined && isIdentifier(node) && (await resolveSymbol(checker, node)) === view;
+  return (
+    symbol !== undefined && isIdentifier(node) && (await resolveSymbol(checker, node)) === symbol
+  );
 }
 
 /**
@@ -318,4 +325,17 @@ export function destructuredPattern(expr: Node): ObjectBindingPattern | undefine
 export function blockScope(list: Node): "let" | "const" | undefined {
   const kind = declarationKind(list);
   return kind === "let" || kind === "const" ? kind : undefined;
+}
+
+/**
+ * Classifies where a call sits relative to the statement holding it.
+ *
+ * @param call - The call.
+ * @returns The call's statement context.
+ */
+export function statementContext(call: CallExpression): StmtContext {
+  const { parent } = call;
+  if (isExpressionStatement(parent)) return "expression-statement";
+  if (isArrowFunction(parent) && parent.body === call) return "arrow-body";
+  return "other-expression";
 }

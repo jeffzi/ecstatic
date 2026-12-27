@@ -92,6 +92,8 @@ function resolveFieldColumn(
     const bit = storage.optionalBitLookup.get(comp);
     const maskVal = storage.mask[di];
     if (bit !== undefined && maskVal !== undefined && (maskVal & bit) === 0) {
+      // Thrown here, not through `throwNotEnabled`: with that call, four `get` and `set` benchmarks
+      // of the `in-loop` suite measured slower.
       throw new Error(errorNotEnabled(name));
     }
   }
@@ -104,6 +106,17 @@ function resolveFieldColumn(
     throw new Error(`unknown field ${fieldName} on component ${name}`);
   }
   return col;
+}
+
+/**
+ * Throws the error `get` and `set` throw for a disabled optional component, for generated code that
+ * accesses the column itself.
+ *
+ * @param name - Declared name of the optional component that is not enabled on the entity.
+ * @throws Error naming the component, always.
+ */
+export function throwNotEnabled(name: string): never {
+  throw new Error(errorNotEnabled(name));
 }
 
 interface RowCtx {
@@ -174,7 +187,9 @@ export function get(
  *
  * The record form reads every value once, before the entity's row is
  * resolved, so a getter that grows the storage or despawns another entity in
- * it still has the values land in the entity's current row.
+ * it still has the values land in the entity's current row. It skips a field
+ * of any kind whose value is `undefined`, so only the single-field form clears
+ * a ref field.
  *
  * @param storageOrWorld - The entity's storage, or the world to resolve it
  *   from; the storage form additionally checks ownership under DEBUG.
@@ -183,10 +198,13 @@ export function get(
  * @param field - Field descriptor to write (e.g. `Position.x`); in the record
  *   form, the component whose fields to patch.
  * @param value - New value, stored by reference; `undefined` clears a ref
- *   field. In the record form, a partial values record whose omitted fields
- *   keep their current values.
+ *   field. In the record form, a partial values record whose omitted and
+ *   `undefined` fields keep their current values.
  * @throws If the entity ID is stale or from another storage (under DEBUG)
- * @throws If the component or a field cannot be resolved on the archetype
+ * @throws If the component or a field the write names, `undefined` or not,
+ *   cannot be resolved on the archetype
+ * @throws If the component is an optional disabled on the entity and the write
+ *   names a field, `undefined` or not (under DEBUG)
  * @throws If the component is a relation and the write names its reserved `target` field
  * @throws Whatever a getter on the values record throws; the row is left unchanged
  */
@@ -245,7 +263,12 @@ export function set(
   }
   const row = entityRow(storage, id);
   for (const [fieldName, value] of entries) {
-    writeField(row, componentOrField, fieldName, value);
+    if (value === undefined) {
+      // A skipped field must still throw when it is unknown or its component is disabled.
+      resolveFieldColumn(storage, row.di, componentOrField, fieldName);
+    } else {
+      writeField(row, componentOrField, fieldName, value);
+    }
   }
 }
 
