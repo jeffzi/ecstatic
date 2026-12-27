@@ -6,33 +6,18 @@
  * many rows it visits.
  */
 
-import { createWorld, query, register, spawnMany } from "ecstatic";
+import { query } from "ecstatic";
 import type { World } from "ecstatic";
 import { bench } from "repset";
 
-import { Position, queryArchetypes } from "./archetypes.js";
-import { DEFAULT_N, manualBench, warmedBench } from "./helpers.js";
+import { Position } from "./archetypes.js";
+import { makeQueryWorld, manualBench, warmedBench } from "./helpers.js";
 
 // Accumulated field reads, kept in a module-level sink so V8 cannot elide the passes.
 let _sink = 0;
 
 interface QueryCtx {
   world: World;
-}
-
-/**
- * Build a world whose only storages are the first `archCount` query archetypes, sharing
- * `DEFAULT_N` default-valued entities evenly.
- *
- * @param archCount - Number of storages the query visits, at most 20; it must divide `DEFAULT_N`.
- * @returns The world; the caller owns it and nothing here releases it.
- */
-function makeQueryWorld(archCount: number): QueryCtx {
-  const world = createWorld();
-  for (const arch of queryArchetypes.slice(0, archCount)) {
-    spawnMany(register(world, arch), DEFAULT_N / archCount);
-  }
-  return { world };
 }
 
 // The passes below differ only in how they name their target. Each benchmark hands one of them to
