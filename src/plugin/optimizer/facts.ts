@@ -426,8 +426,6 @@ export interface SpawnTarget {
 
 /** A field argument written `C.f`, where the static type of `C` pins one component. */
 export interface RowField {
-  /** The access `C.f`. */
-  readonly node: NodeID;
   readonly component: NamedComponent;
   readonly name: string;
 }
@@ -512,7 +510,6 @@ interface RowCallBase {
   readonly form: RowForm;
   /** The storage or world argument. */
   readonly handle: NodeID;
-  readonly context: StmtContext;
   /** Whether the call sits in code that runs only when called, or when an instance is built. */
   readonly nested: boolean;
   /** Whether `NDEBUG` at the call resolves to a declaration of the file rather than the global. */

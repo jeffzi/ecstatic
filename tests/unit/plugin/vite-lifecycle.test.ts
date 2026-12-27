@@ -9,6 +9,7 @@ import {
   normalizePath,
   type Plugin,
   type PluginOption,
+  type ServerOptions,
   type ViteDevServer,
 } from "vite";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -442,18 +443,22 @@ describe("ecstatic() for Vite", () => {
       readonly before: ReadonlySet<number>;
     }
 
-    /** The code `server` serves for the main module. */
-    async function servedMain(server: ViteDevServer): Promise<string | undefined> {
-      const result = await server.environments.client.transformRequest(`/${MAIN_FILE}`);
+    /** The code `server` serves for the main module in `environment`. */
+    async function servedMain(
+      server: ViteDevServer,
+      environment: "client" | "ssr" = "client",
+    ): Promise<string | undefined> {
+      const result = await server.environments[environment].transformRequest(`/${MAIN_FILE}`);
       return result?.code;
     }
 
     /**
-     * Starts a dev server over a new project, its plugins ahead of the optimizer, and serves its
-     * main module once.
+     * Starts a dev server over a new project, its plugins ahead of the optimizer and its `server`
+     * options over the defaults, and serves its main module once.
      */
     async function startDevServer(
       plugins: (root: string) => PluginOption[] = () => [],
+      serverOptions: ServerOptions = {},
     ): Promise<DevServer> {
       const devRoot = createProject(mainProject());
       const before = await runningProcesses();
@@ -465,7 +470,7 @@ describe("ecstatic() for Vite", () => {
         resolve: {
           alias: { "ecstatic/internal": projectPath(devRoot, "src/ecstatic/internal.ts") },
         },
-        server: { middlewareMode: true, ws: false },
+        server: { middlewareMode: true, ws: false, ...serverOptions },
         plugins: [...plugins(devRoot), ecstatic()],
       });
       await servedMain(server);
@@ -491,6 +496,57 @@ describe("ecstatic() for Vite", () => {
         ).resolves.toBeUndefined();
         const seen = new Set([...processes, ...(await processesStartedSince(before))]);
         expect(seen.size).toBe(1);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "reloads the page after a module its rewrite consulted changes, even one that accepts its own updates",
+      async () => {
+        const { root: devRoot, server } = await startDevServer((dir) => {
+          const file = projectPath(dir, COMPONENTS_FILE);
+          writeFixture(file, `${readFileSync(file, "utf8")}import.meta.hot?.accept();\n`);
+          return [];
+        });
+        onTestFinished(() => server.close());
+        const { client } = server.environments;
+        await client.transformRequest(`/${COMPONENTS_FILE}`);
+        const send = vi.spyOn(client.hot, "send");
+
+        writeFixture(
+          projectPath(devRoot, COMPONENTS_FILE),
+          `${EDITED_COMPONENTS}import.meta.hot?.accept();\n`,
+        );
+
+        await expect(
+          vi.waitFor(
+            () => {
+              expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "full-reload" }));
+            },
+            { timeout: REBUILD_TIMEOUT_MS },
+          ),
+        ).resolves.toBeUndefined();
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it.each(["client", "ssr"] as const)(
+      "serves the %s environment a module rewritten again after a module it imports and its rewrite consulted changes, with HMR off",
+      async (environment) => {
+        const { root: devRoot, server } = await startDevServer(undefined, { hmr: false });
+        onTestFinished(() => server.close());
+        await servedMain(server, environment);
+
+        writeFixture(projectPath(devRoot, COMPONENTS_FILE), EDITED_COMPONENTS);
+
+        await expect(
+          vi.waitFor(
+            async () => {
+              expect(await servedMain(server, environment)).toContain(ADDED_FIELD);
+            },
+            { timeout: REBUILD_TIMEOUT_MS },
+          ),
+        ).resolves.toBeUndefined();
       },
       SPAWN_TIMEOUT_MS,
     );

@@ -224,6 +224,32 @@ describe("compileBenchmarks", () => {
     );
   });
 
+  describe("in optimized mode on an each call the optimizer leaves alone by design", () => {
+    let session: Session;
+
+    beforeAll(async () => {
+      const source = moverSource(MOVE).replace("each(movers,", "each([movers],");
+      session = await openSession(benchmarkConfigProject(source));
+    }, COMPILE_TIMEOUT_MS);
+
+    afterAll(async () => {
+      await session.close();
+      removeBenchmarkProjects();
+      removeTempDirs();
+    });
+
+    it(
+      "rejects with CompileError locating the call",
+      async () => {
+        const compiled = compileBenchmarks(session, "optimized", createProject({}));
+
+        await expect(compiled).rejects.toThrow(CompileError);
+        await expect(compiled).rejects.toThrow("main.ts:11:3: ");
+      },
+      COMPILE_TIMEOUT_MS,
+    );
+  });
+
   describe.each(
     COMPILE_FAILURES.flatMap((failure) => failure.modes.map((mode) => ({ ...failure, mode }))),
   )("in $mode mode on a source with $label", ({ source, mode, diagnostic }) => {

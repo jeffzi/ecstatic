@@ -42,6 +42,8 @@ export function scenario(): unknown {
         const { run = OPERAND, "end": renamed = OPERAND } = e.Hook;
         names["default"] = run.name;
         names["renamed default"] = renamed.name;
+        const { run: { name: destructured } = OPERAND } = e.Hook;
+        names["default bound to a pattern"] = destructured;
         e.Hook.run = OPERAND;
         names["assignment"] = e.Hook.run.name;
         names["assignment used as a value"] = (e.Hook.run = OPERAND).name;
@@ -83,6 +85,7 @@ const ANONYMOUS_NAMES = {
   "renamed parameter default": "renamed",
   default: "run",
   "renamed default": "renamed",
+  "default bound to a pattern": "",
   assignment: "",
   "assignment used as a value": "",
   "assignment to a boolean field used as a value": "",
