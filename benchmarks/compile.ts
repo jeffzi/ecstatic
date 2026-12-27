@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 
 import { errorMessage } from "../scripts/caught.js";
 import {
-  type BailDiagnostic,
   bailDiagnostics,
   type FileBail,
+  locatedMessage,
+  reasonInfo,
 } from "../src/plugin/optimizer/diagnostics.js";
 import type { Bail } from "../src/plugin/optimizer/plan.js";
 import { createRewriter } from "../src/plugin/optimizer/rewrite.js";
@@ -88,9 +89,9 @@ export async function prepareBench(mode: CompileMode): Promise<string> {
  * @throws GenerationError (as a rejection) when `BENCH_GENERATION` is set to anything but an
  * integer from 1 to 1023; `outDir` is left untouched.
  * @throws CompileError (as a rejection) when the program has a TypeScript error, the optimizer
- * reports a diagnostic in `optimized` mode, a source lies outside the repository, or the output
- * directory cannot be emptied or an output written; the message carries the errors, or the path
- * and the cause.
+ * reports a diagnostic or leaves an `each` call at runtime in `optimized` mode, a source lies
+ * outside the repository, or the output directory cannot be emptied or an output written; the
+ * message carries the errors, or the path and the cause.
  * @throws Error (as a rejection) when the session is closed or its compiler process exited.
  */
 export async function compileBenchmarks(
@@ -129,7 +130,8 @@ export async function compileBenchmarks(
  * @param sources - The program's sources, declaration files excluded.
  * @param failed - The prefix of a failure's message.
  * @returns The session's view of the rewritten program.
- * @throws CompileError (as a rejection) when the optimizer reports a diagnostic.
+ * @throws CompileError (as a rejection) when the optimizer reports a diagnostic or leaves an `each`
+ * call at runtime.
  * @throws Error (as a rejection) when the session is closed or its compiler process exited.
  */
 async function optimizedView(
@@ -148,10 +150,13 @@ async function optimizedView(
     if (module.fileBail !== undefined) bails.push(module.fileBail);
     if (module.output !== undefined) rewritten[file] = module.output.text;
   }
-  const diagnostics = bailDiagnostics(bails, STRICT);
-  if (diagnostics.length > 0) {
-    throw new CompileError(`${failed}:\n${diagnostics.map(locatedMessage).join("\n")}`);
-  }
+  const failures = [
+    ...bailDiagnostics(bails, STRICT).map(({ file, line, column, message }) =>
+      locatedMessage(file, line, column, message),
+    ),
+    ...bails.filter(isSilentEach).map(silentEachMessage),
+  ];
+  if (failures.length > 0) throw new CompileError(`${failed}:\n${failures.join("\n")}`);
   return session.update(rewritten);
 }
 
@@ -182,14 +187,26 @@ function isInside(dir: string, file: string): boolean {
 }
 
 /**
- * Word one optimizer diagnostic with its location.
+ * Tell whether a bail keeps an `each` call at runtime for a reason the optimizer never reports. The
+ * optimized benchmark would then time the runtime call unnoticed. The other ops are left out, as
+ * many benchmarks time their runtime calls on purpose.
  *
- * @param diagnostic - The diagnostic to word.
- * @returns The diagnostic's message, prefixed with its `file:line:column`.
+ * @param bail - The bail to check.
+ * @returns Whether `bail` is a silent bail of an `each` call.
  */
-function locatedMessage(diagnostic: BailDiagnostic): string {
-  const { file, line, column, message } = diagnostic;
-  return `${file}:${String(line)}:${String(column)}: ${message}`;
+function isSilentEach(bail: Bail | FileBail): boolean {
+  return "op" in bail && bail.op === "each" && reasonInfo(bail.reason).category === "silent";
+}
+
+/**
+ * Word the silent bail of an `each` call with its location.
+ *
+ * @param bail - The bail to word.
+ * @returns The message, prefixed with the call's `file:line:column`.
+ */
+function silentEachMessage({ pos, reason }: Bail | FileBail): string {
+  const message = `the each() call stays a runtime call (${reasonInfo(reason).text})`;
+  return locatedMessage(pos.file, pos.line, pos.column, message);
 }
 
 /**

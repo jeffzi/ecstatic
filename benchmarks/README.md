@@ -66,10 +66,15 @@ writes the JavaScript into `.bench/optimized/`. repset then runs those files wit
 `repset.optimized.config.ts`. The ids are the plain run's ids, so keep plain and optimized reports
 apart by file name.
 
-Strict mode means a benchmark site the optimizer cannot rewrite fails the compile, rather than
-quietly timing the runtime call. A TypeScript error, an optimizer diagnostic, or an output file that
-cannot be written fails the compile. It then exits 1 with the cause on stderr, and no repset run
-starts.
+An `each()` call the optimizer does not rewrite fails the compile, so an optimized run never times
+the runtime `each()` by accident. A TypeScript error, any other optimizer diagnostic, or an output
+file that cannot be written also fails it. The compile then exits 1 with the cause on stderr, and no
+repset run starts.
+
+Other calls can stay runtime calls without an error. `spawn` always does, and so does a `get` or
+`set` outside an `each()` callback. Inside one, a `get` that takes the storage stays a runtime call
+too, so `in-loop/get_required` and `in-loop/get_optional` time the runtime `get` within a rewritten
+loop.
 
 Both compiles write each file at its path from the repository root, inside the package and outside
 `node_modules`. That keeps the compiled `import "ecstatic"` resolving to `dist/`. No timed process
