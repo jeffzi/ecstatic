@@ -441,6 +441,15 @@ each(s, () => {});
 `,
   },
   {
+    name: "an element that is a union of components sharing a name",
+    source: `const Other = component("Position", { z: 0 });
+declare const pick: typeof Position | typeof Other;
+const Picked = archetype([pick]);
+declare const s: Storage<typeof Picked>;
+each(s, () => {});
+`,
+  },
+  {
     name: "a component name typed string",
     source: `declare const name: string;
 const Named = component(name, { x: 0 });

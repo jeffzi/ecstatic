@@ -30,6 +30,7 @@ const CASE_PRELUDE = `import { component, createWorld, query, spawn, type Storag
 import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import { Ship } from "../archetypes.js";
 import { Speed } from "../barrel.js";
+import * as barrel from "../barrel.js";
 import { Boost, ChildOf, Shield, Stunned, Velocity } from "../components.js";
 import * as parts from "../components.js";
 import { Glow } from "../made.js";
@@ -158,7 +159,7 @@ const UNRESOLVED_CASES: readonly TargetCase[] = [
   {
     name: "is a union of target types",
     declarations:
-      "declare const wanted: readonly [typeof Position] | { readonly all: readonly [typeof Velocity] };\n",
+      "declare const wanted: { readonly all: readonly [typeof Position]; readonly any: readonly [typeof Stunned] } | { readonly all: readonly [typeof Position] };\n",
     target: "wanted",
   },
   {
@@ -215,7 +216,11 @@ const FORM_CASES: readonly FormCase[] = [
   },
   { name: "a constant a module re-exports", target: "[Speed]", form: "hoistable" },
   { name: "a constant destructured from components()", target: "[Glow]", form: "hoistable" },
-  { name: "a member of a namespace import", target: "[parts.Velocity]", form: "hoistable" },
+  {
+    name: "a constant a module re-exports, read off a namespace import",
+    target: "[barrel.Speed]",
+    form: "hoistable",
+  },
   {
     name: "a class",
     declarations: 'declare class Marker {\n  static readonly __ecstatic_name: "Marker";\n}\n',
@@ -258,9 +263,9 @@ const FORM_CASES: readonly FormCase[] = [
   { name: "an import of a let", target: "[Current]", form: "kept" },
   { name: "a let read off a namespace import", target: "[swapped.Current]", form: "kept" },
   {
-    name: "a property of an object",
-    declarations: "const held = { Position };\n",
-    target: "[held.Position]",
+    name: "a member of a constant holding a namespace",
+    declarations: "const held = parts;\n",
+    target: "[held.Velocity]",
     form: "kept",
   },
   {
@@ -404,8 +409,10 @@ describe("query target analysis", () => {
   it("lists the files a component is re-exported from and declared in", async () => {
     const { site } = await querySite(CONSULTED_SOURCE);
 
-    const listed = site.declarationFiles.map((path) => relativePath(root, path));
-    expect(listed).toStrictEqual(expect.arrayContaining(["app/barrel.ts", "app/components.ts"]));
+    const listed = site.declarationFiles
+      .map((path) => relativePath(root, path))
+      .filter((path) => path.startsWith("app/"));
+    expect(listed).toStrictEqual(["app/barrel.ts", "app/components.ts"]);
   });
 
   it("reports only the view keys that name no all or any component as escapes", async () => {
