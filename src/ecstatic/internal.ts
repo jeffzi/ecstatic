@@ -12,4 +12,10 @@ export { throwInvalidEachArguments } from "./entity/each.js";
 export { disableOne, enableOne } from "./entity/optional.js";
 export { isArray, resolveFilterMasks } from "./filter.js";
 export { matcherFor } from "./matcher.js";
-export { assertFilterMember, assertShape, isStorageComponent } from "./shape-guard.js";
+export { resolveQueryTarget } from "./query.js";
+export {
+  assertComponentShape,
+  assertFilterMember,
+  assertShape,
+  isStorageComponent,
+} from "./shape-guard.js";

@@ -102,6 +102,55 @@ describe("per-component storage alias", () => {
   });
 });
 
+describe("component presence by name", () => {
+  /** What generated code reads of the component `name` on `storage`: presence bit and SoA record. */
+  function presenceOf(storage: ShipStorage, name: string) {
+    const descriptor = storage.componentByName.get(name);
+    return {
+      descriptor,
+      bit: descriptor === undefined ? undefined : storage.optionalBitLookup.get(descriptor),
+      hasRecord: Object.hasOwn(storage, name),
+    };
+  }
+
+  it.each([
+    { kind: "a required component", descriptor: Position, name: "ContractPosition" },
+    { kind: "a required tag", descriptor: Marked, name: "ContractMarked" },
+  ])("gives $kind its descriptor, a record and no bit", ({ descriptor, name }) => {
+    const storage = createShipStorage();
+
+    const presence = presenceOf(storage, name);
+
+    expect(presence).toStrictEqual({ descriptor, bit: undefined, hasRecord: true });
+  });
+
+  it.each([
+    { name: "ContractShield", descriptor: Shield, enable: { ContractShield: { hp: 1 } } },
+    { name: "ContractStunned", descriptor: Stunned, enable: { ContractStunned: true as const } },
+    { name: "ContractOnFire", descriptor: OnFire, enable: { ContractOnFire: true as const } },
+  ])(
+    "gives the optional $name its descriptor and the bit of a row that enables it alone",
+    ({ name, descriptor, enable }) => {
+      const storage = createShipStorage();
+      spawn(storage, enable);
+
+      const presence = presenceOf(storage, name);
+
+      expect(presence.descriptor).toBe(descriptor);
+      expect(presence.bit).toBe(storage.mask[0]);
+      expect(presence.bit).not.toBe(0);
+    },
+  );
+
+  it("gives no descriptor for a component the storage lacks", () => {
+    const storage = createShipStorage();
+
+    const presence = presenceOf(storage, "ContractAbsent");
+
+    expect(presence).toStrictEqual({ descriptor: undefined, bit: undefined, hasRecord: false });
+  });
+});
+
 describe("SoA record across growth", () => {
   /** A Cargo and Hull storage, with an optional DockedAt, holding one docked entity and its owner. */
   function arrangePopulatedStorage() {
