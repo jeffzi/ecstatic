@@ -277,9 +277,9 @@ export class Transplant {
    * @param callback - Its callback.
    * @param added - The base names of the bindings the loop adds.
    */
-  noteOuterReferences(call: CallExpression, callback: Node, added: readonly string[]): void {
+  noteOuterReferences(call: CallExpression, callback: Node, added: ReadonlySet<string>): void {
     for (const reference of outerReferences(callback)) {
-      if (added.includes(reference.text)) this.#applied.add("outer-binding");
+      if (added.has(reference.text)) this.#applied.add("outer-binding");
       if (
         inOwnCode(reference, callback, "outer-let-dead-zone") &&
         inDeadZone(reference.text, call)

@@ -17,14 +17,12 @@ import {
   optionalComponent,
   type Position,
   type QueryComponent,
-  type QueryTarget,
   type Reason,
   type Return,
   type RowCall,
   shapeComponent,
   type Site,
   type SpawnTarget,
-  type StmtContext,
   type ViewEscape,
 } from "./facts.js";
 import { type FoldedFilter, foldFilter, literalElements } from "./fold.js";
@@ -133,20 +131,14 @@ export interface EachInlining extends LoopInlining {
   readonly rowCalls?: readonly PlannedRowCall[];
 }
 
-/** The target of an inlined `query` call: a hoistable literal whose type pins its components. */
-export interface PlannedTarget extends QueryTarget {
-  readonly form: "hoistable";
-  readonly components: readonly QueryComponent[];
-}
-
 /**
  * A `query` call site whose runtime call becomes an inlined loop over every storage its target
  * matches. The calls on its current entity keep their runtime form.
  */
 export interface QueryInlining extends LoopInlining {
   readonly op: "query";
-  readonly context: StmtContext;
-  readonly target: PlannedTarget;
+  /** The components the target names on its `all` and `any` axes. */
+  readonly components: readonly QueryComponent[];
 }
 
 /** An iteration call site whose runtime call becomes an inlined loop. */
@@ -219,7 +211,7 @@ function loopMode(callback: Callback): Mode {
  * @returns `true` for a `query` whose target is no hoistable literal.
  */
 function targetKeepsCall({ target }: Site): boolean {
-  return target !== undefined && target.form !== "hoistable";
+  return target?.hoistable === false;
 }
 
 /**
@@ -266,16 +258,11 @@ function loopInlining(site: Site, callback: Callback): LoopInlining {
  *   bug.
  */
 function queryInlining(site: Site, callback: Callback): QueryInlining {
-  const { context, target } = site;
-  if (target?.components === undefined || target.form !== "hoistable") {
+  const { target } = site;
+  if (target?.components === undefined || !target.hoistable) {
     throw new Error("eligible query site has no resolved target");
   }
-  return {
-    op: "query",
-    ...loopInlining(site, callback),
-    context,
-    target: { ...target, form: target.form, components: target.components },
-  };
+  return { op: "query", ...loopInlining(site, callback), components: target.components };
 }
 
 /**

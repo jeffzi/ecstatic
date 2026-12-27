@@ -5,7 +5,6 @@ import type {
   Component,
   FieldKind,
   QueryComponent,
-  QueryTarget,
   Site,
 } from "../../../../src/plugin/optimizer/facts.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
@@ -49,8 +48,8 @@ interface ResolvedCase extends TargetCase {
   readonly want: readonly QueryComponent[];
 }
 
-interface FormCase extends TargetCase {
-  readonly form: QueryTarget["form"];
+interface HoistCase extends TargetCase {
+  readonly hoistable: boolean;
 }
 
 /** A component with one field per entry of `fields`. */
@@ -157,75 +156,69 @@ const UNRESOLVED_CASES: readonly TargetCase[] = [
   },
 ];
 
-const FORM_CASES: readonly FormCase[] = [
-  { name: "an array of imported constants", target: "[Position, Shield]", form: "hoistable" },
+const HOIST_CASES: readonly HoistCase[] = [
+  { name: "an array of imported constants", target: "[Position, Shield]", hoistable: true },
   {
     name: "an object whose axes are arrays of constants",
     target: "{ all: [Position], any: [Shield], none: [Stunned] }",
-    form: "hoistable",
+    hoistable: true,
   },
-  { name: "a constant destructured from components()", target: "[Glow]", form: "hoistable" },
+  { name: "a constant destructured from components()", target: "[Glow]", hoistable: true },
   {
     name: "a constant a module re-exports, read off a namespace import",
     target: "[barrel.Speed]",
-    form: "hoistable",
+    hoistable: true,
   },
   {
     name: "a class",
     declarations: 'declare class Marker {\n  static readonly __ecstatic_name: "Marker";\n}\n',
     target: "[Marker]",
-    form: "hoistable",
+    hoistable: true,
   },
   {
     name: "a constant local to a function",
     target: "[Local]",
     source:
       'function run(): void {\n  const Local = component("Local");\n  query(world, [Local], () => {});\n}\n',
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "a class local to a function",
     target: "[Marker]",
     source:
       'function run(): void {\n  class Marker {\n    static readonly __ecstatic_name = "Marker";\n  }\n  query(world, [Marker], () => {});\n}\n',
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "a constant local to a loop outside any function",
     target: "[each]",
     source: "for (const each of [Position, Position]) {\n  query(world, [each], () => {});\n}\n",
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "a none element local to a function",
     target: "{ all: [Position], none: [Local] }",
     source:
       'function run(): void {\n  const Local = component("Local");\n  query(world, { all: [Position], none: [Local] }, () => {});\n}\n',
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "a let",
     declarations: "let held = Position;\n",
     target: "[held]",
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "a member of a constant holding a namespace",
     declarations: "const held = parts;\n",
     target: "[held.Velocity]",
-    form: "kept",
+    hoistable: false,
   },
   {
     name: "an axis that is not an array literal",
     declarations: "const wanted = [Position] as const;\n",
     target: "{ all: wanted }",
-    form: "kept",
-  },
-  {
-    name: "a constant holding the target",
-    declarations: "const wanted = [Position] as const;\n",
-    target: "wanted",
-    form: "non-literal",
+    hoistable: false,
   },
 ];
 
@@ -249,7 +242,7 @@ function querySource({ declarations = "", target, source }: TargetCase): string 
 }
 
 const SOURCES = [
-  ...[...RESOLVED_CASES, ...UNRESOLVED_CASES, ...FORM_CASES].map(querySource),
+  ...[...RESOLVED_CASES, ...UNRESOLVED_CASES, ...HOIST_CASES].map(querySource),
   VIEW_SOURCE,
   SPAWN_SOURCE,
   CONSULTED_SOURCE,
@@ -313,14 +306,10 @@ describe("query target analysis", () => {
     },
   );
 
-  it.each(FORM_CASES)("reports a target of $name as $form", async (testCase) => {
-    const { site, table } = await querySite(querySource(testCase));
+  it.each(HOIST_CASES)("reports $name as hoistable: $hoistable", async (testCase) => {
+    const { site } = await querySite(querySource(testCase));
 
-    const { target } = site;
-    expect({
-      form: target?.form,
-      node: target === undefined ? undefined : table.node(target.node)?.getText(),
-    }).toStrictEqual({ form: testCase.form, node: testCase.target });
+    expect(site.target?.hoistable).toBe(testCase.hoistable);
   });
 
   it("lists the files a component is re-exported from and declared in", async () => {

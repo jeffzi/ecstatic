@@ -12,7 +12,6 @@
 import { type Expression, NodeFlags, type Statement, SyntaxKind } from "typescript/ast";
 import {
   createBlock,
-  createExpressionStatement,
   createForStatement,
   createIdentifier,
   createPostfixUnaryExpression,
@@ -24,10 +23,9 @@ import type { QueryInlining } from "../plan.js";
 import type { Rule } from "./catalog.js";
 import {
   binary,
-  commaList,
   constStatement,
+  debugChecks,
   debugGate,
-  debugGated,
   declaration,
   elementAt,
   member,
@@ -35,7 +33,7 @@ import {
   numeric,
   string,
 } from "./expressions.js";
-import { MATCHER_LOCALS, rowFlagTest, type RowSelection } from "./filter.js";
+import { flaggedRows, MATCHER_LOCALS, type RowSelection } from "./filter.js";
 import type { NameGenerator } from "./names.js";
 import { matcherBranch } from "./runtime-filter.js";
 
@@ -66,7 +64,6 @@ export interface QueryParts {
 
 /** The statements an inlined query wraps around the row loops of one storage. */
 export class QueryPass implements RowSelection {
-  readonly locals: readonly string[] = Object.values(QUERY_LOCALS);
   /** The file-level slot holding the call's target. */
   readonly site: string;
   readonly #parts: QueryParts;
@@ -76,6 +73,8 @@ export class QueryPass implements RowSelection {
   readonly #storages: string;
   readonly #matchers: string;
   readonly #matcher: string;
+  /** The name of the index over the resolved storages. */
+  readonly #index: string;
 
   /**
    * @param parts - The call's inlining and uses, and what its statements are built from.
@@ -87,11 +86,12 @@ export class QueryPass implements RowSelection {
     applied.add("query-target-hoisted");
     this.#checks = this.#componentChecks();
     if (this.#checks.length > 0) applied.add("component-guard");
-    this.site = names.unique(QUERY_LOCALS.site);
-    this.#debug = names.unique(QUERY_LOCALS.debug);
-    this.#storages = names.unique(QUERY_LOCALS.storages);
-    this.#matchers = names.unique(QUERY_LOCALS.matchers);
-    this.#matcher = names.unique(QUERY_LOCALS.matcher);
+    this.site = names.local(QUERY_LOCALS.site);
+    this.#debug = names.local(QUERY_LOCALS.debug);
+    this.#storages = names.local(QUERY_LOCALS.storages);
+    this.#matchers = names.local(QUERY_LOCALS.matchers);
+    this.#matcher = names.local(QUERY_LOCALS.matcher);
+    this.#index = names.local(QUERY_LOCALS.index);
   }
 
   /**
@@ -104,7 +104,7 @@ export class QueryPass implements RowSelection {
    */
   resolve(world: Expression, target: Expression): Statement[] {
     const { names, namespace, debug } = this.#parts;
-    const resolved = names.unique(QUERY_LOCALS.resolved);
+    const resolved = names.local(QUERY_LOCALS.resolved);
     const slot = createIdentifier(this.site);
     const value = binary(slot, SyntaxKind.QuestionQuestionEqualsToken, target);
     const read = (key: string): Expression => member(createIdentifier(resolved), key);
@@ -128,14 +128,7 @@ export class QueryPass implements RowSelection {
   loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[] {
     const { inlining, names } = this.#parts;
     const matcher = this.#matcher;
-    const hoists: Statement[] = [];
-    let matched: string | undefined;
-    if (inlining.mode === "hoisted") {
-      matched = names.unique(QUERY_LOCALS.matched);
-      const flags = member(createIdentifier(matcher), "matched");
-      hoists.push(constStatement([declaration(matched, flags)]));
-    }
-    const filtered = [...hoists, rowLoop(rowFlagTest(matcher, matched, row))];
+    const filtered = flaggedRows({ matcher, row, mode: inlining.mode, names }, rowLoop);
     return [matcherBranch(matcher, rowLoop(undefined), filtered)];
   }
 
@@ -148,8 +141,8 @@ export class QueryPass implements RowSelection {
    *   before `rows`.
    */
   storageLoop(rows: readonly Statement[]): Statement {
-    const { names, storage } = this.#parts;
-    const index = names.unique(QUERY_LOCALS.index);
+    const { storage } = this.#parts;
+    const index = this.#index;
     const id = (): Expression => createIdentifier(index);
     const paired = constStatement([
       declaration(storage, elementAt(createIdentifier(this.#storages), id())),
@@ -159,21 +152,11 @@ export class QueryPass implements RowSelection {
       createVariableDeclarationList([declaration(index, numeric("0"))], NodeFlags.Let),
       binary(id(), SyntaxKind.LessThanToken, member(createIdentifier(this.#storages), "length")),
       createPostfixUnaryExpression(createIdentifier(index), SyntaxKind.PlusPlusToken),
-      createBlock([paired, ...this.#guard(), ...rows], true),
+      createBlock(
+        [paired, ...debugChecks(createIdentifier(this.#debug), this.#checks), ...rows],
+        true,
+      ),
     );
-  }
-
-  /**
-   * The checks of the touched components against the storage, under the gate read once per call.
-   *
-   * @returns `<debug> && (<check>, ...)`, or none when the callback touches no component.
-   */
-  #guard(): Statement[] {
-    const checks = [...this.#checks];
-    const last = checks.pop();
-    if (last === undefined) return [];
-    const check = debugGated(createIdentifier(this.#debug), commaList(...checks, last));
-    return [createExpressionStatement(check)];
   }
 
   /**
@@ -188,7 +171,7 @@ export class QueryPass implements RowSelection {
     const { inlining, uses, storage, namespace } = this.#parts;
     const touched = new Set(uses.map(({ comp }) => comp).filter((comp) => comp !== ""));
     return [...touched].map((name) => {
-      const component = inlining.target.components.find((named) => named.name === name);
+      const component = inlining.components.find((named) => named.name === name);
       if (component === undefined) throw new Error(`emit: the target names no component ${name}`);
       return namespaceCall(namespace, "assertComponentShape", [
         createIdentifier(storage),

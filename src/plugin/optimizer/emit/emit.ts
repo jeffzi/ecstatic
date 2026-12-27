@@ -370,7 +370,7 @@ class Loop {
     if (storageArgument === undefined || storageArgument === parts.callback) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
-    const storage = this.#names.unique(LOOP_LOCALS.storage);
+    const storage = this.#names.local(LOOP_LOCALS.storage);
     const filter = this.#filterPass(inlining);
     const key = shapeKey(inlining.shape);
     const prologue = [
@@ -380,25 +380,6 @@ class Loop {
       ...(filter?.guard(storage) ?? []),
     ];
     if (filter?.skips === true) return createBlock(prologue, true);
-    const rows = this.#eachRows(inlining, parts, { storage, filter });
-    return createBlock([...prologue, ...rows], true);
-  }
-
-  /**
-   * Builds the matcher resolution, the row count, and the row loops that follow the guards of an
-   * `each`.
-   *
-   * @param inlining - The planned inlining.
-   * @param parts - The call, its callback, and the callback's view uses.
-   * @param source - The name of the storage local, and the pass of the call's filter, if any.
-   * @returns The statements.
-   * @throws Error as {@link Loop.build} does.
-   */
-  #eachRows(
-    inlining: EachInlining,
-    parts: LoopCall,
-    { storage, filter }: { readonly storage: string; readonly filter: RowFilter | undefined },
-  ): Statement[] {
     const matcher = filter?.matcher(storage) ?? [];
     this.#site = filter?.site;
     const presence = new ShapePresence(inlining.shape, storage);
@@ -409,7 +390,7 @@ class Loop {
       selection: filter,
       each: inlining,
     });
-    return [...matcher, ...(filter?.gated(counted) ?? counted)];
+    return createBlock([...prologue, ...matcher, ...(filter?.gated(counted) ?? counted)], true);
   }
 
   /**
@@ -429,10 +410,10 @@ class Loop {
     const { uses } = parts;
     const names = this.#names;
     const applied = this.#applied;
-    const storage = names.unique(LOOP_LOCALS.storage);
+    const storage = names.local(LOOP_LOCALS.storage);
     const pass = new QueryPass({ ...this.#guard, inlining, uses, storage, names, applied });
     this.#site = pass.site;
-    const { components } = inlining.target;
+    const { components } = inlining;
     const presence = new StoragePresence({ components, storage, names, applied });
     const opening = pass.resolve(world, target);
     const rows = this.#rowPass({ ...parts, storage, presence, selection: pass, each: undefined });
@@ -453,8 +434,8 @@ class Loop {
    */
   #rowPass(pass: RowPass): Statement[] {
     const { call, callback, uses, storage, presence, selection, each } = pass;
-    const n = this.#names.unique(LOOP_LOCALS.count);
-    const i = this.#names.unique(LOOP_LOCALS.row);
+    const n = this.#names.local(LOOP_LOCALS.count);
+    const i = this.#names.local(LOOP_LOCALS.row);
     const { mode } = this.#inlining;
     this.#applied.add(mode === "hoisted" ? "mode-hoisted" : "mode-realloc-safe");
     const { namespace, debug } = this.#guard;
@@ -483,7 +464,7 @@ class Loop {
         ? undefined
         : new RowCalls({
             table,
-            planned: each.rowCalls,
+            planned: each.rowCalls ?? [],
             lowering,
             shape: each.shape,
             namespace,
@@ -493,11 +474,7 @@ class Loop {
     const rowLoop = (rowTest: Expression | undefined): Statement =>
       transplant.labeled(rowsFromLast(n, i, this.#rowBody(callback, rewrites), rowTest));
     const loops = selection?.loops(i, rowLoop) ?? [rowLoop(undefined)];
-    transplant.noteOuterReferences(call, callback, [
-      ...Object.values(LOOP_LOCALS),
-      ...(selection?.locals ?? []),
-      ...lowering.baseNames,
-    ]);
+    transplant.noteOuterReferences(call, callback, this.#names.bases);
     return [
       constStatement([declaration(n, member(createIdentifier(storage), "n"))]),
       createIfStatement(

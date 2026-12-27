@@ -114,8 +114,6 @@ export class Lowering {
   /** The local holding the storage's descriptor of each component a primitive takes, by name. */
   readonly #descriptors = new Map<string, string>();
   readonly #temps: string[] = [];
-  /** The base name of every local the loop declares. */
-  readonly #bases: string[] = [];
   #entities: string | undefined;
   #mask: string | undefined;
   readonly #debug: Expression;
@@ -155,11 +153,6 @@ export class Lowering {
    */
   useOf(node: Node): ViewUse | undefined {
     return this.#uses.get(node);
-  }
-
-  /** The base names of every local the loop's storage reads and lowerings declared. */
-  get baseNames(): readonly string[] {
-    return [...this.#bases, ...this.#presence.baseNames];
   }
 
   /**
@@ -372,7 +365,7 @@ export class Lowering {
       return getSynthesizedDeepClone(skipWrappers(slot));
     }
     if (!this.isOptional(use.comp)) return keyword(SyntaxKind.TrueKeyword);
-    return this.#presence.test(use.comp, () => this.rowMask());
+    return this.#presence.test(use.comp, this.rowMask());
   }
 
   /**
@@ -466,7 +459,7 @@ export class Lowering {
    * @returns The local holding it.
    */
   debugHolds(): Expression {
-    this.#debugHolds ??= this.#local("debug");
+    this.#debugHolds ??= this.#names.local("debug");
     return createIdentifier(this.#debugHolds);
   }
 
@@ -504,7 +497,7 @@ export class Lowering {
    * @returns Its name.
    */
   temp(base: string): string {
-    const name = this.#local(base);
+    const name = this.#names.local(base);
     this.#temps.push(name);
     return name;
   }
@@ -571,13 +564,13 @@ export class Lowering {
 
   #entityArray(): Expression {
     if (this.mode === "realloc-safe") return this.#storageMember("entities");
-    this.#entities ??= this.#local("entities");
+    this.#entities ??= this.#names.local("entities");
     return createIdentifier(this.#entities);
   }
 
   #maskArray(): Expression {
     if (this.mode === "realloc-safe") return this.#storageMember("mask");
-    this.#mask ??= this.#local("mask");
+    this.#mask ??= this.#names.local("mask");
     return createIdentifier(this.#mask);
   }
 
@@ -587,7 +580,7 @@ export class Lowering {
     if (column === undefined) {
       const record = this.#componentLocal(this.#records, comp, "Record");
       const base = localBase(field, "Column");
-      const local = this.mode === "hoisted" ? this.#local(base) : undefined;
+      const local = this.mode === "hoisted" ? this.#names.local(base) : undefined;
       column = { comp, record, field, local };
       this.#columns.set(key, column);
     }
@@ -601,7 +594,7 @@ export class Lowering {
   ): string {
     let local = locals.get(comp);
     if (local === undefined) {
-      local = this.#local(localBase(comp, suffix));
+      local = this.#names.local(localBase(comp, suffix));
       locals.set(comp, local);
     }
     return local;
@@ -609,11 +602,6 @@ export class Lowering {
 
   #storageMember(name: string): Expression {
     return member(createIdentifier(this.storage), name);
-  }
-
-  #local(base: string): string {
-    this.#bases.push(base);
-    return this.#names.unique(base);
   }
 }
 

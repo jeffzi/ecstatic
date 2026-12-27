@@ -16,37 +16,27 @@ import {
 } from "typescript/ast/is";
 
 import { type Checker, type CheckerSymbol, declarationsOf, resolveSymbol } from "../compiler.js";
-import {
-  componentKey,
-  type QueryAxis,
-  type QueryComponent,
-  type QueryTarget,
-  type TargetForm,
-} from "../facts.js";
-import type { NodeTable } from "../nodes.js";
+import { componentKey, type QueryAxis, type QueryComponent, type QueryTarget } from "../facts.js";
 import { declarationKind } from "../syntax.js";
+import { isModule } from "./checker-fields.js";
 import { literalElements } from "./filter.js";
 import type { PackageRoots } from "./roots.js";
 import { resolveTargetAxes, type TargetAxes } from "./shape.js";
-import { isModule } from "./source-graph.js";
 import { bindingOwner } from "./type-sources.js";
 
-/** A `query` call's target argument, read, its node not yet registered. */
+/** A `query` call's target argument, read. */
 export interface QueryTargetReading {
-  /** The components of the target; undefined when its type does not pin them. */
-  readonly components: readonly QueryComponent[] | undefined;
+  readonly target: QueryTarget;
   /** The declaration files the reading consulted, sorted and without duplicates. */
   readonly declarationFiles: readonly string[];
-  /** Registers the target's node and gives the target's fact. */
-  readonly register: () => QueryTarget;
 }
 
 /**
  * Reads a `query` call's target argument. Its components come from its static type, whatever the
- * expression; its form comes from its syntax and the declarations its elements resolve to.
+ * expression; whether it is hoistable comes from its syntax and the declarations its elements
+ * resolve to.
  *
  * @param checker - Checker of the program holding `target`.
- * @param table - The file's node table, which the target's node joins on registration.
  * @param target - The call's target argument.
  * @param roots - The package roots, whose runtime files the reading consults but does not follow.
  * @returns The reading, with the declaration files it consulted.
@@ -55,20 +45,15 @@ export interface QueryTargetReading {
  */
 export async function readQueryTarget(
   checker: Checker,
-  table: NodeTable,
   target: Expression,
   roots: PackageRoots,
 ): Promise<QueryTargetReading> {
-  const [{ axes, declarationFiles }, form] = await Promise.all([
+  const [{ axes, declarationFiles }, hoistable] = await Promise.all([
     resolveTargetAxes(checker, target, roots),
-    targetForm(checker, target),
+    isHoistable(checker, target),
   ]);
   const components = axes === undefined ? undefined : queryComponents(axes);
-  return {
-    components,
-    declarationFiles,
-    register: () => ({ node: table.register(target), form, components }),
-  };
+  return { target: { hoistable, components }, declarationFiles };
 }
 
 /**
@@ -94,22 +79,22 @@ function queryComponents(axes: TargetAxes): QueryComponent[] | undefined {
 }
 
 /**
- * Classifies a target by its syntax and by the declarations its elements resolve to.
+ * Whether a target is hoistable, by its syntax and by the declarations its elements resolve to.
  *
  * @param checker - Checker of the program holding `target`.
  * @param target - The target argument.
- * @returns The {@link TargetForm}.
+ * @returns {@link QueryTarget.hoistable}.
  * @throws When a declaration's source file is no longer available, or the compiler process has
  *   exited.
  */
-async function targetForm(checker: Checker, target: Expression): Promise<TargetForm> {
-  if (!isArrayLiteralExpression(target) && !isObjectLiteralExpression(target)) return "non-literal";
+async function isHoistable(checker: Checker, target: Expression): Promise<boolean> {
+  if (!isArrayLiteralExpression(target) && !isObjectLiteralExpression(target)) return false;
   const elements = literalElements(target);
-  if (elements === undefined) return "kept";
+  if (elements === undefined) return false;
   const fixed = await Promise.all(
     elements.map(async ({ node }) => await readsModuleConstant(checker, node)),
   );
-  return fixed.every(Boolean) ? "hoistable" : "kept";
+  return fixed.every(Boolean);
 }
 
 /**

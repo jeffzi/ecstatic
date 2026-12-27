@@ -49,14 +49,7 @@ import {
   string,
   undefinedValue,
 } from "./expressions.js";
-import {
-  MATCHER_LOCALS,
-  MatcherSlot,
-  type RowFilter,
-  rowFlagTest,
-  SLOT,
-  slotInit,
-} from "./filter.js";
+import { flaggedRows, MatcherSlot, type RowFilter, SLOT, slotInit } from "./filter.js";
 import type { NameGenerator } from "./names.js";
 
 /** The snapshot key, and the base name of the local, of each axis's elements as resolved. */
@@ -65,20 +58,16 @@ const IDS = { all: "allIds", any: "anyIds", none: "noneIds" } as const satisfies
   string
 >;
 
-/** The base name of each local a loop with a non-literal filter adds. */
-export const RUNTIME_FILTER_LOCALS = {
+/** The base name of each local a loop with a non-literal filter adds, its slot's aside. */
+const RUNTIME_FILTER_LOCALS = {
   filter: "filter",
   array: "array",
   all: "all",
   any: "any",
   none: "none",
-  allIds: IDS.all,
-  anyIds: IDS.any,
-  noneIds: IDS.none,
   hit: "hit",
   ids: "ids",
   index: "k",
-  ...MATCHER_LOCALS,
 } as const;
 
 /** What a {@link RuntimeFilterPass} is built from, and where it records its names and rules. */
@@ -170,7 +159,6 @@ function emptyArray(): Expression {
 export class RuntimeFilterPass implements RowFilter {
   /** A filter resolved at runtime may match, so the loop is always built. */
   readonly skips = false;
-  readonly locals: readonly string[] = Object.values(RUNTIME_FILTER_LOCALS);
   readonly #parts: RuntimeFilterParts;
   readonly #value: Expression;
   readonly #filter: string;
@@ -184,7 +172,7 @@ export class RuntimeFilterPass implements RowFilter {
     this.#parts = parts;
     const { table, filter, names, applied } = parts;
     this.#value = tableNode(table, filter.node, "filter", isExpression);
-    this.#filter = names.unique(RUNTIME_FILTER_LOCALS.filter);
+    this.#filter = names.local(RUNTIME_FILTER_LOCALS.filter);
     applied.add("filter-runtime");
     applied.add(`filter-runtime-${filter.form}`);
   }
@@ -244,12 +232,12 @@ export class RuntimeFilterPass implements RowFilter {
   matcher(storage: string): Statement[] {
     const { names } = this.#parts;
     const { site, matcher, slot } = this.#slot.take(names);
-    const hit = names.unique(RUNTIME_FILTER_LOCALS.hit);
+    const hit = names.local(RUNTIME_FILTER_LOCALS.hit);
     const { reads, axes } = this.#axes();
     const locals = {
       hit,
-      ids: names.unique(RUNTIME_FILTER_LOCALS.ids),
-      index: names.unique(RUNTIME_FILTER_LOCALS.index),
+      ids: names.local(RUNTIME_FILTER_LOCALS.ids),
+      index: names.local(RUNTIME_FILTER_LOCALS.index),
     };
     // A component array is its own `all` axis, which the filter's identity already compares.
     const own = this.#parts.filter.form === "array" ? [] : axes;
@@ -290,8 +278,7 @@ export class RuntimeFilterPass implements RowFilter {
   loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[] {
     const unfiltered = rowLoop(undefined);
     const matcher = this.#requireMatcher();
-    const hoists = this.#slot.hoists(this.#parts.mode, this.#parts.names);
-    const filtered = [...hoists, rowLoop(rowFlagTest(matcher, this.#slot.matched, row))];
+    const filtered = flaggedRows({ ...this.#parts, matcher, row }, rowLoop);
     return [matcherBranch(matcher, unfiltered, filtered)];
   }
 
@@ -328,14 +315,14 @@ export class RuntimeFilterPass implements RowFilter {
     }
     const axes = FILTER_AXES.map((key) => ({
       key,
-      local: names.unique(RUNTIME_FILTER_LOCALS[key]),
-      resolved: names.unique(IDS[key]),
+      local: names.local(RUNTIME_FILTER_LOCALS[key]),
+      resolved: names.local(IDS[key]),
     }));
     if (form === "object") {
       const reads = axes.map(({ key, local }) => declaration(local, member(filter, key)));
       return { reads: [constStatement(reads)], axes };
     }
-    const array = names.unique(RUNTIME_FILTER_LOCALS.array);
+    const array = names.local(RUNTIME_FILTER_LOCALS.array);
     const isArray = namespaceCall(this.#parts.namespace, "isArray", [filter]);
     const read = (key: FilterAxis): Expression =>
       conditional(id(array), key === "all" ? filter : undefinedValue(), member(filter, key));

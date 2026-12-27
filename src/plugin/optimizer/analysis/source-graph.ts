@@ -32,7 +32,7 @@ import {
   valueSymbolAt,
 } from "../compiler.js";
 import { skipWrappers } from "../syntax.js";
-import { symbolName } from "./checker-fields.js";
+import { isModule, symbolName } from "./checker-fields.js";
 import type { PackageRoots } from "./roots.js";
 import {
   bindingOwner,
@@ -548,14 +548,4 @@ function joined(sources: readonly Sources[]): Sources {
 
 function declarationKey(declaration: Node): string {
   return `${nodeFileName(declaration)}:${declaration.pos}`;
-}
-
-/**
- * Whether a symbol is a module or a namespace.
- *
- * @param symbol - The symbol; undefined when a name resolves to none.
- * @returns Whether it is one.
- */
-export function isModule(symbol: CheckerSymbol | undefined): symbol is CheckerSymbol {
-  return symbol !== undefined && (symbol.flags & SymbolFlags.ValueModule) !== 0;
 }

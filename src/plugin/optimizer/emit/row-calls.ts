@@ -49,8 +49,8 @@ import { presenceBits } from "./presence.js";
 /** What the rewrites of one loop's row calls are built from. */
 export interface RowCallParts {
   readonly table: NodeTable;
-  /** The calls the plan rewrites; undefined when there is none. */
-  readonly planned: readonly PlannedRowCall[] | undefined;
+  /** The calls the plan rewrites. */
+  readonly planned: readonly PlannedRowCall[];
   readonly lowering: Lowering;
   /** The shape of the iterated storage. */
   readonly shape: ArchShape;
@@ -141,7 +141,7 @@ export class RowCalls {
     this.#parts = parts;
     this.#lowering = parts.lowering;
     this.#planned = new Map(
-      parts.planned?.map((planned) => [
+      parts.planned.map((planned) => [
         tableNode(parts.table, planned.call.node, "row call", isCallExpression),
         planned,
       ]),

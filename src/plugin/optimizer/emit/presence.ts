@@ -39,8 +39,6 @@ import type { NameGenerator } from "./names.js";
 
 /** How a loop reads the components of the storage it iterates. */
 export interface Presence {
-  /** The base name of every local the reads declared. */
-  readonly baseNames: readonly string[];
   /**
    * The component a slot reads.
    *
@@ -59,10 +57,10 @@ export interface Presence {
    * The test of an optional component on a row, as the view's getter tests it.
    *
    * @param comp - The component's name, one {@link Presence.isOptional} holds for.
-   * @param rowMask - Reads the presence bits of the row.
+   * @param rowMask - The presence bits of the row.
    * @returns The parenthesized test.
    */
-  test(comp: string, rowMask: () => Expression): Expression;
+  test(comp: string, rowMask: Expression): Expression;
   /**
    * The record holding a component's columns, which a storage never replaces.
    *
@@ -127,7 +125,6 @@ export function presenceBits(shape: ArchShape, comps: readonly string[]): Expres
 
 /** Reads the components of a storage whose shape is known at build time. */
 export class ShapePresence implements Presence {
-  readonly baseNames: readonly string[] = [];
   readonly #shape: ArchShape;
   readonly #storage: string;
 
@@ -148,8 +145,8 @@ export class ShapePresence implements Presence {
     return optionalComponent(this.#shape, comp) !== undefined;
   }
 
-  test(comp: string, rowMask: () => Expression): Expression {
-    return decode(maskBits(rowMask(), presenceBits(this.#shape, [comp])));
+  test(comp: string, rowMask: Expression): Expression {
+    return decode(maskBits(rowMask, presenceBits(this.#shape, [comp])));
   }
 
   record(comp: string): Expression {
@@ -184,7 +181,6 @@ export interface StoragePresenceParts {
  * the record of an `any` component is taken only from a storage that holds its descriptor.
  */
 export class StoragePresence implements Presence {
-  readonly baseNames: string[] = [];
   readonly #parts: StoragePresenceParts;
   /** The local holding the storage's descriptor of each component tested, by name. */
   readonly #descriptors = new Map<string, string>();
@@ -204,7 +200,7 @@ export class StoragePresence implements Presence {
     return this.component(comp) !== undefined;
   }
 
-  test(comp: string, rowMask: () => Expression): Expression {
+  test(comp: string, rowMask: Expression): Expression {
     this.#parts.applied.add("storage-presence");
     const bit = this.#local(this.#bits, comp, "Bit");
     const unmasked = binary(
@@ -212,7 +208,7 @@ export class StoragePresence implements Presence {
       SyntaxKind.EqualsEqualsEqualsToken,
       numeric("0"),
     );
-    const enabled = decode(maskBits(rowMask(), createIdentifier(bit)));
+    const enabled = decode(maskBits(rowMask, createIdentifier(bit)));
     return this.#mayLack(comp)
       ? conditional(unmasked, this.#held(comp), enabled)
       : parenthesized(binary(unmasked, SyntaxKind.BarBarToken, enabled));
@@ -277,9 +273,7 @@ export class StoragePresence implements Presence {
   #local(locals: Map<string, string>, comp: string, suffix: "Component" | "Bit"): string {
     let local = locals.get(comp);
     if (local === undefined) {
-      const base = localBase(comp, suffix);
-      this.baseNames.push(base);
-      local = this.#parts.names.unique(base);
+      local = this.#parts.names.local(localBase(comp, suffix));
       locals.set(comp, local);
     }
     return local;

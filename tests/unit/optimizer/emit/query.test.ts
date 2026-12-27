@@ -205,6 +205,21 @@ describe("EmitFile", () => {
       expect(text).toContain(`${slot} ??= [Position]`);
     });
 
+    it("names the rule of an outer binding named like its storage index", async () => {
+      const source = `${QUERY_PRELUDE}const s = 2;
+
+export function run(world: ReturnType<typeof createWorld>): void {
+    query(world, [Position], (e) => {
+        e.Position.x *= s;
+    });
+}
+`;
+
+      const { applied } = await project.rewrite(CASE_PRELUDE + source);
+
+      expect(applied).toContain("outer-binding");
+    });
+
     describe("when the type of a component lies about its fields", () => {
       it.each([
         {

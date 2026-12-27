@@ -18,10 +18,9 @@ const POSITION: Component = {
   relation: false,
 };
 
-/** The target `{ all: [Position], any: [Stunned] }` over module-level constants, at node 60. */
+/** The target `{ all: [Position], any: [Stunned] }` over module-level constants. */
 const TARGET = {
-  node: 60,
-  form: "hoistable",
+  hoistable: true,
   components: [
     { ...POSITION, axis: "all" },
     { name: "Stunned", fields: [], relation: false, axis: "any" },
@@ -39,8 +38,7 @@ function inlinedAt(call: NodeID, offset: number): QueryInlining {
     op: "query",
     call,
     pos: at(offset),
-    context: "expression-statement",
-    target: TARGET,
+    components: TARGET.components,
     mode: "hoisted",
     continues: [],
     varToLet: [],
@@ -88,7 +86,7 @@ describe("plan", () => {
   it("keeps the runtime call of a query whose target is no hoistable literal silently, even when its callback holds a tagged template", () => {
     const site: Site = {
       ...queryAt(3, 40, viewCallback({ taggedTemplate: true })),
-      target: { ...TARGET, form: "kept" },
+      target: { ...TARGET, hoistable: false },
     };
 
     const result = plan([site]);

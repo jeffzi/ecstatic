@@ -14,6 +14,7 @@ import { isIdentifier, type Node } from "typescript/ast";
 /** Hands out names that collide with no identifier of one file and with no name it handed out before. */
 export class NameGenerator {
   readonly #taken: Set<string>;
+  readonly #bases = new Set<string>();
 
   /**
    * @param file - The file the names are added to, every identifier under it taken; or a generator
@@ -22,6 +23,22 @@ export class NameGenerator {
    */
   constructor(file: Node | NameGenerator) {
     this.#taken = file instanceof NameGenerator ? new Set(file.#taken) : identifierTexts(file);
+  }
+
+  /** The base of every name {@link NameGenerator.local} took from this generator itself. */
+  get bases(): ReadonlySet<string> {
+    return this.#bases;
+  }
+
+  /**
+   * Takes the first free name for a binding a loop adds, whose base joins {@link NameGenerator.bases}.
+   *
+   * @param base - The base of the name, as {@link NameGenerator.unique} takes it.
+   * @returns The name.
+   */
+  local(base: string): string {
+    this.#bases.add(base);
+    return this.unique(base);
   }
 
   /**

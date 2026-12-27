@@ -232,22 +232,14 @@ export interface QueryComponent extends Component {
   readonly axis: QueryAxis;
 }
 
-/**
- * How a `query` call writes its target:
- *
- * - `hoistable` is a literal whose value is the same on every call: an array literal, or an object
- *   literal of axes each written as `key: [ … ]`, whose every element, those of `none` included,
- *   reads a module-level `const` or class, by name or as a member of a namespace import.
- * - `kept` is any other array or object literal, evaluated on every call.
- * - `non-literal` is any other expression.
- */
-export type TargetForm = "hoistable" | "kept" | "non-literal";
-
 /** The target argument of a `query` call. */
 export interface QueryTarget {
-  /** The target expression. */
-  readonly node: NodeID;
-  readonly form: TargetForm;
+  /**
+   * Whether the target is a literal whose value is the same on every call: an array literal, or an
+   * object literal of axes each written as `key: [ … ]`, whose every element, those of `none`
+   * included, reads a module-level `const` or class, by name or as a member of a namespace import.
+   */
+  readonly hoistable: boolean;
   /**
    * The components of the `all` axis, then those only the `any` axis names, each once and in axis
    * order; undefined when the target's type does not pin them. A component of `none` is not listed.

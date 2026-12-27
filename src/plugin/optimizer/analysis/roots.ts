@@ -4,10 +4,10 @@ import { dirname, join, relative } from "node:path";
 import { type CallExpression, type Identifier, type Node, NodeFlags } from "typescript/ast";
 import { isIdentifier, isPropertyAccessExpression } from "typescript/ast/is";
 
-import { type Checker, declarationFileNames, resolveSymbol, SymbolFlags } from "../compiler.js";
+import { type Checker, declarationFileNames, resolveSymbol } from "../compiler.js";
 import { type Op, opByName } from "../facts.js";
 import { skipWrappers } from "../syntax.js";
-import { symbolName } from "./checker-fields.js";
+import { isModule, symbolName } from "./checker-fields.js";
 
 /** A path, relative to a package root, inside its runtime: its sources or its build. */
 const RUNTIME_PATH = /^(?:src|dist)[/\\]/;
@@ -130,8 +130,7 @@ export async function hasDroppableCallee(checker: Checker, call: CallExpression)
   if (!isPropertyAccessExpression(callee)) return true;
   const receiver = skipWrappers(callee.expression);
   if (!isIdentifier(receiver)) return false;
-  const symbol = await resolveSymbol(checker, receiver);
-  return symbol !== undefined && (symbol.flags & SymbolFlags.ValueModule) !== 0;
+  return isModule(await resolveSymbol(checker, receiver));
 }
 
 /**

@@ -18,7 +18,7 @@ import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
 import { calleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
-import { type QueryTargetReading, readQueryTarget } from "./query-target.js";
+import { readQueryTarget } from "./query-target.js";
 import { statementContext } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
 import { resolveShapes, type ShapeResolution } from "./shape.js";
@@ -84,13 +84,11 @@ interface Draft extends RecognizedCall {
 }
 
 /**
- * A site whose queries have all answered, the nodes of its filter, target, and callback not yet
- * registered.
+ * A site whose queries have all answered, the nodes of its filter and callback not yet registered.
  */
 interface PreparedSite {
   readonly site: Site;
   readonly registerFilter: (() => Filter) | undefined;
-  readonly registerTarget: (() => QueryTarget) | undefined;
   readonly registerCallback: (() => Callback) | undefined;
   readonly nested: readonly PreparedSite[];
 }
@@ -169,8 +167,8 @@ const FILTERED_EACH_ARG_COUNT = 3;
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
- * @returns The site, with no filter, target, callback, or nested sites yet, and the registrations of
- *   its filter, target, and callback.
+ * @returns The site, with no filter, callback, or nested sites yet, and the registrations of its
+ *   filter and callback.
  * @throws When a consulted declaration's source file is no longer available, or the compiler process
  *   has exited.
  */
@@ -200,6 +198,7 @@ async function prepareSite(
     op,
     context: statementContext(call),
     arrayLiteral: reading.arrayLiteral,
+    target: reading.target,
   };
   const registerCallback =
     draft.callback === undefined
@@ -213,7 +212,6 @@ async function prepareSite(
   return {
     site: { ...site, declarationFiles: [...consulted].toSorted() },
     registerFilter: reading.filter?.register,
-    registerTarget: reading.target?.register,
     registerCallback,
   };
 }
@@ -227,8 +225,8 @@ function withNested(draft: Draft): Draft[] {
 interface ArgumentsReading extends ShapeResolution {
   /** The filter argument's reading; undefined when the call passes none, and for a `query`. */
   readonly filter: FilterReading | undefined;
-  /** The target argument's reading; undefined for any call but a `query` whose arguments are read. */
-  readonly target: QueryTargetReading | undefined;
+  /** The target argument; undefined for any call but a `query` whose arguments are read. */
+  readonly target: QueryTarget | undefined;
   /** The declaration files every reading consulted, sorted and without duplicates. */
   readonly declarationFiles: readonly string[];
   readonly arrayLiteral: boolean;
@@ -277,12 +275,12 @@ async function readArguments(scope: CallbackScope, draft: Draft): Promise<Argume
  *   has exited.
  */
 async function readQuery(scope: CallbackScope, targetArg: Expression): Promise<ArgumentsReading> {
-  const target = await readQueryTarget(scope.checker, scope.table, targetArg, scope.roots);
+  const { target, declarationFiles } = await readQueryTarget(scope.checker, targetArg, scope.roots);
   return {
     ...NO_READING,
     target,
     reason: target.components === undefined ? "SHAPE_UNRESOLVED" : undefined,
-    declarationFiles: target.declarationFiles,
+    declarationFiles,
   };
 }
 
@@ -322,15 +320,14 @@ async function readEach(
 }
 
 /**
- * Registers the filter or target and the callback nodes of a prepared site, in that source order,
- * then those of its nested sites, depth-first.
+ * Registers the filter and the callback nodes of a prepared site, in that source order, then those
+ * of its nested sites, depth-first.
  *
  * @param prepared - The prepared site.
  * @returns The finished site.
  */
 function finish(prepared: PreparedSite): Site {
   const filter = prepared.registerFilter?.();
-  const target = prepared.registerTarget?.();
   const callback = prepared.registerCallback?.();
-  return { ...prepared.site, filter, target, callback, nested: prepared.nested.map(finish) };
+  return { ...prepared.site, filter, callback, nested: prepared.nested.map(finish) };
 }
