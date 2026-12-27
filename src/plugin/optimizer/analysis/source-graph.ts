@@ -550,7 +550,12 @@ function declarationKey(declaration: Node): string {
   return `${nodeFileName(declaration)}:${declaration.pos}`;
 }
 
-/** Whether a symbol is a module or a namespace. */
-function isModule(symbol: CheckerSymbol | undefined): symbol is CheckerSymbol {
+/**
+ * Whether a symbol is a module or a namespace.
+ *
+ * @param symbol - The symbol; undefined when a name resolves to none.
+ * @returns Whether it is one.
+ */
+export function isModule(symbol: CheckerSymbol | undefined): symbol is CheckerSymbol {
   return symbol !== undefined && (symbol.flags & SymbolFlags.ValueModule) !== 0;
 }

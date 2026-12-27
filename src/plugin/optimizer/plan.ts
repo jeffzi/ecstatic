@@ -16,12 +16,16 @@ import {
   type Op,
   optionalComponent,
   type Position,
+  type QueryComponent,
+  type QueryTarget,
   type Reason,
   type Return,
   type RowCall,
   shapeComponent,
   type Site,
   type SpawnTarget,
+  type StmtContext,
+  type TargetForm,
   type ViewEscape,
 } from "./facts.js";
 import { type FoldedFilter, foldFilter, literalElements } from "./fold.js";
@@ -98,10 +102,8 @@ export interface PlannedRowCall {
   readonly fields: readonly Field[];
 }
 
-/** An `each` call site whose runtime call becomes an inlined loop over its one storage's columns. */
-export interface EachInlining {
-  /** The storage's archetype shape, which the loop is compiled against. */
-  readonly shape: ArchShape;
+/** What the inlined loops of every iteration op carry. */
+interface LoopInlining {
   /** The callback's own return statements, each of which ends the row as a callback return does. */
   readonly continues: readonly Return[];
   /**
@@ -109,6 +111,16 @@ export interface EachInlining {
    * binds afresh, as each call of the callback does.
    */
   readonly varToLet: readonly NodeID[];
+  readonly pos: Position;
+  readonly call: NodeID;
+  readonly mode: Mode;
+}
+
+/** An `each` call site whose runtime call becomes an inlined loop over its one storage's columns. */
+export interface EachInlining extends LoopInlining {
+  readonly op: "each";
+  /** The storage's archetype shape, which the loop is compiled against. */
+  readonly shape: ArchShape;
   /**
    * The spawn targets in the body that claim a shape other than the iterated one, each guarded
    * against its claimed shape where the spawn runs: a target that is the iterated storage under a
@@ -120,19 +132,45 @@ export interface EachInlining {
   readonly filter?: PlannedFilter;
   /** The in-loop calls to rewrite, in source order; absent when there is none. */
   readonly rowCalls?: readonly PlannedRowCall[];
-  readonly pos: Position;
-  readonly call: NodeID;
-  readonly mode: Mode;
+}
+
+/** The target of an inlined `query` call, whose type pins its components. */
+export interface PlannedTarget extends QueryTarget {
+  readonly components: readonly QueryComponent[];
 }
 
 /**
- * The plan of one file: the sites that keep their runtime call, and the `each` sites that are
- * rewritten, each with the in-loop calls rewritten along with it.
+ * A `query` call site whose runtime call becomes an inlined loop over every storage its target
+ * matches. The calls on its current entity keep their runtime form.
+ */
+export interface QueryInlining extends LoopInlining {
+  readonly op: "query";
+  readonly context: StmtContext;
+  readonly target: PlannedTarget;
+}
+
+/** An iteration call site whose runtime call becomes an inlined loop. */
+export type Inlining = EachInlining | QueryInlining;
+
+/**
+ * The plan of one file: the sites that keep their runtime call, and the `each` and `query` sites
+ * that are rewritten, each `each` with the in-loop calls rewritten along with it.
  */
 export interface PlanResult {
   readonly bails: readonly Bail[];
-  readonly rewrites: readonly EachInlining[];
+  readonly rewrites: readonly Inlining[];
 }
+
+/**
+ * Which `query` calls are rewritten: those whose target has a form set to `true`, and, when the body
+ * has a hazard point, only if `realloc-safe` is `true` too. The others keep a silent runtime call.
+ */
+const QUERY_REWRITES: { readonly [K in TargetForm | "realloc-safe"]: boolean } = {
+  hoistable: true,
+  kept: true,
+  "non-literal": true,
+  "realloc-safe": true,
+};
 
 const ESCAPE_USES: { readonly [K in Exclude<EscapeKind, "target">]: string } = {
   view: "the view as a value",
@@ -179,15 +217,34 @@ function callbackVerdict(callback: Callback | undefined): Reason | Callback {
   return callback;
 }
 
+/** The mode of the loop a callback is inlined into. */
+function loopMode(callback: Callback): Mode {
+  return callback.hazards.length === 0 ? "hoisted" : "realloc-safe";
+}
+
+/**
+ * Whether {@link QUERY_REWRITES} turns off the rewrite of a site.
+ *
+ * @param site - Site to check.
+ * @param callback - The site's callback.
+ * @returns `true` for a `query` whose target form, or whose loop's mode, is not rewritten.
+ */
+function queryKeepsCall({ target }: Site, callback: Callback): boolean {
+  if (target === undefined) return false;
+  const modeRewritten = loopMode(callback) === "hoisted" || QUERY_REWRITES["realloc-safe"];
+  return !QUERY_REWRITES[target.form] || !modeRewritten;
+}
+
 /**
  * The first reason that applies to a site, in this order: argument count, a call form analysis
  * recorded as having no rewrite, which leaves nothing to report on the call, statement context, the
  * callback of an iteration op, the first reason analysis recorded on the site, and the call form
- * having no rewrite: every op but `each`, and `each` over an array literal.
+ * having no rewrite: every op that does not iterate, `each` over an array literal, and a `query`
+ * that {@link QUERY_REWRITES} turns off.
  *
  * @param site - Site to decide.
- * @returns The reason, or the callback of an `each` over one storage, filtered or not, whose view
- *   escapes and nesting are still to be checked.
+ * @returns The reason, or the callback of a `query`, or of an `each` over one storage, filtered or
+ *   not, whose view escapes and nesting are still to be checked.
  */
 function siteReason(site: Site): Reason | Callback {
   if (site.reasons.includes("ARG_COUNT")) return "ARG_COUNT";
@@ -198,8 +255,39 @@ function siteReason(site: Site): Reason | Callback {
   const callback = callbackVerdict(site.callback);
   if (typeof callback === "string") return callback;
   if (recorded !== undefined) return recorded;
-  if (site.op !== "each" || site.arrayLiteral) return "OP_NOT_REWRITTEN";
+  if (site.arrayLiteral || queryKeepsCall(site, callback)) return "OP_NOT_REWRITTEN";
   return callback;
+}
+
+/** What the inlining of an eligible iteration site carries whatever its op. */
+function loopInlining(site: Site, callback: Callback): LoopInlining {
+  return {
+    call: site.call,
+    pos: site.pos,
+    mode: loopMode(callback),
+    continues: callback.returns,
+    varToLet: callback.varDecls,
+  };
+}
+
+/**
+ * @param site - Eligible `query` site.
+ * @param callback - The site's callback.
+ * @returns The inlining over the storages the site's target matches.
+ * @throws {Error} When the site's target has no resolved components: analysis records a reason on
+ *   every `query` site whose target does not resolve, so an eligible one is an analysis bug.
+ */
+function queryInlining(site: Site, callback: Callback): QueryInlining {
+  const { context, target } = site;
+  if (target?.components === undefined) {
+    throw new Error("eligible query site has no resolved target");
+  }
+  return {
+    op: "query",
+    ...loopInlining(site, callback),
+    context,
+    target: { ...target, components: target.components },
+  };
 }
 
 /**
@@ -216,15 +304,12 @@ function eachInlining(site: Site, callback: Callback): EachInlining {
   if (shape === undefined) {
     throw new Error(`eligible each site has ${site.shapes.length} shapes, want 1`);
   }
-  const hoisted = callback.hazards.length === 0;
+  const loop = loopInlining(site, callback);
   const inlining: EachInlining = {
-    call: site.call,
-    pos: site.pos,
+    op: "each",
+    ...loop,
     shape,
-    mode: hoisted ? "hoisted" : "realloc-safe",
-    continues: callback.returns,
-    varToLet: callback.varDecls,
-    spawnTargets: hoisted ? callback.spawnTargets : [],
+    spawnTargets: loop.mode === "hoisted" ? callback.spawnTargets : [],
   };
   const filter = site.filter;
   if (filter === undefined) return inlining;
@@ -325,8 +410,12 @@ function entityInRow(call: RowCall, callback: Callback): boolean {
 
 class Planner {
   readonly bails: Bail[] = [];
-  readonly rewrites: EachInlining[] = [];
-  /** The call of every site decided so far that is rewritten. */
+  readonly rewrites: Inlining[] = [];
+  /**
+   * The call of every `each` decided so far that is rewritten. A planned `query` is left out because
+   * the rewriter keeps its runtime call: its callback stays a function, from which a reference to an
+   * enclosing view escapes, and counting it would cost an `each` around it that call's own loop.
+   */
   readonly #inlined = new Set<NodeID>();
 
   /**
@@ -340,27 +429,28 @@ class Planner {
       if ("reason" in outcome) {
         this.bails.push(outcome);
       } else {
-        this.#inlined.add(site.call);
+        if (outcome.op === "each") this.#inlined.add(outcome.call);
         this.rewrites.push(outcome);
       }
     }
   }
 
   /**
-   * Plans the sites nested in one site, then decides the site itself, and with an inlined one the
-   * in-loop calls its callback reports.
+   * Plans the sites nested in one site, then decides the site itself, and with an inlined `each`
+   * the in-loop calls its callback reports.
    *
    * @param site - Site to plan.
    * @returns The site's inlining when it is eligible, and otherwise its bail: an `INTERNAL` one
    *   carrying the thrown value's message when reading its nested sites or deciding it throws.
    * @throws Whatever reading the site's call, op, or position throws.
    */
-  #planSite(site: Site): Bail | EachInlining {
+  #planSite(site: Site): Bail | Inlining {
     const placement = { call: site.call, op: site.op, pos: site.pos };
     try {
       this.appendSites(site.nested);
       const verdict = this.#verdict(site);
       if ("reason" in verdict) return { ...placement, ...verdict };
+      if (site.op === "query") return queryInlining(site, verdict);
       const inlining = eachInlining(site, verdict);
       const rowCalls = this.#settleRowCalls(verdict, inlining.shape);
       return rowCalls.length > 0 ? { ...inlining, rowCalls } : inlining;
@@ -400,7 +490,7 @@ class Planner {
    * Why a site keeps its runtime call.
    *
    * @param site - Site to decide.
-   * @returns The verdict, or the callback of an eligible `each` site.
+   * @returns The verdict, or the callback of an eligible `each` or `query` site.
    */
   #verdict(site: Site): Verdict | Callback {
     const reason = siteReason(site);
@@ -408,7 +498,7 @@ class Planner {
     const escape = this.#escapeVerdict(site, reason);
     if (escape !== undefined) return escape;
     // Keep the runtime call for a filter an inlined loop cannot read (unreported or of unsupported
-    // form), and for an each that holds an inlined each, which would need loop composition.
+    // form), and for a call that holds an inlined each, which would need loop composition.
     if (filterKeepsCall(site) || this.#holdsInlined(site.nested)) {
       return { reason: "OP_NOT_REWRITTEN" };
     }
@@ -419,7 +509,7 @@ class Planner {
 
   /**
    * The verdict of the first escaping reference of a callback, in source order. A reference from
-   * the callback of an inlined nested call is a use of the view, not an escape.
+   * the callback of an inlined nested `each` is a use of the view, not an escape.
    *
    * @param site - Site whose callback is checked.
    * @param callback - The site's callback.
@@ -443,7 +533,7 @@ class Planner {
   }
 
   /**
-   * Whether a loop is an inlined site nested directly in a site. A site that holds an inlined site
+   * Whether a loop is an inlined `each` nested directly in a site. A site that holds an inlined `each`
    * keeps its runtime call, so a deeper loop always sits inside a call that is not inlined, and a
    * reference from it escapes.
    *
@@ -456,10 +546,10 @@ class Planner {
   }
 
   /**
-   * Whether any of sites, at any depth, is inlined.
+   * Whether any of sites, at any depth, is an inlined `each`.
    *
    * @param sites - Sites to search.
-   * @returns `true` when one of them or of their nested sites is rewritten.
+   * @returns `true` when one of them or of their nested sites is an inlined `each`.
    */
   #holdsInlined(sites: readonly Site[]): boolean {
     return sites.some((site) => this.#inlined.has(site.call) || this.#holdsInlined(site.nested));
@@ -467,8 +557,9 @@ class Planner {
 }
 
 /**
- * Decides the sites of one file, nested sites included: an eligible `each` site gets an inlining,
- * an in-loop call that inlining rewrites is listed in it, and every other site gets a bail.
+ * Decides the sites of one file, nested sites included: an eligible `each` or `query` site gets an
+ * inlining, an in-loop call that the inlining of an `each` rewrites is listed in it, and every other
+ * site gets a bail.
  *
  * An enclosing site is decided only once every site inside its callback is, because whether a
  * reference to its view from a nested callback escapes depends on whether that callback is inlined.

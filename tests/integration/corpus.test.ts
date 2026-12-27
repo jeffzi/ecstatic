@@ -424,6 +424,11 @@ function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boole
   return shape.optional.some((component) => component.name === name);
 }
 
+/** The each calls `planned` turns into loops; a planned query keeps its runtime call. */
+function plannedEach(planned: PlanResult | undefined): EachInlining[] {
+  return (planned?.rewrites ?? []).filter((inlining) => inlining.op === "each");
+}
+
 /**
  * Each in-loop call `planned` rewrites, as what selects its rewrite.
  *
@@ -432,7 +437,7 @@ function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boole
  *   reads or writes belongs to an optional component.
  */
 function rowCallKeys(planned: PlanResult | undefined): string[] {
-  return (planned?.rewrites ?? []).flatMap((inlining) =>
+  return plannedEach(planned).flatMap((inlining) =>
     (inlining.rowCalls ?? []).map((row) => {
       const optional = namesOptional(inlining, row) ? " optional" : "";
       return `${row.call.form} ${row.call.op} ${argumentForm(row)}${optional}`;
@@ -565,8 +570,8 @@ describe("fixture corpus", () => {
       expect(found().get(fixture) ?? []).toStrictEqual(wanted(all, strict));
     });
 
-    it("output is rewritten exactly when a site plans a rewrite", () => {
-      const rewrites = run.planned.get(input)?.rewrites.length ?? 0;
+    it("output is rewritten exactly when an each call plans a rewrite", () => {
+      const rewrites = plannedEach(run.planned.get(input)).length;
 
       const rewritten = moduleOf(run, input).output !== undefined;
 

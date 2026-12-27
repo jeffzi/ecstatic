@@ -7,8 +7,9 @@ const Buoy = component("PierBuoy", { lit: 0 });
 
 /**
  * Keeps an each over an array literal and a query beside two each calls the optimizer compiles into loops, one of
- * them filtered; the kept calls, their line breaks, and their comments are emitted as written. The array-literal and
- * query callbacks hand their view to a helper, which reports nothing: those call forms have no rewrite to lose.
+ * them filtered; the kept calls, their line breaks, and their comments are emitted as written. Both kept callbacks
+ * hand their view to a helper: the query reports the escape, while the array literal reports nothing, as that call
+ * form has no rewrite to lose.
  *
  * @returns What each call saw, in call order.
  */
@@ -46,6 +47,7 @@ export function scenario(): unknown {
     },
   );
 
+  // expect-diagnostic: 99918 VIEW_ESCAPES 3 `line 55, column 21: the view as a value`
   query(
     world,
     [Rope], // every rope, in either storage

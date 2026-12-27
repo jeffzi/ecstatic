@@ -28,7 +28,6 @@ import {
   type RuntimeFilterForm,
 } from "../../../src/plugin/optimizer/plan.js";
 import {
-  at,
   bailAt,
   callback,
   eachOver,
@@ -418,9 +417,7 @@ describe("plan", () => {
 
         expect(result).toStrictEqual({
           bails: [],
-          rewrites: [
-            { call: 3, pos: at(40), shape: MOVER_SHAPE, mode, continues, varToLet, spawnTargets },
-          ],
+          rewrites: [{ ...inlinedAt(3, 40), mode, continues, varToLet, spawnTargets }],
         });
       },
     );
@@ -586,11 +583,6 @@ describe("plan", () => {
         site: filteredBy(eachAt(2, 20, bound), UNSUPPORTED_FILTER),
         want: bailAt(2, 20, "OP_NOT_REWRITTEN"),
       },
-      {
-        name: "query",
-        site: placed(statement("query", bound), 2, 20),
-        want: bailAt(2, 20, "OP_NOT_REWRITTEN", "query"),
-      },
     ])("reports the reason it would report without the declaration: $name", ({ site, want }) => {
       const result = plan([site]);
 
@@ -675,11 +667,6 @@ describe("plan", () => {
           shapes: [MOVER_SHAPE, STATUE_SHAPE],
         },
         want: notRewritten,
-      },
-      {
-        name: "query with an escaping view reference",
-        site: placed(statement("query", cb), 2, 20),
-        want: bailAt(2, 20, "OP_NOT_REWRITTEN", "query"),
       },
     ])("bails silently unless a filtered each escapes: $name", ({ site, want }) => {
       const result = plan([site]);

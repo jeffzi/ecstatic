@@ -80,6 +80,42 @@ export async function resolveShapes(
   return { shapes, reason: undefined, declarationFiles };
 }
 
+/** The components of the two axes of a `query` target that a view can read. */
+export interface TargetAxes {
+  readonly all: readonly Component[];
+  readonly any: readonly Component[];
+}
+
+/** What a `query` target's static type says about the components it names. */
+export interface TargetResolution {
+  /** The components of each axis, in axis order; undefined when the type does not pin them. */
+  readonly axes: TargetAxes | undefined;
+  /** The declaration files resolution consulted, resolved or not, sorted and without duplicates. */
+  readonly declarationFiles: readonly string[];
+}
+
+/**
+ * Reads the components of a `query` call's target argument off its static type: a component tuple is
+ * the `all` axis, and any other type holds each axis as a property. The `none` axis is not read.
+ *
+ * @param checker - Checker of the program holding `target`.
+ * @param target - The call's target argument.
+ * @param roots - The package roots, whose runtime files resolution consults but does not follow.
+ * @returns The components of each axis, or undefined in their place when the type does not pin
+ *   them, with the declaration files consulted.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
+ */
+export async function resolveTargetAxes(
+  checker: Checker,
+  target: Expression,
+  roots: PackageRoots,
+): Promise<TargetResolution> {
+  const resolver = new ShapeResolver(checker, roots);
+  const axes = await resolver.targetAxes(target);
+  return { axes, declarationFiles: [...resolver.files].toSorted() };
+}
+
 /** What one storage expression's static type says about the archetype it holds. */
 export interface StorageShape {
   /** The shape; undefined when the type does not pin one. */
@@ -198,6 +234,35 @@ class ShapeResolver {
   }
 
   /**
+   * The components of a `query` target's `all` and `any` axes. A type parameter resolves through its
+   * constraint; a union does not resolve, since its members can name different components.
+   *
+   * @param target - The target argument.
+   * @returns The components of each axis, `any` empty when the type has no such axis, or undefined
+   *   when the type does not pin them.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
+   */
+  async targetAxes(target: Expression): Promise<TargetAxes | undefined> {
+    const type = await apparentType(
+      this.#checker,
+      await consultedType(this.#checker, target, this.files, this.#roots),
+    );
+    if ((await unionMembers(type)) !== undefined) return undefined;
+    const listed = await this.#tupleComponents(type);
+    if (listed !== undefined) return { all: listed, any: [] };
+    const [all, any] = await Promise.all([this.#componentList(type, "all"), this.#anyAxis(type)]);
+    return all === undefined || any === undefined ? undefined : { all, any };
+  }
+
+  async #anyAxis(target: Type): Promise<readonly Component[] | undefined> {
+    const axis = await this.#property(target, "any");
+    if (axis === undefined) return [];
+    // The axis is declared optional, so its type can include undefined.
+    return await this.#tupleComponents(await nonNullableType(this.#checker, axis));
+  }
+
+  /**
    * Resolves every element of an array literal of storages. One element that does not resolve
    * leaves the storages dynamic, and so does a spread, whose element count is not known statically
    * even when its element type resolves.
@@ -253,18 +318,31 @@ class ShapeResolver {
   }
 
   /**
-   * Reads the component tuple held in the archetype property `name`. Only a tuple of required
-   * elements pins the runtime component list: an optional, rest, or variadic element types view
-   * slots the storage may not have, and among optionals it shifts every later presence bit.
+   * Reads the component tuple held in a property.
    *
-   * @param archetype - An archetype descriptor type.
-   * @param name - The property holding the tuple: `components` or `optionals`.
-   * @returns The components in order, or undefined when the tuple does not pin them.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @param type - An archetype descriptor type, or a `query` target's.
+   * @param name - The property holding the tuple.
+   * @returns The components in order, or undefined when `type` has no such property or the tuple
+   *   does not pin them.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
-  async #componentList(archetype: Type, name: string): Promise<readonly Component[] | undefined> {
-    const tuple = await this.#property(archetype, name);
-    if (tuple === undefined) return undefined;
+  async #componentList(type: Type, name: string): Promise<readonly Component[] | undefined> {
+    const tuple = await this.#property(type, name);
+    return tuple === undefined ? undefined : await this.#tupleComponents(tuple);
+  }
+
+  /**
+   * Reads a component tuple. Only a tuple of required elements pins the runtime component list: an
+   * optional, rest, or variadic element types view slots the storage may not have, and among an
+   * archetype's optionals it shifts every later presence bit.
+   *
+   * @param tuple - The type to read.
+   * @returns The components in order, or undefined when `tuple` is no tuple or does not pin them.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
+   */
+  async #tupleComponents(tuple: Type): Promise<readonly Component[] | undefined> {
     const elements = await requiredTupleElements(this.#checker, tuple);
     if (elements === undefined) return undefined;
     const components = await Promise.all(
@@ -277,11 +355,18 @@ class ShapeResolver {
    * Reads a component type: its name from `__ecstatic_name`, which must be a single string literal,
    * and its fields. A relation's fields come from its relation meta, which never lists `target`.
    *
+   * A union does not resolve, even of components that share a name: its fields type lists only the
+   * fields every member has.
+   *
    * @param type - A component descriptor type.
    * @returns The component, or undefined when its type does not pin its name or fields.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #component(type: Type): Promise<Component | undefined> {
+    if ((await unionMembers(await apparentType(this.#checker, type))) !== undefined) {
+      return undefined;
+    }
     const [name, relationMeta, componentMeta] = await Promise.all([
       componentName(this.#checker, type, this.files),
       this.#property(type, "__ecstatic_relation_meta"),

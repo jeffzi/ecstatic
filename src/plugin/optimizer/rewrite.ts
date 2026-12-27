@@ -11,7 +11,7 @@ import { debugPath } from "./emit/debug.js";
 import { createEmitFile, type EmitFile } from "./emit/emit.js";
 import type { PrintedFile } from "./emit/print.js";
 import type { NodeID, Site, ViewUse } from "./facts.js";
-import { type Bail, type EachInlining, plan, thrownMessage } from "./plan.js";
+import { type Bail, type EachInlining, type Inlining, plan, thrownMessage } from "./plan.js";
 import type { ProjectView, Session } from "./session.js";
 
 /** One module after analysis, plan, and emit. */
@@ -139,7 +139,9 @@ async function rewriteModule(
     };
   }
   const { bails, rewrites } = plan(analysis.sites);
-  const { inlined, failed } = await emitRewrites(context, source, analysis, rewrites);
+  // No emitter writes the loop of a planned `query`, which keeps its runtime call unreported.
+  const eachRewrites = rewrites.filter((inlining) => inlining.op === "each");
+  const { inlined, failed } = await emitRewrites(context, source, analysis, eachRewrites);
   const consulted = declarationFiles(analysis.sites);
   if (inlined !== undefined) consulted.push(inlined.debug);
   return {
@@ -208,14 +210,14 @@ function otherRootDetail(root: string, copied: string): string {
 }
 
 /**
- * The `INTERNAL` bail of the `each` call a rewrite would have inlined.
+ * The `INTERNAL` bail of the call a rewrite would have inlined.
  *
  * @param rewrite - The rewrite that failed.
  * @param detail - Why it failed.
  * @returns The bail.
  */
-function internalBail(rewrite: EachInlining, detail: string): Bail {
-  return { op: "each", pos: rewrite.pos, call: rewrite.call, reason: "INTERNAL", detail };
+function internalBail({ op, pos, call }: Inlining, detail: string): Bail {
+  return { op, pos, call, reason: "INTERNAL", detail };
 }
 
 /**

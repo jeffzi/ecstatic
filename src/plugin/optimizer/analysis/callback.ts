@@ -25,6 +25,7 @@ import {
   iterates,
   type Op,
   type ParamForm,
+  type QueryComponent,
   type Site,
   type ViewEscape,
 } from "../facts.js";
@@ -83,6 +84,8 @@ export function inlineCallback(call: CallExpression, op: Op): InlineCallback | u
  * @param scope - The callback's file, with the checker, root cache, and node table.
  * @param site - The site of the call passing `fn`, its shapes already resolved.
  * @param fn - The callback.
+ * @param components - The components a `query` call's target pins; undefined when it pins none, and
+ *   for an `each`.
  * @returns A function that registers the summary's nodes in the scope's table and gives the
  *   summary.
  * @throws When a consulted declaration's source file is no longer available.
@@ -92,11 +95,12 @@ export async function prepareCallback(
   scope: CallbackScope,
   site: Site,
   fn: InlineCallback,
+  components?: readonly QueryComponent[],
 ): Promise<() => Callback> {
   const { table, checker, roots } = scope;
   const binding = bindingOf(fn, checker);
   const [references, hazards, functionLocal, ndebugBound, rowCalls] = await Promise.all([
-    classifyReferences(scope, site.shapes, fn, binding),
+    classifyReferences(scope, viewShapes(site, components), fn, binding),
     hazardsOf(scope, site.shapes, fn, binding.view),
     functionLocalUses(checker, fn),
     bindsNdebug(checker, fn.parent),
@@ -130,6 +134,23 @@ export async function prepareCallback(
     generator: fn.asteriskToken !== undefined,
     ndebugBound,
   });
+}
+
+/**
+ * The shapes a callback's view references are classified against. The components of a `query` stand
+ * as one shape here, so that a key outside them is told apart from a slot. That shape says nothing
+ * of any storage: it must not reach the hazard walk, which would accept a spawn for differing from
+ * it, and no presence bit can be read off it.
+ *
+ * @param site - The site of the call passing the callback.
+ * @param components - The components a `query` call's target pins; undefined for any other call.
+ * @returns The shapes; empty when nothing resolved.
+ */
+function viewShapes(
+  site: Site,
+  components: readonly QueryComponent[] | undefined,
+): readonly ArchShape[] {
+  return components === undefined ? site.shapes : [{ required: components, optional: [] }];
 }
 
 /** What a callback's parameters bind. */
@@ -187,7 +208,7 @@ function paramForm(param: ParameterDeclaration): ParamForm {
  * body is scanned first, then every checker query the classification needs is issued together.
  *
  * @param scope - The callback's file and checker.
- * @param shapes - The site's resolved shapes.
+ * @param shapes - The shapes {@link viewShapes} gives the site.
  * @param fn - The callback.
  * @param binding - What the callback's parameters bind.
  * @returns The classifier holding the uses and escapes found.

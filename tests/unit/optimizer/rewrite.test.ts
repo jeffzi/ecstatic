@@ -198,6 +198,29 @@ export function tick(xColumn: number, row: number): void {
 }
 `;
 
+/** Imports and declares a world, a storage, and the component they share. */
+const QUERY_PRELUDE = `import { archetype, component, createWorld, each, query, type Storage } from "../src/ecstatic/index.js";
+
+const Spot = component("Spot", { x: 0 });
+const Marker = archetype([Spot]);
+declare const markers: Storage<typeof Marker>;
+declare const world: ReturnType<typeof createWorld>;
+
+`;
+
+/** A `query` call the plan marks as inlined, whose callback declares an `NDEBUG` of its own. */
+const QUERY_CALL = `query(world, [Spot], (q) => {
+    const NDEBUG = 1;
+    q.Spot.x += NDEBUG;
+});
+`;
+
+/** An eligible `each` call whose callback holds {@link QUERY_CALL}. */
+const EACH_OVER_QUERY = `each(markers, (e) => {
+    e.Spot.x += 1;
+    ${QUERY_CALL}});
+`;
+
 const OWN_FIRST_FILE = "app/own-first.ts";
 const VENDORED_FIRST_FILE = "app/vendored-first.ts";
 const BROKEN_FILE = "app/broken.ts";
@@ -207,6 +230,8 @@ const NESTED_VENDOR_FILE = "app/nested-vendor.ts";
 const ASTRAL_FILE = "app/astral.ts";
 const BAILING_FILE = "app/bailing.ts";
 const NAMES_FILE = "app/names.ts";
+const QUERY_FILE = "app/query.ts";
+const EACH_OVER_QUERY_FILE = "app/each-over-query.ts";
 
 /** What the throwing seams throw. */
 const THROWN = "banana split";
@@ -233,6 +258,8 @@ function projectFiles(): Record<string, string> {
     [ASTRAL_FILE]: ASTRAL_SOURCE,
     [BAILING_FILE]: BAILING_SOURCE,
     [NAMES_FILE]: NAMES_SOURCE,
+    [QUERY_FILE]: QUERY_PRELUDE + QUERY_CALL,
+    [EACH_OVER_QUERY_FILE]: QUERY_PRELUDE + EACH_OVER_QUERY,
   });
 }
 
@@ -283,6 +310,11 @@ function internalBails(bails: readonly Bail[]) {
 /** The calls of `calls` that `text` still holds, in order. */
 function keptCalls(text: string, calls: readonly string[]): string[] {
   return calls.filter((call) => text.includes(call));
+}
+
+/** The reasons of the `query` bails of `bails`, in order. */
+function queryReasons(bails: readonly Bail[]) {
+  return bails.filter(({ op }) => op === "query").map(({ reason }) => reason);
 }
 
 /** How many times `token` occurs in `text`. */
@@ -498,6 +530,24 @@ describe("createRewriter", () => {
             .map(path)
             .toSorted(),
         );
+      });
+    });
+
+    describe("when the module holds a query planned as inlined", () => {
+      it("leaves the module unchanged and reports nothing for the query", async () => {
+        const rewritten = await rewriteFile(QUERY_FILE);
+
+        expect(rewritten.output).toBeUndefined();
+        expect(queryReasons(rewritten.bails)).toStrictEqual([]);
+      });
+
+      it("turns the each call around it into a loop and keeps the query a runtime call", async () => {
+        const rewritten = await rewriteFile(EACH_OVER_QUERY_FILE);
+
+        const text = outputText(rewritten);
+        expect(occurrences(text, ROW_LOOP)).toBe(1);
+        expect(text).toContain("query(world, [Spot], (q) => {");
+        expect(queryReasons(rewritten.bails)).toStrictEqual([]);
       });
     });
 

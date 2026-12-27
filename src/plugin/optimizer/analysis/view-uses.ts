@@ -70,7 +70,10 @@ export type FoundEscape =
 
 /** What classifying a callback's view references reads, every checker answer resolved ahead. */
 export interface ViewContext {
-  /** The site's resolved shapes; with none, every key reads as a data slot holding any field. */
+  /**
+   * The shapes the view's keys are read against: those an `each` iterates, or one holding every
+   * component a `query` names. With none, every key reads as a data slot holding any field.
+   */
   readonly shapes: readonly ArchShape[];
   /** The symbol of the identifier first parameter; undefined for any other form. */
   readonly view: CheckerSymbol | undefined;

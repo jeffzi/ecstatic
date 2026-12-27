@@ -221,7 +221,7 @@ export interface PlannedCase {
   readonly rel: string;
   readonly source: SourceFile;
   readonly table: NodeTable;
-  /** The plan's inlined sites, in plan order. */
+  /** The plan's inlined each calls, in plan order. */
   readonly rewrites: readonly EachInlining[];
   /** The view uses of each inlined call's callback. */
   readonly uses: ReadonlyMap<NodeID, readonly ViewUse[]>;
@@ -297,9 +297,10 @@ export class EmitProject {
     const view = await this.session.update({ [path]: text });
     const source = await view.sourceFile(path);
     const { sites, table } = await analyze(view.checker, source, new PackageRoots());
-    const { bails, rewrites } = plan(sites);
+    const { bails, rewrites: all } = plan(sites);
+    const rewrites = all.filter((inlining) => inlining.op === "each");
     if (rewrites.length === 0) {
-      throw new Error(`${rel}: the plan rewrites no site; bails ${JSON.stringify(bails)}`);
+      throw new Error(`${rel}: the plan rewrites no each call; bails ${JSON.stringify(bails)}`);
     }
     return { rel, source, table, rewrites, uses: viewUses(sites) };
   }
