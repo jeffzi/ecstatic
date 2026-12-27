@@ -314,8 +314,11 @@ export function warmedBench<C extends { world: World }>(
 }
 
 /**
- * Describe a benchmark whose body consumes the world it runs against — spawning, despawning,
- * anything that leaves the population changed — so every timed call gets a freshly built world.
+ * Describe a benchmark whose body uses up the world it runs against, so every timed call gets a
+ * freshly built one. Most such bodies change the population, by spawning or despawning. A body can
+ * also use up a world whose population it leaves alone, when it times work a world does only once
+ * for the same input: `query/cache_cold` times a target's first resolution in a world, and a second
+ * call that passed the same target object would find the cached one.
  *
  * @param build - Produces a fresh context; repset calls it before every timed call, outside the
  * clock.

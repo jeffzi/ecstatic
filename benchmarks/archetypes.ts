@@ -7,7 +7,7 @@
  * numbers incomparable.
  */
 
-import { archetype, components, relation, resource } from "ecstatic";
+import { archetype, component, components, relation, resource } from "ecstatic";
 
 // ---------------------------------------------------------------------------
 // Shared component descriptors
@@ -68,6 +68,18 @@ export const soa1Arch = archetype([F1]);
 export const soa2Arch = archetype([F2]);
 export const soa5Arch = archetype([F5]);
 export const soa10Arch = archetype([F10]);
+
+// ---------------------------------------------------------------------------
+// query archetypes
+// ---------------------------------------------------------------------------
+
+/**
+ * Twenty archetypes a `Position` query matches, each `Position` plus a filler component of its own
+ * (`Filler0` to `Filler19`), which the component set of no other archetype holds.
+ */
+export const queryArchetypes = Array.from({ length: 20 }, (_, k) =>
+  archetype([Position, component(`Filler${String(k)}`, { v: 0 })]),
+);
 
 // ---------------------------------------------------------------------------
 // allocation-gate resources and relations

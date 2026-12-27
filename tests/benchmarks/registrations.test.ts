@@ -147,6 +147,7 @@ await import("../../benchmarks/entity.bench.js");
 await import("../../benchmarks/in-loop.bench.js");
 await import("../../benchmarks/iteration.bench.js");
 await import("../../benchmarks/many.bench.js");
+await import("../../benchmarks/query.bench.js");
 await import("../../benchmarks/reference.bench.js");
 
 /** The benchmark each name registered, by name. */
@@ -154,6 +155,12 @@ const registered = new Map(benchCalls);
 
 /** Every registered benchmark name, in registration order. */
 const REGISTERED_NAMES = [...registered.keys()];
+
+/**
+ * The one benchmark that uses up its world without changing any population: it times a target's
+ * first resolution in a world, which happens once.
+ */
+const COLD_BENCH = "query/cache_cold";
 
 /** Every benchmark id the suites register today. */
 const EXPECTED_IDS = [
@@ -210,6 +217,18 @@ const EXPECTED_IDS = [
   "many/spawn_empty",
   "many/spawn_out_reuse",
   "many/spawn_with_data",
+  "query/across_10arch",
+  "query/across_10arch_const",
+  "query/across_1arch",
+  "query/across_1arch_const",
+  "query/across_1arch_local",
+  "query/across_20arch",
+  "query/across_20arch_const",
+  "query/across_20arch_local",
+  "query/across_5arch",
+  "query/across_5arch_const",
+  "query/cache_cold",
+  "query/helper_call",
   "reference/inlined_frame",
   "reference/inlined_throughput",
 ];
@@ -298,7 +317,7 @@ describe("every registered benchmark", () => {
     },
   );
 
-  it.each(REGISTERED_NAMES)(
+  it.each(REGISTERED_NAMES.filter((name) => name !== COLD_BENCH))(
     "%s is timed warmed exactly when one call leaves every storage's population as built",
     (name) => {
       const description = registeredDescription(name);
@@ -339,6 +358,19 @@ describe("every registered benchmark", () => {
     fn(ctx);
 
     expect(worldDigest(ctx.world)).toMatchSnapshot("effect");
+  });
+});
+
+describe("query/cache_cold", () => {
+  it("gets a fresh world per call although one call leaves every storage's population as built", () => {
+    const description = registeredDescription(COLD_BENCH);
+    const ctx = description.setup();
+    const built = populations(ctx.world);
+
+    description.fn(ctx);
+
+    expect(timingKind(description)).toBe("manual");
+    expect(populations(ctx.world)).toStrictEqual(built);
   });
 });
 
