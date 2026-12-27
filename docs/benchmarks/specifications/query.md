@@ -48,10 +48,13 @@ ends with `destroyWorld()`.
 | Setup    | Bare world, N entities split evenly across 20 storages (50 each), then one empty `query()` pass                                            |
 | Warmup   | Fresh world per call; until 1000 samples or 3000 ms (at least 16); timing at least 1000 ms and 64 samples, or until the sample store fills |
 
-**Setup detail:** The empty pass builds the pooled view of every storage, which the first pass over
-a storage would otherwise build inside the timed call. It is a `query()` over a `[Position]` literal
-of its own. The runtime keys its resolution cache by the target object, so the timed call still
-finds no entry for its own target.
+**Setup detail:** The runtime `query()` reads rows through a pooled view, built on the first pass
+over a storage. In the plain suite the empty pass builds all 20, so the timed call builds none. In
+the optimized suite both calls are compiled to loops that use no view, so there is none to build.
+The empty pass is a `query()` and not an `each()` because an optimizer can compile one operation and
+not the other: a compiled `each()` would build no view for a timed call that stayed a runtime
+`query()`. Its target is a `[Position]` literal of its own. The runtime keys its resolution cache by
+the target object, so the timed call still finds no entry for its own target.
 
 **Operation:**
 

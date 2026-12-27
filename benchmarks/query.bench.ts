@@ -65,10 +65,12 @@ function sumLocal({ world }: QueryCtx): void {
 }
 
 // `cache_cold` times the first resolution of its target in a world, so every call needs a world
-// where that target was never resolved. The setup's empty pass builds each storage's view, which
-// would otherwise be built inside the timed call. That pass is a `query` with a target of its own:
-// the cache is keyed by the target object, so the timed call still misses it. An `each` would not
-// do, since the optimized compile turns it into a loop that builds no view.
+// where that target was never resolved. In the plain suite the timed call reads each storage through
+// a view, and the setup's empty pass builds those views outside the timing. In the optimized suite
+// both calls are compiled to loops that use no view. The pass is a `query` and not an `each` because
+// an optimizer can compile one op and not the other: a compiled `each` would build no view for a
+// timed call that stayed a runtime `query`. Its target is its own array: the cache is keyed by the
+// target object, so the timed call still misses it.
 bench(
   "query/cache_cold",
   manualBench(() => {
