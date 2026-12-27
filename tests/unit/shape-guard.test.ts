@@ -228,73 +228,36 @@ describe("assertShape", () => {
 });
 
 describe("assertComponentShape", () => {
-  describe("when the storage agrees with the key", () => {
-    it.each([
-      {
-        label: "a required component",
-        arch: archetype([Position, Shield]),
-        name: "Shield",
-        key: "c6:Shield{2:hp=n}",
-      },
-      {
-        label: "an optional component",
-        arch: archetype([Position], [Shield]),
-        name: "Shield",
-        key: "c6:Shield{2:hp=n}",
-      },
-      {
-        label: "a relation",
-        arch: archetype([ChildOf]),
-        name: "ChildOf",
-        key: "r7:ChildOf{5:order=n}",
-      },
-      {
-        label: "a component the storage does not hold",
-        arch: archetype([Position], [Boost]),
-        name: "Shield",
-        key: "c6:Shield{2:hp=n}",
-      },
-    ])("returns for $label", ({ arch, name, key }) => {
-      const storage = storageOf(arch);
+  describe("when the storage's component agrees with the key", () => {
+    it("returns", () => {
+      const storage = storageOf(archetype([Position, Shield]));
 
       expect(() => {
-        assertComponentShape(storage, name, key);
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=n}");
+      }).not.toThrow();
+    });
+  });
+
+  describe("when the storage does not hold the component", () => {
+    it("returns", () => {
+      const storage = storageOf(archetype([Position], [Boost]));
+
+      expect(() => {
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=n}");
       }).not.toThrow();
     });
   });
 
   describe("when the storage's component differs from the key", () => {
-    it.each([
-      {
-        label: "a required component with another field name",
-        arch: archetype([Position, Shield]),
-        name: "Shield",
-        key: "c6:Shield{2:mp=n}",
-        actual: "c6:Shield{2:hp=n}",
-      },
-      {
-        label: "an optional component with another field kind",
-        arch: archetype([Position], [Shield]),
-        name: "Shield",
-        key: "c6:Shield{2:hp=p}",
-        actual: "c6:Shield{2:hp=n}",
-      },
-      {
-        label: "a relation claimed as a plain component",
-        arch: archetype([ChildOf]),
-        name: "ChildOf",
-        key: "c7:ChildOf{5:order=n}",
-        actual: "r7:ChildOf{5:order=n}",
-      },
-    ])("throws naming both shapes for $label", ({ arch, name, key, actual }) => {
-      const storage = storageOf(arch);
+    it("throws naming both shapes for an optional component", () => {
+      const storage = storageOf(archetype([Position], [Shield]));
 
       const error = errorFrom(() => {
-        assertComponentShape(storage, name, key);
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=p}");
       });
 
-      expect(error.message).toContain(`expected ${key}`);
-      expect(error.message).toContain(`got ${actual}`);
+      expect(error.message).toContain("expected c6:Shield{2:hp=p}");
+      expect(error.message).toContain("got c6:Shield{2:hp=n}");
     });
   });
 

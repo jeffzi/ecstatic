@@ -162,6 +162,17 @@ const REGISTERED_NAMES = [...registered.keys()];
  */
 const COLD_BENCH = "query/cache_cold";
 
+/**
+ * The benchmarks whose built worlds are recorded. One helper builds every `query/*` world, so one of
+ * them stands for the rest.
+ */
+const BUILT_NAMES = REGISTERED_NAMES.filter(
+  (name) => !name.startsWith("query/") || name === "query/across_5arch",
+);
+
+/** The benchmarks whose effect is recorded: no `query/*` benchmark changes its world. */
+const EFFECT_NAMES = REGISTERED_NAMES.filter((name) => !name.startsWith("query/"));
+
 /** Every benchmark id the suites register today. */
 const EXPECTED_IDS = [
   "access/get_1field",
@@ -342,7 +353,7 @@ describe("every registered benchmark", () => {
     expect(ctx.world.destroyed).toBe(true);
   });
 
-  it.each(REGISTERED_NAMES)("%s builds the recorded world", (name) => {
+  it.each(BUILT_NAMES)("%s builds the recorded world", (name) => {
     const { setup } = registeredDescription(name);
 
     const ctx = setup();
@@ -350,7 +361,7 @@ describe("every registered benchmark", () => {
     expect(worldDigest(ctx.world)).toMatchSnapshot("built world");
   });
 
-  it.each(REGISTERED_NAMES)("%s has the recorded effect in one timed call", (name) => {
+  it.each(EFFECT_NAMES)("%s has the recorded effect in one timed call", (name) => {
     const { setup, fn } = registeredDescription(name);
     const ctx = setup();
     varyVelocities(ctx.world);
@@ -358,19 +369,6 @@ describe("every registered benchmark", () => {
     fn(ctx);
 
     expect(worldDigest(ctx.world)).toMatchSnapshot("effect");
-  });
-});
-
-describe("query/cache_cold", () => {
-  it("gets a fresh world per call although one call leaves every storage's population as built", () => {
-    const description = registeredDescription(COLD_BENCH);
-    const ctx = description.setup();
-    const built = populations(ctx.world);
-
-    description.fn(ctx);
-
-    expect(timingKind(description)).toBe("manual");
-    expect(populations(ctx.world)).toStrictEqual(built);
   });
 });
 

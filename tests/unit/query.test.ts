@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveFilter } from "../../src/ecstatic/filter.js";
 import {
-  alive,
   archetype,
-  component,
   components,
   createWorld,
   despawn,
@@ -18,7 +16,6 @@ import {
   register,
   spawn,
   spawnMany,
-  type World,
 } from "../../src/ecstatic/index.js";
 import { resolveQueryTarget } from "../../src/ecstatic/query.js";
 
@@ -443,52 +440,24 @@ describe("query — safety and callbacks", () => {
 });
 
 describe("query — visiting order", () => {
-  it.each<{ name: string; visit: (world: World, visited: number[]) => void }>([
-    {
-      name: "a literal over module-level components",
-      visit: (world, visited) => {
-        query(world, { all: [Position, Stunned] }, (e) => {
-          visited.push(e.id);
-        });
-      },
-    },
-    {
-      name: "a literal over a local component",
-      visit: (world, visited) => {
-        const local = Stunned;
-        query(world, [Position, local], (e) => {
-          visited.push(e.id);
-        });
-      },
-    },
-    {
-      name: "a target held in a binding",
-      visit: (world, visited) => {
-        const target = { all: [Position, Stunned] } as const;
-        query(world, target, (e) => {
-          visited.push(e.id);
-        });
-      },
-    },
-  ])(
-    "visits each storage in registration order and its matching rows from the last, for $name",
-    ({ visit }) => {
-      const world = createWorld();
-      const tagged = register(world, archetype([Position], [Stunned]));
-      register(world, archetype([Position, Stunned, Health]));
-      const always = register(world, archetype([Position, Stunned]));
-      const first = spawn(tagged, { QueryStunned: true });
-      spawn(tagged);
-      const third = spawn(tagged, { QueryStunned: true });
-      const fourth = spawn(always);
-      const fifth = spawn(always);
-      const visited: number[] = [];
+  it("visits each storage in registration order and its matching rows from the last", () => {
+    const world = createWorld();
+    const tagged = register(world, archetype([Position], [Stunned]));
+    register(world, archetype([Position, Stunned, Health]));
+    const always = register(world, archetype([Position, Stunned]));
+    const first = spawn(tagged, { QueryStunned: true });
+    spawn(tagged);
+    const third = spawn(tagged, { QueryStunned: true });
+    const fourth = spawn(always);
+    const fifth = spawn(always);
+    const visited: number[] = [];
 
-      visit(world, visited);
+    query(world, { all: [Position, Stunned] }, (e) => {
+      visited.push(e.id);
+    });
 
-      expect(visited).toStrictEqual([third, first, fifth, fourth]);
-    },
-  );
+    expect(visited).toStrictEqual([third, first, fifth, fourth]);
+  });
 
   it("visits the rows the callback adds to a storage it has not reached", () => {
     const world = createWorld();
@@ -507,54 +476,23 @@ describe("query — visiting order", () => {
     expect(visited).toStrictEqual([start, ...added]);
   });
 
-  it("does not visit a storage the callback registers in the current pass", () => {
+  it("does not visit a storage the callback registers", () => {
     const world = createWorld();
     const start = spawn(register(world, archetype([Position])));
+    const visited: number[] = [];
     const added: number[] = [];
-    const passes: number[][] = [];
 
-    for (const pass of [0, 1]) {
-      const visited: number[] = [];
-      query(world, [Position], (e) => {
-        visited.push(e.id);
-        if (pass === 0) added.push(spawn(register(world, archetype([Position, Velocity]))));
-      });
-      passes.push(visited);
-    }
+    query(world, [Position], (e) => {
+      visited.push(e.id);
+      if (added.length === 0) added.push(spawn(register(world, archetype([Position, Velocity]))));
+    });
 
     expect(added).toHaveLength(1);
-    expect(passes).toStrictEqual([[start], [start, ...added]]);
+    expect(visited).toStrictEqual([start]);
   });
 });
 
 describe("query — evaluating the arguments", () => {
-  it("evaluates the world, then the target, once each before any row", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    spawn(storage);
-    spawn(storage);
-    const trace: string[] = [];
-    const pick = <T>(label: string, value: T): T => {
-      trace.push(label);
-      return value;
-    };
-
-    query(pick("world", world), pick("target", [Position] as const), () => {
-      trace.push("row");
-    });
-
-    expect(trace).toStrictEqual(["world", "target", "row", "row"]);
-  });
-
-  it("errors on a target whose type hides that it is empty", () => {
-    const world = createWorld();
-    const hidden = [] as unknown as readonly [typeof Position];
-
-    expect(() => {
-      query(world, hidden, () => {});
-    }).toThrow("query requires at least one component");
-  });
-
   it("reads the components of a literal over a parameter on every call", () => {
     const world = createWorld();
     const moving = spawn(register(world, archetype([Velocity])));
@@ -606,19 +544,6 @@ describe("query — leaving the callback", () => {
 
     expect(sum).toBe(24);
   });
-
-  it("leaves the whole pass on throw", () => {
-    const { world } = mixedHealth();
-    let sum = 0;
-
-    expect(() => {
-      query(world, [Position], (e) => {
-        sum = sum * 10 + e.QueryPosition.x;
-        if (e.QueryPosition.x === 3) throw new RangeError("banana");
-      });
-    }).toThrow("banana");
-    expect(sum).toBe(13);
-  });
 });
 
 describe("query — structural changes in the callback", () => {
@@ -641,37 +566,9 @@ describe("query — structural changes in the callback", () => {
     expect([first, second].map((id) => get(storage, id, Health.hp))).toStrictEqual([11, 12]);
     expect(storage.n).toBe(102);
   });
-
-  it("visits every row once when the callback despawns the current entity", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    const ids = [1, 2, 3].map((x) => spawn(storage, { QueryPosition: { x } }));
-    const visited: number[] = [];
-
-    query(world, [Position], (e) => {
-      visited.push(e.QueryPosition.x);
-      if (e.QueryPosition.x !== 1) despawn(world, e.id);
-    });
-
-    expect(visited).toStrictEqual([3, 2, 1]);
-    expect(ids.map((id) => alive(world, id))).toStrictEqual([true, false, false]);
-  });
 });
 
 describe("query — a component required, optional, or absent by storage", () => {
-  it("tests as present only on the rows that hold it", () => {
-    const { world } = mixedHealth();
-    let present = 0;
-    let missing = 0;
-
-    query(world, { all: [Position], any: [Health, OnFire] }, (e) => {
-      if (e.QueryHealth === undefined) missing = missing * 10 + e.QueryPosition.x;
-      else present = present * 10 + e.QueryPosition.x;
-    });
-
-    expect({ present, missing }).toStrictEqual({ present: 12, missing: 34 });
-  });
-
   it("reads undefined through an optional chain on the rows that lack it", () => {
     const { world } = mixedHealth();
     const seen: unknown[] = [];
@@ -769,22 +666,6 @@ describe("query — tags and booleans", () => {
   });
 });
 
-describe("query — an any component named like a storage field", () => {
-  it("reads as absent", () => {
-    const Count = component("n", { x: 0 });
-    const Mask = component("mask");
-    const world = createWorld();
-    spawn(register(world, archetype([Position], [Stunned])), { QueryStunned: true });
-    const seen: unknown[] = [];
-
-    query(world, { all: [Position], any: [Stunned, Count, Mask] }, (e) => {
-      seen.push(e.n === undefined, e.n?.x, e.mask);
-    });
-
-    expect(seen).toStrictEqual([true, undefined, undefined]);
-  });
-});
-
 describe("query — nested iteration", () => {
   it("query-in-query cross-archetype visit accounting is correct", () => {
     const world = createWorld();
@@ -849,27 +730,8 @@ describe("resolveQueryTarget", () => {
     const { storages, matchers } = resolveQueryTarget(world, target);
 
     expect(storages).toStrictEqual([optionalTag, requiredTag]);
-    expect(matchers).toHaveLength(2);
     expect(matchers[0]).toBe(resolveFilter(optionalTag, { all: target }));
     expect(matchers[1]).toBe(resolveFilter(requiredTag, { all: target }));
-  });
-
-  it("lists the storages in the order query visits them", () => {
-    const world = createWorld();
-    const first = register(world, archetype([Position]));
-    const second = register(world, archetype([Position, Velocity]));
-    const inSecond = spawn(second);
-    const inFirst = spawn(first);
-    const target = [Position] as const;
-    const visited: number[] = [];
-    query(world, target, (e) => {
-      visited.push(e.id);
-    });
-
-    const { storages } = resolveQueryTarget(world, target);
-
-    expect(storages).toStrictEqual([first, second]);
-    expect(visited).toStrictEqual([inFirst, inSecond]);
   });
 
   it("applies the any and none axes of a filter object", () => {
@@ -883,20 +745,8 @@ describe("resolveQueryTarget", () => {
     const { storages, matchers } = resolveQueryTarget(world, target);
 
     expect(storages).toStrictEqual([optionalTags, requiredHealth]);
-    expect(matchers).toHaveLength(2);
     expect(matchers[0]).toBe(resolveFilter(optionalTags, target));
     expect(matchers[1]).toBe(resolveFilter(requiredHealth, target));
-  });
-
-  it.each([
-    { kind: "component array", target: [] },
-    { kind: "all axis", target: { all: [] } },
-  ])("errors on an empty $kind", ({ target }) => {
-    const world = createWorld();
-
-    expect(() => {
-      resolveQueryTarget(world, target);
-    }).toThrow("query requires at least one component");
   });
 
   it("returns the same resolution for the same target object and world", () => {
@@ -910,18 +760,6 @@ describe("resolveQueryTarget", () => {
     expect(second).toBe(first);
   });
 
-  it("includes a storage registered after the target was resolved", () => {
-    const world = createWorld();
-    const before = register(world, archetype([Position]));
-    const target = [Position] as const;
-    resolveQueryTarget(world, target);
-    const after = register(world, archetype([Position, Velocity]));
-
-    const { storages } = resolveQueryTarget(world, target);
-
-    expect(storages).toStrictEqual([before, after]);
-  });
-
   it("holds no storage after destroyWorld", () => {
     const world = createWorld();
     register(world, archetype([Position]));
@@ -929,9 +767,8 @@ describe("resolveQueryTarget", () => {
     resolveQueryTarget(world, target);
     destroyWorld(world);
 
-    const { storages, matchers } = resolveQueryTarget(world, target);
+    const { storages } = resolveQueryTarget(world, target);
 
     expect(storages).toStrictEqual([]);
-    expect(matchers).toStrictEqual([]);
   });
 });

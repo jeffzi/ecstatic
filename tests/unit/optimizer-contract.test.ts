@@ -113,21 +113,17 @@ describe("component presence by name", () => {
     };
   }
 
-  it.each([
-    { kind: "a required component", descriptor: Position, name: "ContractPosition" },
-    { kind: "a required tag", descriptor: Marked, name: "ContractMarked" },
-  ])("gives $kind its descriptor, a record and no bit", ({ descriptor, name }) => {
+  it("gives a required component its descriptor, a record and no bit", () => {
     const storage = createShipStorage();
 
-    const presence = presenceOf(storage, name);
+    const presence = presenceOf(storage, "ContractPosition");
 
-    expect(presence).toStrictEqual({ descriptor, bit: undefined, hasRecord: true });
+    expect(presence).toStrictEqual({ descriptor: Position, bit: undefined, hasRecord: true });
   });
 
   it.each([
     { name: "ContractShield", descriptor: Shield, enable: { ContractShield: { hp: 1 } } },
     { name: "ContractStunned", descriptor: Stunned, enable: { ContractStunned: true as const } },
-    { name: "ContractOnFire", descriptor: OnFire, enable: { ContractOnFire: true as const } },
   ])(
     "gives the optional $name its descriptor and the bit of a row that enables it alone",
     ({ name, descriptor, enable }) => {

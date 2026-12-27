@@ -672,16 +672,16 @@ describe("benchmarks", () => {
     expect(modes).toStrictEqual(["realloc-safe"]);
   });
 
-  it("compile every query call of the query suite over a module-level literal into a loop", () => {
+  it("compile exactly the query calls of the query suite over a module-level literal into loops", () => {
     const written = hoistableQueryLines(readFileSync(queryFile, "utf8"));
 
     const { output } = moduleOf(run, queryFile);
-
     const planned = run.planned
       .get(queryFile)
       ?.rewrites.filter(({ op }) => op === "query")
       .map(({ pos }) => pos.line)
       .toSorted((a, b) => a - b);
+
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);
     expect(output?.text.split("resolveQueryTarget(")).toHaveLength(written.length + 1);
