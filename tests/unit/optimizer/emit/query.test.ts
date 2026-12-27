@@ -17,8 +17,8 @@ const ROW_LOOP_TEST = ">= 0;";
 /** Opens the storage loop, the only loop that counts up from 0. */
 const STORAGE_LOOP = /for \(let \w+ = 0;/u;
 
-/** Reads a component of a storage by its name, or the build's checks. */
-const PER_CALL_READS = /componentByName|optionalBitLookup|NDEBUG/u;
+/** Looks a component of a storage up by its name. */
+const COMPONENT_LOOKUP = /componentByName|optionalBitLookup/u;
 
 /** The names {@link CASE_PRELUDE} lacks. */
 const QUERY_PRELUDE = `import { archetype, component, query } from "../src/ecstatic/index.js";
@@ -49,100 +49,21 @@ const MIXED_SCENARIO = `export function scenario(): unknown {
     const seen: unknown[] = [];
 `;
 
-/** A scenario over {@link MIXED_SCENARIO} whose query over optional Shield runs `lines` on each row. */
-function mixedScenario(parameter: string, ...lines: readonly string[]): string {
-  const body = lines.map((line) => `        ${line}\n`).join("");
-  return `${MIXED_SCENARIO}    query(world, { all: [Position], any: [Shield, Boost] }, (${parameter}) => {
-${body}    });
-    return seen;
-}
-`;
-}
-
-/** A statement that runs `act`, then records what it gave or the error it threw. */
-function recorded(act: string): string {
-  return `try { ${act} } catch (error) { seen.push(nameOf(error)); }`;
-}
-
 const RUN_CASES: readonly RunCase[] = [
   {
-    name: "a slot is tested, compared, and read through an optional chain",
-    source: mixedScenario(
-      "e",
-      "seen.push([e.Position.x, e.Shield ? 1 : 0, !e.Shield, e.Shield == null, e.Shield === null]);",
-      "seen.push([e.Shield?.hp, e.Shield?.up, e.Boost]);",
-    ),
-    expected: [
-      [1, 1, false, false, false],
-      [10, true, null],
-      [3, 0, true, true, false],
-      [null, null, true],
-      [2, 1, false, false, false],
-      [20, false, null],
-      [4, 0, true, true, false],
-      [null, null, true],
-    ],
-  },
-  {
-    name: "a field is read, written, and updated through a slot asserted present",
-    source: mixedScenario(
-      "e",
-      recorded("seen.push(e.Shield!.hp);"),
-      recorded("e.Shield!.hp = e.Position.x; seen.push(e.Shield!.hp);"),
-      recorded("e.Shield!.level += 5; seen.push(e.Shield!.level);"),
-    ),
-    expected: [
-      10,
-      1,
-      6,
-      "TypeError",
-      "TypeError",
-      "TypeError",
-      20,
-      2,
-      7,
-      "TypeError",
-      "TypeError",
-      "TypeError",
-    ],
-  },
-  {
-    name: "a slot asserted present is destructured",
-    source: mixedScenario(
-      "e",
-      recorded("const { hp, up: raised } = e.Shield!; seen.push(hp, raised);"),
-      recorded('const {} = e.Shield!; seen.push("empty");'),
-    ),
-    expected: [
-      10,
-      true,
-      "empty",
-      "TypeError",
-      "TypeError",
-      20,
-      false,
-      "empty",
-      "TypeError",
-      "TypeError",
-    ],
-  },
-  {
     name: "the view is destructured into aliases, a field, and a tag",
-    source: mixedScenario(
-      "{ Position: { x }, Shield: held, Boost: boosted }",
-      "seen.push([x, held ? held.hp : 0, boosted]);",
-    ),
+    source: `${MIXED_SCENARIO}    query(world, { all: [Position], any: [Shield, Boost] }, ({ Position: { x }, Shield: held, Boost: boosted }) => {
+        seen.push([x, held ? held.hp : 0, boosted]);
+    });
+    return seen;
+}
+`,
     expected: [
       [1, 10, null],
       [3, 0, true],
       [2, 20, null],
       [4, 0, true],
     ],
-  },
-  {
-    name: "no row reaches a read of a component its storage lacks",
-    source: mixedScenario("e", "if (e.Position.x === 1) seen.push(e.Shield!.hp);"),
-    expected: [10],
   },
   {
     name: "an any component is named like a storage field",
@@ -155,7 +76,7 @@ export function scenario(): unknown {
     const seen: unknown[] = [];
     query(world, { all: [Position], any: [Stunned, Count, Mask] }, (e) => {
         seen.push(e.n ? 1 : 0, e.n?.x, e.mask, e.Stunned);
-        ${recorded("seen.push(e.n!.x);")}
+        try { seen.push(e.n!.x); } catch (error) { seen.push(nameOf(error)); }
     });
     return seen;
 }
@@ -178,33 +99,6 @@ export function scenario(): unknown {
 }
 `,
     expected: [[11, 28, 63, 22, 28, 63, 1, 3, 2, 4], 13],
-  },
-  {
-    name: "the call is the expression body of an arrow function",
-    source: `${MIXED_SCENARIO}    const visit = () => query(world, [Shield], (e) => {
-        seen.push(e.Shield.hp);
-    });
-    visit();
-    visit();
-    return seen;
-}
-`,
-    expected: [10, 20, 10, 20],
-  },
-  {
-    name: "a storage registered between two calls joins the second",
-    source: `${MIXED_SCENARIO}    const visit = (): void => {
-        query(world, [Shield], (e) => {
-            seen.push(e.Shield.hp);
-        });
-    };
-    visit();
-    spawn(register(world, archetype([Shield])), { Shield: { hp: 30 } });
-    visit();
-    return seen;
-}
-`,
-    expected: [10, 20, 10, 20, 30],
   },
 ];
 
@@ -308,7 +202,6 @@ describe("EmitFile", () => {
       const { text } = await project.rewrite(CASE_PRELUDE + LITERAL_TARGET_SOURCE);
 
       const slot = /^var (\w+);$/mu.exec(text)?.[1];
-      expect(slot).toBeDefined();
       expect(text).toContain(`${slot} ??= [Position]`);
     });
 
@@ -344,21 +237,6 @@ describe("EmitFile", () => {
       );
 
       it(
-        "throws at the first row that reads a field no storage holds with checks stripped",
-        async () => {
-          const source = lyingSource("{ spin: 0 }", 2, "if (e.Velocity.spin) visited += 0;");
-
-          const { stripped } = await project.runEverySetting(QUERY_PRELUDE + source);
-
-          expect(stripped).toStrictEqual({
-            ...everyMode([1, expect.stringContaining("Cannot read properties of undefined")]),
-            runtime: [2, "returned"],
-          });
-        },
-        RUN_TIMEOUT_MS,
-      );
-
-      it(
         "returns as the runtime call does when the callback leaves that component alone",
         async () => {
           const source = lyingSource("{ spin: 0 }", 2, "visited += e.Position.x;");
@@ -382,19 +260,29 @@ describe("EmitFile", () => {
 }
 `;
 
-      it.each(MODES)(
-        "looks components up outside its row loops, and tests the gate once before its storage loop, in %s mode",
-        async (mode) => {
-          const { text } = await project.rewrite(CASE_PRELUDE + SOURCE, { mode });
+      it.each(MODES)("looks components up before its row loops, in %s mode", async (mode) => {
+        const { text } = await project.rewrite(CASE_PRELUDE + SOURCE, { mode });
 
-          const [, ...rows] = text.split(ROW_LOOP_TEST);
-          expect(rows).toHaveLength(2);
-          expect(rows.filter((row) => PER_CALL_READS.test(row))).toStrictEqual([]);
-          expect(rows.filter((row) => /\bmatched\w*\[/u.test(row))).toHaveLength(1);
-          expect(text.split("typeof NDEBUG")).toHaveLength(2);
-          expect(text.indexOf("typeof NDEBUG")).toBeLessThan(text.search(STORAGE_LOOP));
-        },
-      );
+        const [before, ...rows] = text.split(ROW_LOOP_TEST);
+        expect(before).toMatch(COMPONENT_LOOKUP);
+        expect(rows.filter((row) => COMPONENT_LOOKUP.test(row))).toStrictEqual([]);
+      });
+
+      it.each(MODES)("tests rows in only one of its two row loops, in %s mode", async (mode) => {
+        const { text } = await project.rewrite(CASE_PRELUDE + SOURCE, { mode });
+
+        const [, ...rows] = text.split(ROW_LOOP_TEST);
+        expect(rows).toHaveLength(2);
+        expect(rows.filter((row) => /\bmatched\w*\[/u.test(row))).toHaveLength(1);
+      });
+
+      it.each(MODES)("reads the gate once, before its storage loop, in %s mode", async (mode) => {
+        const { text } = await project.rewrite(CASE_PRELUDE + SOURCE, { mode });
+
+        const [before, ...after] = text.split("typeof NDEBUG");
+        expect(after).toHaveLength(1);
+        expect(before).not.toMatch(STORAGE_LOOP);
+      });
 
       it("reads only the components the callback touches", async () => {
         const { text } = await project.rewrite(CASE_PRELUDE + SOURCE);

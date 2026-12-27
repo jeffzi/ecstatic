@@ -1,26 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
-import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
 import type {
   Filter,
   FilterForm,
   LiteralFilter,
   NodeID,
-  Site,
 } from "../../../../src/plugin/optimizer/facts.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
-import type { ProjectView, Session } from "../../../../src/plugin/optimizer/session.js";
-import {
-  caseFile,
-  caseFiles,
-  closeProject,
-  openProject,
-  projectPath,
-  runtimeProject,
-  SHARED_ARCHETYPE_FILES,
-  SPAWN_TIMEOUT_MS,
-} from "../project.js";
+import { projectPath, SPAWN_TIMEOUT_MS } from "../project.js";
+import { CaseSites } from "./case-sites.js";
 
 /** Opens every case file: the runtime API, the shared components, and a declared storage `s`. */
 const CASE_PRELUDE = `import { each, type EachFilter, type Storage, type Tag } from "../../src/ecstatic/index.js";
@@ -273,39 +261,25 @@ const SOURCES = [
   OMITTED_AXIS_ELEMENT_SOURCE,
 ];
 
-const CASE_STEM = "app/filter/case";
-
 const GLOW_PATH = "app/glow.ts";
 
 const FILTER_VALUE_PATH = "app/filter-value.ts";
 
-let root = "";
-let session: Session;
-let view: ProjectView;
+let cases: CaseSites;
 
 beforeAll(async () => {
-  ({ root, session, view } = await openProject(
-    runtimeProject({
-      ...SHARED_ARCHETYPE_FILES,
-      [GLOW_PATH]: GLOW_SOURCE,
-      [FILTER_VALUE_PATH]: FILTER_VALUE_SOURCE,
-      ...caseFiles(CASE_STEM, SOURCES, CASE_PRELUDE),
-    }),
-  ));
+  cases = await CaseSites.open({
+    op: "each",
+    stem: "app/filter/case",
+    prelude: CASE_PRELUDE,
+    sources: SOURCES,
+    modules: { [GLOW_PATH]: GLOW_SOURCE, [FILTER_VALUE_PATH]: FILTER_VALUE_SOURCE },
+  });
 }, SPAWN_TIMEOUT_MS);
 
-afterAll(() => closeProject(session));
-
-/** The `each` sites of the case file holding `source`, with the table their node IDs index. */
-async function eachSites(
-  source: string,
-): Promise<{ readonly sites: readonly Site[]; readonly table: NodeTable }> {
-  const file = await view.sourceFile(
-    projectPath(root, caseFile(CASE_STEM, SOURCES.indexOf(source))),
-  );
-  const { sites, table } = await analyze(view.checker, file, new PackageRoots());
-  return { sites: sites.filter(({ op }) => op === "each"), table };
-}
+afterAll(async () => {
+  await cases.close();
+});
 
 /** The source text of the node `table` registers under `id`, or `""` when it registers none. */
 function nodeText(table: NodeTable, id: NodeID): string {
@@ -325,15 +299,15 @@ function summarizeFilter(table: NodeTable, filter: Filter | undefined): FilterSu
 
 /** The summarized filter of the single `each` site of the case file holding `source`. */
 async function filterOf(source: string): Promise<FilterSummary | undefined> {
-  const { sites, table } = await eachSites(source);
+  const { sites, table } = await cases.analyze(source);
   const [site] = sites;
   return summarizeFilter(table, site?.filter);
 }
 
 /** Whether each `each` site of the case file holding `source` lists `file` as a declaration file. */
 async function consultsFile(source: string, file: string): Promise<boolean[]> {
-  const path = projectPath(root, file);
-  const { sites } = await eachSites(source);
+  const path = projectPath(cases.root, file);
+  const { sites } = await cases.analyze(source);
   return sites.map(({ declarationFiles }) => declarationFiles.includes(path));
 }
 
@@ -357,7 +331,7 @@ describe("each filter analysis", () => {
   });
 
   it("reports a filter only for a call that passes one", async () => {
-    const { sites } = await eachSites(PRESENCE_SOURCE);
+    const { sites } = await cases.analyze(PRESENCE_SOURCE);
 
     expect(sites.map(({ filter }) => filter?.kind)).toStrictEqual([undefined, "literal"]);
   });

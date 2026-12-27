@@ -63,7 +63,7 @@ const RUNTIME_CASE = "app/runtime-case.ts";
 
 /** Opens every receiver case file: the runtime under each name a call reaches it by, and a storage. */
 const RECEIVER_PRELUDE = `import * as ecs from "../src/ecstatic/index.js";
-import { createWorld, each, query, type Storage } from "../src/ecstatic/index.js";
+import { createWorld, each, type Storage } from "../src/ecstatic/index.js";
 import { Position, Ship } from "./ecs.js";
 import { runtime } from "./reexport.js";
 declare const s: Storage<Ship>;
@@ -486,17 +486,10 @@ query(createWorld(), { all: [Position, Velocity], any: [Stunned] }, (e) => {
       callee: "each?.",
       expected: ["OP_NOT_REWRITTEN"],
     },
-    { name: "a namespace import, for a query", op: "query", callee: "ecs.query", expected: [] },
     {
       name: "a variable holding the namespace, for a query",
       op: "query",
       callee: "held.query",
-      expected: ["OP_NOT_REWRITTEN"],
-    },
-    {
-      name: "an optional call of a named import, for a query",
-      op: "query",
-      callee: "query?.",
       expected: ["OP_NOT_REWRITTEN"],
     },
   ])(

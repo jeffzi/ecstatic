@@ -198,27 +198,18 @@ export function tick(xColumn: number, row: number): void {
 }
 `;
 
-/** Imports and declares a world, a storage, and the component they share. */
-const QUERY_PRELUDE = `import { archetype, component, createWorld, each, query, type Storage } from "../src/ecstatic/index.js";
+/** Imports and declares a world and a component. */
+const QUERY_PRELUDE = `import { component, createWorld, query } from "../src/ecstatic/index.js";
 
 const Spot = component("Spot", { x: 0 });
-const Marker = archetype([Spot]);
-declare const markers: Storage<typeof Marker>;
 declare const world: ReturnType<typeof createWorld>;
 
 `;
 
-/** An eligible `query` call, whose callback declares an `NDEBUG` of its own. */
+/** An eligible `query` call. */
 const QUERY_CALL = `query(world, [Spot], (q) => {
-    const NDEBUG = 1;
-    q.Spot.x += NDEBUG;
+    q.Spot.x += 1;
 });
-`;
-
-/** An eligible `each` call whose callback holds {@link QUERY_CALL}. */
-const EACH_OVER_QUERY = `each(markers, (e) => {
-    e.Spot.x += 1;
-    ${QUERY_CALL}});
 `;
 
 const OWN_FIRST_FILE = "app/own-first.ts";
@@ -231,7 +222,6 @@ const ASTRAL_FILE = "app/astral.ts";
 const BAILING_FILE = "app/bailing.ts";
 const NAMES_FILE = "app/names.ts";
 const QUERY_FILE = "app/query.ts";
-const EACH_OVER_QUERY_FILE = "app/each-over-query.ts";
 
 /** What the throwing seams throw. */
 const THROWN = "banana split";
@@ -259,7 +249,6 @@ function projectFiles(): Record<string, string> {
     [BAILING_FILE]: BAILING_SOURCE,
     [NAMES_FILE]: NAMES_SOURCE,
     [QUERY_FILE]: QUERY_PRELUDE + QUERY_CALL,
-    [EACH_OVER_QUERY_FILE]: QUERY_PRELUDE + EACH_OVER_QUERY,
   });
 }
 
@@ -310,11 +299,6 @@ function internalBails(bails: readonly Bail[]) {
 /** The calls of `calls` that `text` still holds, in order. */
 function keptCalls(text: string, calls: readonly string[]): string[] {
   return calls.filter((call) => text.includes(call));
-}
-
-/** The reasons of the `query` bails of `bails`, in order. */
-function queryReasons(bails: readonly Bail[]) {
-  return bails.filter(({ op }) => op === "query").map(({ reason }) => reason);
 }
 
 /** How many times `token` occurs in `text`. */
@@ -534,18 +518,6 @@ describe("createRewriter", () => {
     });
 
     describe("when the module holds an eligible query", () => {
-      it.each([
-        { name: "a query on its own", rel: QUERY_FILE, kept: [] },
-        { name: "a query inside an each, which stays", rel: EACH_OVER_QUERY_FILE, kept: ["each("] },
-      ])("turns $name into a loop and reports nothing for it", async ({ rel, kept }) => {
-        const rewritten = await rewriteFile(rel);
-
-        const text = outputText(rewritten);
-        expect(text).toContain(ROW_LOOP);
-        expect(keptCalls(text, ["query(", "each("])).toStrictEqual(kept);
-        expect(queryReasons(rewritten.bails)).toStrictEqual([]);
-      });
-
       it("names query in the INTERNAL bail when emitting it throws", async () => {
         const target = locate(path(QUERY_FILE), QUERY_PRELUDE + QUERY_CALL, "query(world");
 

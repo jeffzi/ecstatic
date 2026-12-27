@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
-import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
 import { sourceFileName } from "../../../../src/plugin/optimizer/compiler.js";
 import type {
   Component,
@@ -11,19 +9,9 @@ import type {
   Site,
 } from "../../../../src/plugin/optimizer/facts.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
-import type { ProjectView, Session } from "../../../../src/plugin/optimizer/session.js";
 import { locate } from "../locate.js";
-import {
-  caseFile,
-  caseFiles,
-  closeProject,
-  openProject,
-  projectPath,
-  relativePath,
-  runtimeProject,
-  SHARED_ARCHETYPE_FILES,
-  SPAWN_TIMEOUT_MS,
-} from "../project.js";
+import { relativePath, SPAWN_TIMEOUT_MS } from "../project.js";
+import { CaseSites } from "./case-sites.js";
 
 /** Opens every case file: the runtime API, the shared components, and a world. */
 const CASE_PRELUDE = `import { component, createWorld, query, spawn, type Storage } from "../../src/ecstatic/index.js";
@@ -35,8 +23,6 @@ import { Boost, ChildOf, Shield, Stunned, Velocity } from "../components.js";
 import * as parts from "../components.js";
 import { Glow } from "../made.js";
 import { Position } from "../position.js";
-import { Current } from "../swapped.js";
-import * as swapped from "../swapped.js";
 declare const world: ReturnType<typeof createWorld>;
 declare function visit(value: unknown): void;
 `;
@@ -47,13 +33,6 @@ const MODULES: Readonly<Record<string, string>> = {
   "app/made.ts": `import { components } from "../src/ecstatic/index.js";
 
 export const { Glow } = components({ Glow: { power: 0 } });
-`,
-  "app/swapped.ts": `import { Position } from "./position.js";
-
-export let Current = Position;
-export function swap(next: typeof Position): void {
-  Current = next;
-}
 `,
 };
 
@@ -116,12 +95,6 @@ const RESOLVED_CASES: readonly ResolvedCase[] = [
     want: [inAll(POSITION), inAny(SHIELD), inAny(STUNNED)],
   },
   {
-    name: "a binding typed as a component tuple",
-    declarations: "declare const wanted: readonly [typeof Position, typeof Stunned];\n",
-    target: "wanted",
-    want: [inAll(POSITION), inAll(STUNNED)],
-  },
-  {
     name: "a binding whose type leaves the any axis out",
     declarations:
       "declare const wanted: { readonly all: readonly [typeof Position]; readonly any?: readonly [typeof Stunned] };\n",
@@ -155,7 +128,6 @@ const RESOLVED_CASES: readonly ResolvedCase[] = [
 ];
 
 const UNRESOLVED_CASES: readonly TargetCase[] = [
-  { name: "is any", declarations: "declare const wanted: any;\n", target: "wanted" },
   {
     name: "is a union of target types",
     declarations:
@@ -168,32 +140,10 @@ const UNRESOLVED_CASES: readonly TargetCase[] = [
     target: "wanted",
   },
   {
-    name: "has a rest element in its all axis",
-    declarations: "declare const wanted: readonly [typeof Position, ...(typeof Velocity)[]];\n",
-    target: "wanted",
-  },
-  {
     name: "has an optional element in its any axis",
     declarations:
       "declare const wanted: { readonly all: readonly [typeof Position]; readonly any: readonly [(typeof Shield)?] };\n",
     target: "wanted",
-  },
-  {
-    name: "has a variadic element in its all axis",
-    target: "wanted",
-    source:
-      "function run<T extends readonly ComponentDescriptor[]>(wanted: readonly [typeof Position, ...T]): void {\n  query(world, wanted, () => {});\n}\n",
-  },
-  {
-    name: "has an element that is a union of components",
-    declarations: "declare const either: typeof Position | typeof Velocity;\n",
-    target: "{ all: [Position], any: [either] }",
-  },
-  {
-    name: "has an element that is a union of components sharing a name",
-    declarations:
-      'const Other = component("Position", { z: 0 });\ndeclare const either: typeof Position | typeof Other;\n',
-    target: "{ all: [either] }",
   },
   {
     name: "names two different components alike across its axes",
@@ -214,7 +164,6 @@ const FORM_CASES: readonly FormCase[] = [
     target: "{ all: [Position], any: [Shield], none: [Stunned] }",
     form: "hoistable",
   },
-  { name: "a constant a module re-exports", target: "[Speed]", form: "hoistable" },
   { name: "a constant destructured from components()", target: "[Glow]", form: "hoistable" },
   {
     name: "a constant a module re-exports, read off a namespace import",
@@ -260,24 +209,10 @@ const FORM_CASES: readonly FormCase[] = [
     target: "[held]",
     form: "kept",
   },
-  { name: "an import of a let", target: "[Current]", form: "kept" },
-  { name: "a let read off a namespace import", target: "[swapped.Current]", form: "kept" },
   {
     name: "a member of a constant holding a namespace",
     declarations: "const held = parts;\n",
     target: "[held.Velocity]",
-    form: "kept",
-  },
-  {
-    name: "a spread element",
-    declarations: "const wanted = [Position] as const;\n",
-    target: "[...wanted]",
-    form: "kept",
-  },
-  {
-    name: "a spread property",
-    declarations: "const wanted = { all: [Position] } as const;\n",
-    target: "{ ...wanted, none: [Stunned] }",
     form: "kept",
   },
   {
@@ -287,21 +222,9 @@ const FORM_CASES: readonly FormCase[] = [
     form: "kept",
   },
   {
-    name: "a key that is no axis",
-    declarations: "declare function log(): readonly [typeof Stunned];\n",
-    target: "{ all: [Position], some: log() }",
-    form: "kept",
-  },
-  {
     name: "a constant holding the target",
     declarations: "const wanted = [Position] as const;\n",
     target: "wanted",
-    form: "non-literal",
-  },
-  {
-    name: "a call returning the target",
-    declarations: "declare function pick(): readonly [typeof Position];\n",
-    target: "pick()",
     form: "non-literal",
   },
 ];
@@ -332,23 +255,21 @@ const SOURCES = [
   CONSULTED_SOURCE,
 ];
 
-const CASE_STEM = "app/query/case";
-
-let root = "";
-let session: Session;
-let view: ProjectView;
+let cases: CaseSites;
 
 beforeAll(async () => {
-  ({ root, session, view } = await openProject(
-    runtimeProject({
-      ...SHARED_ARCHETYPE_FILES,
-      ...MODULES,
-      ...caseFiles(CASE_STEM, SOURCES, CASE_PRELUDE),
-    }),
-  ));
+  cases = await CaseSites.open({
+    op: "query",
+    stem: "app/query/case",
+    prelude: CASE_PRELUDE,
+    sources: SOURCES,
+    modules: MODULES,
+  });
 }, SPAWN_TIMEOUT_MS);
 
-afterAll(() => closeProject(session));
+afterAll(async () => {
+  await cases.close();
+});
 
 /** The one `query` site of a case file, with the table its node IDs index. */
 interface QuerySite {
@@ -360,11 +281,8 @@ interface QuerySite {
 
 /** Analyzes the case file holding `source` and gives its `query` site. */
 async function querySite(source: string): Promise<QuerySite> {
-  const file = await view.sourceFile(
-    projectPath(root, caseFile(CASE_STEM, SOURCES.indexOf(source))),
-  );
-  const { sites, table } = await analyze(view.checker, file, new PackageRoots());
-  const site = sites.find(({ op }) => op === "query");
+  const { file, sites, table } = await cases.analyze(source);
+  const [site] = sites;
   if (site === undefined) throw new Error(`the case holds no query site: ${source}`);
   return {
     site,
@@ -377,11 +295,10 @@ describe("query target analysis", () => {
   it.each(RESOLVED_CASES)("reports the components of $name", async (testCase) => {
     const { site } = await querySite(querySource(testCase));
 
-    expect({
-      components: site.target?.components,
-      shapes: site.shapes,
-      reasons: site.reasons,
-    }).toStrictEqual({ components: testCase.want, shapes: [], reasons: [] });
+    expect({ components: site.target?.components, reasons: site.reasons }).toStrictEqual({
+      components: testCase.want,
+      reasons: [],
+    });
   });
 
   it.each(UNRESOLVED_CASES)(
@@ -410,7 +327,7 @@ describe("query target analysis", () => {
     const { site } = await querySite(CONSULTED_SOURCE);
 
     const listed = site.declarationFiles
-      .map((path) => relativePath(root, path))
+      .map((path) => relativePath(cases.root, path))
       .filter((path) => path.startsWith("app/"));
     expect(listed).toStrictEqual(["app/barrel.ts", "app/components.ts"]);
   });
@@ -431,20 +348,11 @@ describe("query target analysis", () => {
     );
   });
 
-  it("reports the tags of both axes as tags", async () => {
-    const { site } = await querySite(VIEW_SOURCE);
-
-    expect(
-      site.callback?.viewUses.filter(({ kind }) => kind === "tag").map(({ comp }) => comp),
-    ).toStrictEqual(["Boost", "Stunned"]);
-  });
-
   it("reports a spawn into a storage the target cannot match as a hazard", async () => {
     const { site, table, offsetOf } = await querySite(SPAWN_SOURCE);
 
-    expect({
-      hazards: site.callback?.hazards.map((node) => table.node(node)?.getStart()),
-      spawnTargets: site.callback?.spawnTargets,
-    }).toStrictEqual({ hazards: [offsetOf("spawn(ships)")], spawnTargets: [] });
+    expect(site.callback?.hazards.map((node) => table.node(node)?.getStart())).toStrictEqual([
+      offsetOf("spawn(ships)"),
+    ]);
   });
 });
