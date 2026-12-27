@@ -324,6 +324,18 @@ function filterKeepsCall(site: Site): boolean {
 }
 
 /**
+ * Whether the emitter writes a site's callback body twice, once in a loop that tests rows and once
+ * in a loop that does not.
+ *
+ * @param site - Site that would be inlined.
+ * @returns `true` for every `query` and for an `each` whose filter is resolved at runtime; `false`
+ *   for an `each` without a filter or with a literal one, whose body is written once.
+ */
+function duplicatesBody({ op, filter }: Site): boolean {
+  return op === "query" || filter?.kind === "non-literal";
+}
+
+/**
  * The columns of a `get` or `set`. The runtime rejects a `set` of a relation's `target`, so only a
  * `get` has a column for it.
  *
@@ -486,8 +498,11 @@ class Planner {
     if (filterKeepsCall(site) || this.#holdsInlined(site.nested)) {
       return { reason: "OP_NOT_REWRITTEN" };
     }
-    // Checked last so it is reported only on a call that would otherwise be inlined.
+    // Checked last so they are reported only on a call that would otherwise be inlined.
     if (reason.ndebugBound) return { reason: "NDEBUG_BOUND" };
+    if (reason.taggedTemplate && duplicatesBody(site)) {
+      return { reason: "CALLBACK_TAGGED_TEMPLATE" };
+    }
     return reason;
   }
 

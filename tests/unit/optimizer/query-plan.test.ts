@@ -85,8 +85,11 @@ describe("plan", () => {
     });
   });
 
-  it("keeps the runtime call of a query whose target is no hoistable literal silently", () => {
-    const site: Site = { ...queryAt(3, 40, viewCallback()), target: { ...TARGET, form: "kept" } };
+  it("keeps the runtime call of a query whose target is no hoistable literal silently, even when its callback holds a tagged template", () => {
+    const site: Site = {
+      ...queryAt(3, 40, viewCallback({ taggedTemplate: true })),
+      target: { ...TARGET, form: "kept" },
+    };
 
     const result = plan([site]);
 
@@ -102,6 +105,15 @@ describe("plan", () => {
 
       expect(result).toStrictEqual({
         bails: [bailAt(3, 40, "NDEBUG_BOUND", "query")],
+        rewrites: [],
+      });
+    });
+
+    it("bails when its callback holds a tagged template", () => {
+      const result = plan([queryAt(3, 40, viewCallback({ taggedTemplate: true }))]);
+
+      expect(result).toStrictEqual({
+        bails: [bailAt(3, 40, "CALLBACK_TAGGED_TEMPLATE", "query")],
         rewrites: [],
       });
     });

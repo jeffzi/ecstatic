@@ -96,6 +96,12 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
     text: "`NDEBUG` is declared in scope at the call",
     hint: "Rename the declaration; the optimized loop's debug check reads the global `NDEBUG`.",
   },
+  CALLBACK_TAGGED_TEMPLATE: {
+    code: 99_922,
+    category: "strict",
+    text: "the callback holds a tagged template, which the optimized loop would duplicate",
+    hint: "Move the tagged template into a function declared outside the callback.",
+  },
   ARG_COUNT: {
     category: "silent",
     text: "argument count matches no rewritable overload",

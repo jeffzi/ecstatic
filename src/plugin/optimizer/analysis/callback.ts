@@ -14,6 +14,7 @@ import {
   isFunctionLikeDeclaration,
   isIdentifier,
   isObjectBindingPattern,
+  isTaggedTemplateExpression,
   isVariableDeclaration,
 } from "typescript/ast/is";
 
@@ -133,7 +134,13 @@ export async function prepareCallback(
     async: (fn.modifierFlags & ModifierFlags.Async) !== 0,
     generator: fn.asteriskToken !== undefined,
     ndebugBound,
+    taggedTemplate: holdsTaggedTemplate(fn),
   });
+}
+
+/** Whether a node is a tagged template or holds one at any depth, nested functions included. */
+function holdsTaggedTemplate(node: Node): boolean {
+  return isTaggedTemplateExpression(node) || node.forEachChild(holdsTaggedTemplate) === true;
 }
 
 /**

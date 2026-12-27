@@ -333,6 +333,12 @@ export interface Callback {
    * inlined loop's shape guard reads `NDEBUG` at the call, so such a declaration would capture it.
    */
   readonly ndebugBound: boolean;
+  /**
+   * Whether the callback holds a tagged template, in its body or a parameter default, nested
+   * functions and classes included. Each place a tagged template is written passes its tag one
+   * strings object, so a loop that writes the body twice would pass two.
+   */
+  readonly taggedTemplate: boolean;
 }
 
 /**
@@ -720,6 +726,7 @@ export const REASONS = [
   "UNSUPPORTED_ASSIGNMENT",
   "INTERNAL",
   "NDEBUG_BOUND",
+  "CALLBACK_TAGGED_TEMPLATE",
   "ARG_COUNT",
   "NOT_STATEMENT",
   "OP_NOT_REWRITTEN",

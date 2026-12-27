@@ -493,6 +493,40 @@ const NDEBUG_CASES: readonly { name: string; source: string; bound: boolean }[] 
   },
 ];
 
+/** A source with a template literal somewhere, and whether its loop's callback holds a tagged one. */
+const TEMPLATE_CASES: readonly { name: string; source: string; tagged: boolean }[] = [
+  {
+    name: "a tagged template in the body",
+    source: "each(s, (e) => {\n\tString.raw`row`;\n});",
+    tagged: true,
+  },
+  {
+    name: "a tagged template in a default of the destructured parameter",
+    source: "each(s, ({ Position: { x = String.raw`row` } }: any) => {});",
+    tagged: true,
+  },
+  {
+    name: "a tagged template in a nested function's parameter default",
+    source: "each(s, (e) => {\n\tconst label = (text = String.raw`row`) => text;\n});",
+    tagged: true,
+  },
+  {
+    name: "a tagged template in a member of a nested class",
+    source: "each(s, (e) => {\n\tclass Label {\n\t\ttext = String.raw`row`;\n\t}\n});",
+    tagged: true,
+  },
+  {
+    name: "an untagged template",
+    source: "each(s, (e) => {\n\tString(`row ${e}`);\n});",
+    tagged: false,
+  },
+  {
+    name: "a tagged template in the filter argument",
+    source: "each(s, [String.raw`row`] as any, (e) => {});",
+    tagged: false,
+  },
+];
+
 /** A body whose recorded nodes `nodes` picks from the callback start at the marks. */
 interface NodeListCase {
   readonly name: string;
@@ -569,6 +603,7 @@ const project = new CallbackProject(
     ...LOOSE_USE_CASES.map(({ source }) => source),
     ...NODE_LIST_CASES.map(({ source }) => source),
     ...NDEBUG_CASES.map(({ source }) => source),
+    ...TEMPLATE_CASES.map(({ source }) => source),
     RETURNS_SOURCE,
   ],
   [
@@ -715,6 +750,17 @@ describe("callback summary", () => {
       const { callback } = await project.summarize(located);
 
       expect(callback.ndebugBound).toBe(bound);
+    },
+  );
+
+  it.each(TEMPLATE_CASES)(
+    "records whether the callback holds a tagged template for $name",
+    async ({ source, tagged }) => {
+      const located = await project.looseCall(source);
+
+      const { callback } = await project.summarize(located);
+
+      expect(callback.taggedTemplate).toBe(tagged);
     },
   );
 

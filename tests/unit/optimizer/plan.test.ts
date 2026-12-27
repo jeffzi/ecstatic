@@ -401,6 +401,14 @@ describe("plan", () => {
         spawnTargets: spawns,
       },
       {
+        name: "unfiltered body holding a tagged template, which is emitted once",
+        site: statement("each", viewCallback({ taggedTemplate: true })),
+        mode: "hoisted",
+        continues: [],
+        varToLet: [],
+        spawnTargets: [],
+      },
+      {
         name: "body spawning into another shape beside a hazard point, which drops its targets",
         site: statement("each", viewCallback({ spawnTargets: spawns, hazards: [7] })),
         mode: "realloc-safe",
@@ -444,6 +452,11 @@ describe("plan", () => {
         name: "a body with a hazard point is inlined realloc-safe",
         site: shieldedEach(viewCallback({ hazards: [7] })),
         want: { bails: [], rewrites: [inlined("realloc-safe")] },
+      },
+      {
+        name: "a body holding a tagged template is inlined, as it is emitted once",
+        site: shieldedEach(viewCallback({ taggedTemplate: true })),
+        want: { bails: [], rewrites: [inlined("hoisted")] },
       },
       {
         name: "a recorded reason bails with it",
@@ -524,6 +537,32 @@ describe("plan", () => {
         want: { bails: [bailAt(3, 40, "OP_NOT_REWRITTEN")], rewrites: [inlinedAt(4, 60)] },
       },
     ])("plans it as every other call: $name", ({ site, want }) => {
+      const result = plan([site]);
+
+      expect(result).toStrictEqual(want);
+    });
+
+    it.each<{ name: string; site: Site; want: PlanResult }>([
+      {
+        name: "with its own reason when nothing else keeps it",
+        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true })),
+        want: { bails: [bailAt(3, 40, "CALLBACK_TAGGED_TEMPLATE")], rewrites: [] },
+      },
+      {
+        name: "with NDEBUG_BOUND when NDEBUG is declared in scope",
+        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true, ndebugBound: true })),
+        want: { bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] },
+      },
+      {
+        name: "silently when it holds an inlined each",
+        site: runtimeEachAt(
+          "object",
+          viewCallback({ taggedTemplate: true }),
+          eachAt(4, 60, viewCallback()),
+        ),
+        want: { bails: [bailAt(3, 40, "OP_NOT_REWRITTEN")], rewrites: [inlinedAt(4, 60)] },
+      },
+    ])("keeps the runtime call of a callback holding a tagged template $name", ({ site, want }) => {
       const result = plan([site]);
 
       expect(result).toStrictEqual(want);

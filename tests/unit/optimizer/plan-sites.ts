@@ -59,6 +59,7 @@ export function callback(overrides: Partial<Callback> = {}): Callback {
     async: false,
     generator: false,
     ndebugBound: false,
+    taggedTemplate: false,
     ...overrides,
   };
 }
