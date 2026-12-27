@@ -57,7 +57,6 @@ interface WantCall {
   readonly op: RowCall["op"];
   readonly form?: RowCall["form"];
   readonly handle?: string;
-  readonly context?: RowCall["context"];
   readonly call: string;
   /** What the call takes after its entity argument. */
   readonly operand: object;
@@ -92,7 +91,6 @@ const OPERAND_CASES: readonly ReportedCase[] = [
     want: [
       {
         op: "has",
-        context: "other-expression",
         call: "has(enemies, e.id, Shield)",
         operand: { argument: "component", components: [{ name: "Shield", node: "Shield" }] },
       },
@@ -176,7 +174,6 @@ const OPERAND_CASES: readonly ReportedCase[] = [
           argument: "field",
           field: {
             name: "x",
-            node: "Position.x",
             component: { name: "Position", node: "Position" },
           },
           value: "get(enemies, e.id, Velocity.dx)",
@@ -184,12 +181,10 @@ const OPERAND_CASES: readonly ReportedCase[] = [
       },
       {
         op: "get",
-        context: "other-expression",
         call: "get(enemies, e.id, Velocity.dx)",
         operand: {
           field: {
             name: "dx",
-            node: "Velocity.dx",
             component: { name: "Velocity", node: "Velocity" },
           },
         },
@@ -490,7 +485,6 @@ function operandOf(call: RowCall, text: (id: NodeID) => string): object {
   const component = ({ name, node }: NamedComponent) => ({ name, node: text(node) });
   const field = (read: RowField) => ({
     name: read.name,
-    node: text(read.node),
     component: component(read.component),
   });
   switch (call.op) {
@@ -524,7 +518,6 @@ function describedCalls(located: Located, { callback, table }: Summarized): Want
     op: call.op,
     form: call.form,
     handle: text(call.handle),
-    context: call.context,
     call: text(call.node),
     operand: operandOf(call, text),
   }));
@@ -542,7 +535,6 @@ describe("callback summary, when the body calls ops on the current entity", () =
         want.map((call) => ({
           form: "storage",
           handle: "enemies",
-          context: "expression-statement",
           ...call,
         })),
       );

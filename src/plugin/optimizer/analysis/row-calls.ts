@@ -38,7 +38,7 @@ import { stringLiteralValue } from "./checker-fields.js";
 import { consultedType } from "./consulted.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import { bindsNdebug } from "./hazard.js";
-import { refersTo, statementContext } from "./roles.js";
+import { refersTo } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, recognize } from "./roots.js";
 import { resolvedAll } from "./shape.js";
 import { consultedProperty, pinnedComponentName } from "./type-declarations.js";
@@ -286,7 +286,6 @@ class RowCallReader {
       node: table.register(call),
       form,
       handle: table.register(handle),
-      context: statementContext(call),
       nested,
       ndebugBound,
       ...operands(table),
@@ -427,8 +426,7 @@ class RowCallReader {
     if (!isPropertyAccessExpression(access) || access.questionDotToken !== undefined) {
       return undefined;
     }
-    return mapRead(await this.#component(access.expression), (component, table) => ({
-      node: table.register(access),
+    return mapRead(await this.#component(access.expression), (component) => ({
       component,
       name: access.name.text,
     }));

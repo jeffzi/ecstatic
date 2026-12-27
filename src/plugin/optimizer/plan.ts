@@ -19,7 +19,6 @@ import {
   type Reason,
   type Return,
   type RowCall,
-  type RowForm,
   shapeComponent,
   type Site,
   type SpawnTarget,
@@ -150,35 +149,6 @@ const ESCAPE_USES: { readonly [K in Exclude<EscapeKind, "target">]: string } = {
   eval: "a direct eval",
 };
 
-/** What the rewrite of a {@link RowCall} depends on beside its form: the op, its arguments, and the shape. */
-type RowVariant =
-  | "has"
-  | "has-array"
-  | "has-any"
-  | "enable"
-  | "enable-values"
-  | "disable"
-  | "get-required"
-  | "get-optional"
-  | "set-required"
-  | "set-optional"
-  | "set-record";
-
-/** Whether the rewrite of each variant ships, per form: one ships only when it beats its runtime call. */
-const SHIPPED: { readonly [V in RowVariant]: { readonly [F in RowForm]: boolean } } = {
-  has: { storage: true, world: true },
-  "has-array": { storage: true, world: true },
-  "has-any": { storage: true, world: true },
-  enable: { storage: true, world: true },
-  "enable-values": { storage: true, world: true },
-  disable: { storage: true, world: true },
-  "get-required": { storage: false, world: true },
-  "get-optional": { storage: false, world: true },
-  "set-required": { storage: true, world: true },
-  "set-optional": { storage: true, world: true },
-  "set-record": { storage: true, world: true },
-};
-
 /** The column holding the target of a relation, which `Component.fields` leaves out. */
 const TARGET_FIELD: Field = { name: "target", kind: "number" };
 
@@ -280,24 +250,19 @@ function filterKeepsCall(site: Site): boolean {
   return filter?.kind === "non-literal" && filter.form === "unsupported";
 }
 
-/** The rewrite a row call has on a shape: its variant, and the columns it reads or writes. */
-interface RowRewrite {
-  readonly variant: RowVariant;
-  readonly fields: readonly Field[];
-}
-
 /**
- * The rewrite of a `get` or `set`. The runtime rejects a `set` of a relation's `target`, so only a
+ * The columns of a `get` or `set`. The runtime rejects a `set` of a relation's `target`, so only a
  * `get` has a column for it.
  *
  * @param call - Call to rewrite.
  * @param shape - Shape of the iterated storage.
- * @returns The rewrite, or `undefined` when the shape lacks the component or a field the call names.
+ * @returns The columns the call reads or writes, or `undefined` when the shape lacks the component
+ *   or a field the call names.
  */
-function accessRewrite(
+function accessFields(
   call: Extract<RowCall, { op: "get" | "set" }>,
   shape: ArchShape,
-): RowRewrite | undefined {
+): readonly Field[] | undefined {
   const record = "entries" in call;
   const owner = record ? call.component : call.field.component;
   const component = shapeComponent(shape, owner.name);
@@ -309,57 +274,40 @@ function accessRewrite(
     if (field === undefined) return undefined;
     fields.push(field);
   }
-  if (record) return { variant: "set-record", fields };
-  const presence = shape.optional.includes(component) ? "optional" : "required";
-  return { variant: `${call.op}-${presence}`, fields };
+  return fields;
 }
 
 /**
- * The rewrite a row call has on the iterated shape, whether or not it is safe where the call runs.
- * The runtime throws for a presence op on a component that is not optional, and for an `enable` or
- * `disable` of a relation, so those have none.
+ * The columns of a row call whose rewrite the plan allows, safety aside. The runtime throws for a
+ * presence op on a component that is not optional, and for an `enable` or `disable` of a relation, so
+ * those have no rewrite.
  *
  * @param call - Call to rewrite.
  * @param shape - Shape of the iterated storage.
- * @returns The rewrite, or `undefined` when the operands have none on the shape.
+ * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
+ *   call whatever the callback does: the shape or operands have no rewrite, the rewrite is slower
+ *   than the call, or `NDEBUG` at the call names a declaration of the file.
  */
-function rowRewrite(call: RowCall, shape: ArchShape): RowRewrite | undefined {
+function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | undefined {
+  if (call.ndebugBound) return undefined;
   switch (call.op) {
     case "has":
     case "hasAny": {
       const optional = call.components.every(
         ({ name }) => optionalComponent(shape, name) !== undefined,
       );
-      if (!optional) return undefined;
-      if (call.op === "hasAny") return { variant: "has-any", fields: [] };
-      return { variant: call.argument === "array" ? "has-array" : "has", fields: [] };
+      return optional ? [] : undefined;
     }
     case "enable":
     case "disable": {
       const component = optionalComponent(shape, call.component.name);
-      if (component === undefined || component.relation) return undefined;
-      const withValues = call.op === "enable" && call.values !== undefined;
-      return { variant: withValues ? "enable-values" : call.op, fields: [] };
+      return component === undefined || component.relation ? undefined : [];
     }
     default:
-      return accessRewrite(call, shape);
+      // On Bun, a row read is slower than the runtime `get` of a storage.
+      if (call.op === "get" && call.form === "storage") return undefined;
+      return accessFields(call, shape);
   }
-}
-
-/**
- * The columns of a row call whose rewrite the plan allows, safety aside.
- *
- * @param call - Call to rewrite.
- * @param shape - Shape of the iterated storage.
- * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
- *   call whatever the callback does: the shape or operands have no rewrite, the rewrite does not
- *   ship, or `NDEBUG` at the call names a declaration of the file.
- */
-function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | undefined {
-  if (call.ndebugBound) return undefined;
-  const rewrite = rowRewrite(call, shape);
-  if (rewrite === undefined || !SHIPPED[rewrite.variant][call.form]) return undefined;
-  return rewrite.fields;
 }
 
 /**

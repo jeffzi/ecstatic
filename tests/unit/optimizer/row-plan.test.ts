@@ -12,6 +12,7 @@ import type {
   RowForm,
   RowOperands,
   Site,
+  StmtContext,
 } from "../../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
@@ -62,7 +63,7 @@ const GUARD_SHAPE: ArchShape = {
 // ---------------------------------------------------------------------------
 
 /** What a row call reports beside its op and operands. */
-type RowTraits = Pick<RowCall, "node" | "form" | "handle" | "context" | "nested" | "ndebugBound">;
+type RowTraits = Pick<RowCall, "node" | "form" | "handle" | "nested" | "ndebugBound">;
 
 /** A storage-form row call at node 5, in no nested function, unless overridden. */
 function rowCall(operands: RowOperands, traits: Partial<RowTraits> = {}): RowCall {
@@ -70,7 +71,6 @@ function rowCall(operands: RowOperands, traits: Partial<RowTraits> = {}): RowCal
     node: 5,
     form: "storage",
     handle: 90,
-    context: "expression-statement",
     nested: false,
     ndebugBound: false,
     ...operands,
@@ -85,7 +85,7 @@ function component(name: string): NamedComponent {
 
 /** The field argument `owner.name`. */
 function field(owner: string, name: string): RowField {
-  return { node: 92, component: component(owner), name };
+  return { component: component(owner), name };
 }
 
 /** `has` of the one component `name`. */
@@ -139,10 +139,7 @@ function offsetOf(call: NodeID): number {
 
 /** The site of `call`. */
 function siteOf(call: RowCall): Site {
-  return {
-    ...placed(statement(call.op, undefined), call.node, offsetOf(call.node)),
-    context: call.context,
-  };
+  return placed(statement(call.op, undefined), call.node, offsetOf(call.node));
 }
 
 /** The bail of `call` for `reason`. */
@@ -155,9 +152,17 @@ function guardEach(call: NodeID, cb: Callback, ...nested: Site[]): Site {
   return placed(eachOver(GUARD_SHAPE, cb), call, offsetOf(call), ...nested);
 }
 
-/** Each call 1, whose callback reports `calls` and holds a site for each, with `traits` applied. */
-function loopOver(calls: readonly RowCall[], traits: Partial<Callback> = {}): Site {
-  return guardEach(1, viewCallback({ rowCalls: calls, ...traits }), ...calls.map(siteOf));
+/**
+ * Each call 1, whose callback reports `calls` and holds a site for each in `context`, with `traits`
+ * applied.
+ */
+function loopOver(
+  calls: readonly RowCall[],
+  traits: Partial<Callback> = {},
+  context: StmtContext = "expression-statement",
+): Site {
+  const sites = calls.map((call) => ({ ...siteOf(call), context }));
+  return guardEach(1, viewCallback({ rowCalls: calls, ...traits }), ...sites);
 }
 
 /** The inlining of the each call `call` over the guard shape, with no in-loop call to rewrite. */
@@ -225,11 +230,11 @@ describe("plan", () => {
         },
       );
 
-      it.each<ListedCase & { traits?: Partial<RowTraits> }>([
+      it.each<ListedCase & { traits?: Partial<RowTraits>; context?: StmtContext }>([
         {
           name: "a call whose value is used",
           operands: hasOf("Shield"),
-          traits: { context: "other-expression" },
+          context: "other-expression",
           fields: [],
         },
         {
@@ -260,10 +265,10 @@ describe("plan", () => {
           operands: setRecordOf("Shield"),
           fields: [],
         },
-      ])("lists $name", ({ operands, traits, fields }) => {
+      ])("lists $name", ({ operands, traits, context, fields }) => {
         const call = rowCall(operands, traits);
 
-        const result = plan([loopOver([call])]);
+        const result = plan([loopOver([call], {}, context)]);
 
         expect(result).toStrictEqual({
           bails: [],
@@ -317,6 +322,7 @@ describe("plan", () => {
         name: string;
         operands: RowOperands;
         traits?: Partial<RowTraits>;
+        context?: StmtContext;
         want?: Reason;
       }[] = [
         { name: "has of a required component", operands: hasOf("Position") },
@@ -341,17 +347,17 @@ describe("plan", () => {
         {
           name: "a call whose value is used",
           operands: hasOf("Position"),
-          traits: { context: "other-expression" },
+          context: "other-expression",
           want: "NOT_STATEMENT",
         },
       ];
 
       it.each(excluded)(
         "keeps the runtime call and its bail: $name",
-        ({ operands, traits, want = "OP_NOT_REWRITTEN" }) => {
+        ({ operands, traits, context, want = "OP_NOT_REWRITTEN" }) => {
           const call = rowCall(operands, traits);
 
-          const result = plan([loopOver([call])]);
+          const result = plan([loopOver([call], {}, context)]);
 
           expect(result).toStrictEqual({
             bails: [rowBail(call, want)],
