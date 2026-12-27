@@ -4,7 +4,13 @@
  */
 import { resolve } from "node:path";
 
-import type { Environment, EnvironmentModuleNode, Plugin, Rolldown } from "vite";
+import type {
+  Environment,
+  EnvironmentModuleGraph,
+  EnvironmentModuleNode,
+  Plugin,
+  Rolldown,
+} from "vite";
 
 import { bailDiagnostics, locatedMessage } from "./optimizer/diagnostics.js";
 import { fileKey } from "./optimizer/file-names.js";
@@ -44,6 +50,9 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
   return {
     name: "ecstatic",
     enforce: "pre",
+    // Each environment holds its own copy of a stale module, and `watchChange` invalidates only the
+    // copy of the environment it runs in.
+    perEnvironmentWatchChangeDuringDev: true,
     configResolved(config) {
       root = config.root;
       serving = config.command === "serve";
@@ -74,14 +83,13 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
     },
     async watchChange(id, { event }) {
       await project?.changed(id, event);
+      // Vite calls `hotUpdate` only with HMR on. Without it, Vite reuses the rewrite of a module that
+      // imports the changed file and refreshes only its imports, unless the module is already
+      // invalidated outright.
+      invalidateDependents(this.environment, consultedBy, id);
     },
     hotUpdate({ file, modules }) {
-      const dependents = dependentModules(consultedBy, file, (id) =>
-        this.environment.moduleGraph.getModuleById(id),
-      ).filter((node) => !modules.includes(node));
-      // Each returned module is invalidated outright, so the dev server transforms it again rather
-      // than reusing its rewrite with only its imports refreshed.
-      return dependents.length === 0 ? undefined : [...modules, ...dependents];
+      return modulesToUpdate(this.environment.moduleGraph, consultedBy, file, modules);
     },
     async closeBundle() {
       // A watch build closes a bundle at each rebuild; its watcher's close ends the project.
@@ -96,23 +104,69 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
 /**
  * The modules whose latest rewrite consulted `file`.
  *
+ * @param moduleGraph - The module graph of a dev server's environment.
  * @param consultedBy - The files each module's latest rewrite consulted, by {@link fileKey}, keyed
  *   by module id.
  * @param file - The changed file.
- * @param moduleById - The dev server's module of an id, or undefined when it has none.
- * @returns The dev server's modules of the dependents.
+ * @returns The dependents the graph holds.
  */
 function dependentModules(
+  moduleGraph: EnvironmentModuleGraph,
   consultedBy: ReadonlyMap<string, ReadonlySet<string>>,
   file: string,
-  moduleById: (id: string) => EnvironmentModuleNode | undefined,
 ): EnvironmentModuleNode[] {
   const key = fileKey(file);
   const dependents: EnvironmentModuleNode[] = [];
   for (const [id, consulted] of consultedBy) {
-    const node = consulted.has(key) ? moduleById(id) : undefined;
+    const node = consulted.has(key) ? moduleGraph.getModuleById(id) : undefined;
     if (node !== undefined) dependents.push(node);
   }
+  return dependents;
+}
+
+/**
+ * The modules a hot update of `file` updates: those Vite found, and the dependents it left out.
+ * Vite updates the importers of a changed module only up to one that accepts the update, which can
+ * be the changed module itself.
+ *
+ * @param moduleGraph - The module graph of the updated environment.
+ * @param consultedBy - The files each module's latest rewrite consulted, by {@link fileKey}, keyed
+ *   by module id.
+ * @param file - The changed file.
+ * @param modules - The modules Vite found for the update.
+ * @returns The modules to update, or undefined when Vite left no dependent out.
+ */
+function modulesToUpdate(
+  moduleGraph: EnvironmentModuleGraph,
+  consultedBy: ReadonlyMap<string, ReadonlySet<string>>,
+  file: string,
+  modules: readonly EnvironmentModuleNode[],
+): EnvironmentModuleNode[] | undefined {
+  const missing = dependentModules(moduleGraph, consultedBy, file).filter(
+    (node) => !modules.includes(node),
+  );
+  return missing.length === 0 ? undefined : [...modules, ...missing];
+}
+
+/**
+ * Makes the dev server transform the modules whose latest rewrite consulted `file` again at their
+ * next request, even with HMR off. Outside a dev server, nothing is invalidated.
+ *
+ * @param environment - The environment whose modules are invalidated.
+ * @param consultedBy - The files each module's latest rewrite consulted, by {@link fileKey}, keyed
+ *   by module id.
+ * @param file - The changed file.
+ * @returns The invalidated modules; empty outside a dev server.
+ */
+function invalidateDependents(
+  environment: Environment,
+  consultedBy: ReadonlyMap<string, ReadonlySet<string>>,
+  file: string,
+): readonly EnvironmentModuleNode[] {
+  if (environment.mode !== "dev") return [];
+  const { moduleGraph } = environment;
+  const dependents = dependentModules(moduleGraph, consultedBy, file);
+  for (const node of dependents) moduleGraph.invalidateModule(node);
   return dependents;
 }
 
@@ -127,6 +181,7 @@ function dependentModules(
  * @param consultedBy - The files each module's latest rewrite consulted, by {@link fileKey}, keyed
  *   by module id.
  * @param file - The module id of the file whose served text was replaced.
+ * @returns Once every module is invalidated and its reload pushed to the clients.
  */
 async function reloadDependents(
   environment: Environment,
@@ -134,11 +189,7 @@ async function reloadDependents(
   file: string,
 ): Promise<void> {
   if (environment.mode !== "dev") return;
-  const { moduleGraph } = environment;
-  for (const node of dependentModules(consultedBy, file, (id) => moduleGraph.getModuleById(id))) {
-    // Invalidating makes the next request transform the module again even with HMR off, and the
-    // reload pushes the module to every client.
-    moduleGraph.invalidateModule(node);
+  for (const node of invalidateDependents(environment, consultedBy, file)) {
     await environment.reloadModule(node);
   }
 }
