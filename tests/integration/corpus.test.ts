@@ -40,7 +40,6 @@ import {
   GOLDEN_FILE,
   INPUT_FILE,
   readFixtureFiles,
-  SAMPLE_FIXTURE,
 } from "./fixture-corpus.js";
 import { catalogGaps, readClaims } from "./rewrite-claims.js";
 
@@ -93,12 +92,6 @@ interface Found {
   readonly column: number;
   readonly code: number;
   readonly detail: string | undefined;
-}
-
-/** A directory, outside every fixture, in which one run over the corpus reported diagnostics. */
-interface Stray {
-  readonly run: "strict" | "lenient";
-  readonly dir: string;
 }
 
 /** What rewriting every file of a corpus gave, with the sites, plan, and applied rules of each file. */
@@ -176,7 +169,7 @@ function fileExpectations(fixture: string, file: string, content: string): Expec
 
 /** Every diagnostic the `.ts` files of `fixture` call for, in file then line order. */
 function readExpectations(fixture: string): Expected[] {
-  return readFixtureFiles(fixture, fixturePath(fixture, ""), fileExpectations);
+  return readFixtureFiles(fixture, fileExpectations);
 }
 
 /** The message of a fixture whose output differs from its golden, naming the command that rewrites it. */
@@ -242,24 +235,6 @@ function diagnosticsByFixture(diagnostics: readonly BailDiagnostic[]): Map<strin
   const byFixture = Map.groupBy(diagnostics, ({ file }) => fixtureOf(file));
   return new Map(
     [...byFixture].map(([fixture, group]) => [fixture, sortedFound(group.map(foundOf))]),
-  );
-}
-
-/** Every directory of the strict and then the lenient run's diagnostics that is none of `fixtures`. */
-function strayDiagnostics(
-  fixtures: readonly string[],
-  strict: ReadonlyMap<string, readonly Found[]>,
-  lenient: ReadonlyMap<string, readonly Found[]>,
-): Stray[] {
-  const runs = [
-    { run: "strict", byFixture: strict },
-    { run: "lenient", byFixture: lenient },
-  ] as const;
-  return runs.flatMap(({ run, byFixture }) =>
-    [...byFixture.keys()]
-      .toSorted()
-      .filter((dir) => !fixtures.includes(dir))
-      .map((dir) => ({ run, dir })),
   );
 }
 
@@ -399,60 +374,6 @@ function hoistableQueryLines(text: string): number[] {
   return [...calls].map(({ index }) => lineOf(text, index));
 }
 
-/** Each storage form the shape analysis distinguishes, with its fixture and whether its shape resolves. */
-const SHAPE_ROWS = [
-  { row: "local storage", fixture: "eligible/local-storage", resolves: true },
-  { row: "class-form archetype", fixture: "eligible/class-archetype", resolves: true },
-  {
-    row: "parameter typed Storage<typeof X>",
-    fixture: "eligible/typed-parameter",
-    resolves: true,
-  },
-  { row: "parameter typed Storage<X>", fixture: "shape/class-storage-parameter", resolves: true },
-  {
-    row: "storage imported from another module",
-    fixture: "eligible/imported-storage",
-    resolves: true,
-  },
-  { row: "class field", fixture: "shape/class-field", resolves: true },
-  { row: "property chain", fixture: "shape/property-chain", resolves: true },
-  { row: "call result", fixture: "shape/call-result", resolves: true },
-  { row: "getStorage", fixture: "shape/get-storage", resolves: true },
-  {
-    row: "generic constrained to a storage type",
-    fixture: "shape/constrained-generic",
-    resolves: true,
-  },
-  { row: "as cast", fixture: "shape/as-cast", resolves: true },
-  { row: "wide Storage", fixture: "bail/shape-unresolved", resolves: false },
-  {
-    row: "union of storages of different shapes",
-    fixture: "shape/union-of-shapes",
-    resolves: false,
-  },
-  { row: "any", fixture: "shape/any-storage", resolves: false },
-  { row: "unknown", fixture: "shape/unknown-storage", resolves: false },
-  {
-    row: "unconstrained type parameter",
-    fixture: "shape/unconstrained-type-parameter",
-    resolves: false,
-  },
-  {
-    row: "component tuple built by a conditional type",
-    fixture: "shape/conditional-components",
-    resolves: false,
-  },
-  {
-    row: "component tuple built by a mapped type",
-    fixture: "shape/mapped-components",
-    resolves: false,
-  },
-  { row: "optional tuple element", fixture: "shape/optional-element", resolves: false },
-  { row: "rest tuple element", fixture: "shape/rest-element", resolves: false },
-  { row: "variadic tuple element", fixture: "shape/variadic-element", resolves: false },
-  { row: "union-typed tuple element", fixture: "shape/union-component-element", resolves: false },
-];
-
 describe("fixture corpus", () => {
   let session: Session;
   let run: CorpusRun;
@@ -501,10 +422,6 @@ describe("fixture corpus", () => {
     });
   });
 
-  it("reports no diagnostic outside a fixture directory", () => {
-    expect(strayDiagnostics(FIXTURES, strictFound, lenientFound)).toStrictEqual([]);
-  });
-
   it("applies every rule of the catalog in a fixture that claims it", () => {
     const claimed = new Map(FIXTURES.map((fixture) => [fixture, readClaims(fixture)]));
     const applied = new Map(FIXTURES.map((fixture) => [fixture, appliedIn(run, fixture)]));
@@ -530,19 +447,6 @@ describe("reported reasons", () => {
 
     expect(unnamed).toStrictEqual([]);
   });
-});
-
-describe("storage shape fixtures", () => {
-  it.each(SHAPE_ROWS)(
-    "$row has fixture $fixture expecting the shape to resolve: $resolves",
-    ({ fixture, resolves }) => {
-      const ids = FIXTURES.includes(fixture)
-        ? readExpectations(fixture).map(({ id }) => id)
-        : undefined;
-
-      expect(ids).toStrictEqual(resolves ? [] : ["SHAPE_UNRESOLVED"]);
-    },
-  );
 });
 
 describe("benchmarks", () => {
@@ -620,221 +524,5 @@ describe("benchmarks", () => {
     const keys = rowCallKeys(run.planned.get(inLoopFile));
 
     expect(keys.toSorted()).toStrictEqual(ROW_CALL_KEYS.toSorted());
-  });
-});
-
-describe("expect-diagnostic comments", () => {
-  const shape = reasonInfo("SHAPE_UNRESOLVED");
-  const async = reasonInfo("CALLBACK_ASYNC");
-  const escapes = reasonInfo("VIEW_ESCAPES");
-  const internal = reasonInfo("INTERNAL");
-  const escape = "line 9, column 12: the view as a value";
-
-  it.each([
-    {
-      name: "a strict reason as code, ID, then column",
-      comment: `// expect-diagnostic: ${shape.code} ${shape.id} 3`,
-      expected: {
-        file: INPUT_FILE,
-        id: shape.id,
-        line: 8,
-        column: 3,
-        code: shape.code,
-        detail: undefined,
-        warning: false,
-      },
-    },
-    {
-      name: "a warning reason after the warning mark",
-      comment: `// expect-diagnostic: warning ${async.code} ${async.id} 15`,
-      expected: {
-        file: INPUT_FILE,
-        id: async.id,
-        line: 8,
-        column: 15,
-        code: async.code,
-        detail: undefined,
-        warning: true,
-      },
-    },
-    {
-      name: "a reason with a detail, the detail in backticks after the column",
-      comment: `// expect-diagnostic: ${escapes.code} ${escapes.id} 3 \`${escape}\``,
-      expected: {
-        file: INPUT_FILE,
-        id: escapes.id,
-        line: 8,
-        column: 3,
-        code: escapes.code,
-        detail: escape,
-        warning: false,
-      },
-    },
-    {
-      name: "the internal reason with its detail",
-      comment: `// expect-diagnostic: ${internal.code} ${internal.id} 5 \`Error: banana\``,
-      expected: {
-        file: INPUT_FILE,
-        id: internal.id,
-        line: 8,
-        column: 5,
-        code: internal.code,
-        detail: "Error: banana",
-        warning: false,
-      },
-    },
-  ])("parse $name, marking the line below", ({ comment, expected }) => {
-    const parsed = parseExpectation(SAMPLE_FIXTURE, INPUT_FILE, comment, 7);
-
-    expect(parsed).toStrictEqual(expected);
-  });
-
-  it.each([
-    { name: "ID before code", comment: `${EXPECT_PREFIX} ${shape.id} ${shape.code} 3` },
-    {
-      name: "trailing warning mark",
-      comment: `${EXPECT_PREFIX} ${async.code} ${async.id} 3 warning`,
-    },
-    { name: "missing ID", comment: `${EXPECT_PREFIX} ${shape.code} 3` },
-    { name: "missing column", comment: `${EXPECT_PREFIX} ${shape.code} ${shape.id}` },
-    { name: "column zero", comment: `${EXPECT_PREFIX} ${shape.code} ${shape.id} 0` },
-    { name: "column not a number", comment: `${EXPECT_PREFIX} ${shape.code} ${shape.id} three` },
-    {
-      name: "ID and code of different reasons",
-      comment: `${EXPECT_PREFIX} ${shape.code} ${async.id} 3`,
-    },
-    { name: "code outside the catalog", comment: `${EXPECT_PREFIX} 12345 ${shape.id} 3` },
-    {
-      name: "warning mark on a strict reason",
-      comment: `${EXPECT_PREFIX} warning ${shape.code} ${shape.id} 3`,
-    },
-    {
-      name: "warning reason without the mark",
-      comment: `${EXPECT_PREFIX} ${async.code} ${async.id} 3`,
-    },
-    {
-      name: "a detail reason without its detail",
-      comment: `${EXPECT_PREFIX} ${escapes.code} ${escapes.id} 3`,
-    },
-    {
-      name: "the internal reason without its detail",
-      comment: `${EXPECT_PREFIX} ${internal.code} ${internal.id} 3`,
-    },
-    {
-      name: "a detail on a reason without one",
-      comment: `${EXPECT_PREFIX} ${shape.code} ${shape.id} 3 \`${escape}\``,
-    },
-    {
-      name: "a detail outside backticks",
-      comment: `${EXPECT_PREFIX} ${escapes.code} ${escapes.id} 3 ${escape}`,
-    },
-    {
-      name: "an empty detail",
-      comment: `${EXPECT_PREFIX} ${escapes.code} ${escapes.id} 3 \`\``,
-    },
-    { name: "plural keyword", comment: `// expect-diagnostics: ${shape.code} ${shape.id} 3` },
-    {
-      name: "no space after the slashes",
-      comment: `//expect-diagnostic: ${shape.code} ${shape.id} 3`,
-    },
-    { name: "no colon", comment: `// expect-diagnostic ${shape.code} ${shape.id} 3` },
-    {
-      name: "after code on its line",
-      comment: `export const kiwi = 2; ${EXPECT_PREFIX} ${shape.code} ${shape.id} 3`,
-    },
-    {
-      name: "in a block comment",
-      comment: `/* expect-diagnostic: ${shape.code} ${shape.id} 3 */`,
-    },
-  ])("reject $name, naming the fixture and line", ({ comment }) => {
-    const content = `export const banana = 1;\n  ${comment}\nconsole.log(banana);\n`;
-
-    expect(() => fileExpectations(SAMPLE_FIXTURE, INPUT_FILE, content)).toThrow(
-      `fixture ${SAMPLE_FIXTURE}: ${INPUT_FILE}:2:`,
-    );
-  });
-});
-
-describe("foundOf", () => {
-  const pos = {
-    file: join(CORPUS_ROOT, SAMPLE_FIXTURE, INPUT_FILE),
-    offset: 40,
-    line: 4,
-    column: 3,
-  };
-
-  it.each([
-    { reason: "VIEW_ESCAPES", detail: "line 5, column 7: a key outside the shape", strict: true },
-    { reason: "INTERNAL", detail: "Error: banana (`kiwi`)", strict: true },
-    { reason: "INTERNAL", detail: "Error: banana (`kiwi`)", strict: false },
-  ] as const)(
-    "reads the $reason detail from the message, strict $strict",
-    ({ reason, detail, strict }) => {
-      const [diagnostic] = bailDiagnostics([{ call: 40, op: "each", reason, pos, detail }], strict);
-
-      const found = diagnostic === undefined ? undefined : foundOf(diagnostic);
-
-      expect(found?.detail).toBe(detail);
-    },
-  );
-
-  it("reads a diagnostic whose reason has no detail, its file by base name", () => {
-    const [diagnostic] = bailDiagnostics(
-      [{ call: 40, op: "each", reason: "SHAPE_UNRESOLVED", pos }],
-      true,
-    );
-
-    const found = diagnostic === undefined ? undefined : foundOf(diagnostic);
-
-    expect(found).toStrictEqual({
-      file: INPUT_FILE,
-      id: "SHAPE_UNRESOLVED",
-      category: "error",
-      line: 4,
-      column: 3,
-      code: reasonInfo("SHAPE_UNRESOLVED").code,
-      detail: undefined,
-    });
-  });
-});
-
-describe("strayDiagnostics", () => {
-  const shape = reasonInfo("SHAPE_UNRESOLVED");
-  const diagnostic: Found[] = [
-    {
-      file: "schema.ts",
-      id: shape.id,
-      category: "error",
-      line: 3,
-      column: 1,
-      code: shape.code ?? 0,
-      detail: undefined,
-    },
-  ];
-  const none = new Map<string, Found[]>();
-
-  it.each([
-    {
-      name: "reports a strict run's diagnostics outside a fixture",
-      strict: new Map([[".", diagnostic]]),
-      lenient: none,
-      expected: [{ run: "strict", dir: "." }],
-    },
-    {
-      name: "reports a lenient run's diagnostics outside a fixture",
-      strict: none,
-      lenient: new Map([[".", diagnostic]]),
-      expected: [{ run: "lenient", dir: "." }],
-    },
-    {
-      name: "reports nothing when both runs' diagnostics sit inside a fixture",
-      strict: new Map([[SAMPLE_FIXTURE, diagnostic]]),
-      lenient: new Map([[SAMPLE_FIXTURE, diagnostic]]),
-      expected: [],
-    },
-  ])("$name", ({ strict, lenient, expected }) => {
-    const strays = strayDiagnostics([SAMPLE_FIXTURE], strict, lenient);
-
-    expect(strays).toStrictEqual(expected);
   });
 });

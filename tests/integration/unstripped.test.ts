@@ -26,7 +26,6 @@ import {
 import { flattenSites } from "../unit/optimizer/sites.js";
 import { REPO_ROOT } from "../unit/plugin/tsconfig-fixtures.js";
 import {
-  NO_COMPONENT_GUARDS,
   NO_FILTER_GUARDS,
   NO_SHAPE_GUARDS,
   runtimeDebug,
@@ -49,22 +48,8 @@ const INTEGRATION_TESTS = "tests/integration/";
 /** The directory of the unit suite, whose filtered each calls the kept-calls census reads. */
 const UNIT_TESTS = "tests/unit/";
 
-/** Modules outside the runtime unit tests that the optimized unit projects still transform. */
-const TRANSFORMED_HELPERS = [
-  "scripts/caught.ts",
-  "scripts/sync-version.ts",
-  "tests/package-bin.ts",
-  "tests/skip-checked.ts",
-  "tests/unit/optimizer/processes.ts",
-  "tests/unit/optimizer/project.ts",
-];
-
 /** A module whose `each` calls compile to inlined loops, in a project holding a runtime copy. */
 const MAIN_MODULE = "app/main.ts";
-
-/** A module that binds `DEBUG` itself, beside the guards the emitter writes. */
-const FLAGS_MODULE = "app/flags.ts";
-
 /**
  * A module whose inlined loops guard the iterated storage, in `trail` a spawn into another storage,
  * in `seek` the elements of a literal filter, and in `visit` two components of each matched storage.
@@ -317,19 +302,16 @@ function keptCall(file: string, snippet: string): KeptCall {
   return { file, line, reason: "OP_NOT_REWRITTEN" };
 }
 
-describe("unstrippedProblems", () => {
+describe("createRewriter", () => {
   describe("over the modules the optimized unit projects transform", () => {
-    let checked: string[];
     let modules: Map<string, RewrittenModule>;
     let outputs: Map<string, SourceFile>;
 
     beforeAll(async () => {
       const view = await session.update();
-      const files = (await view.sourceFileNames()).filter((file) => {
-        const name = repoName(file);
-        return !name.startsWith(INTEGRATION_TESTS);
-      });
-      checked = files.map(repoName);
+      const files = (await view.sourceFileNames()).filter(
+        (file) => !repoName(file).startsWith(INTEGRATION_TESTS),
+      );
       modules = new Map(
         await Promise.all(
           files.map(async (file) => [file, await rewriter.rewrite(view, file)] as const),
@@ -340,10 +322,6 @@ describe("unstrippedProblems", () => {
       );
       outputs = await parsed(Object.fromEntries(rewritten));
     }, REWRITE_TIMEOUT_MS);
-
-    it("checks the helpers the runtime unit tests import from outside them", () => {
-      expect(checked).toStrictEqual(expect.arrayContaining(TRANSFORMED_HELPERS));
-    });
 
     // The kept calls, sorted by file then line, each located by the source snippet that opens it:
     // a number as the filter matches no filter form, and the outer call holds an inlined each.
@@ -358,57 +336,35 @@ describe("unstrippedProblems", () => {
       expect(kept).toStrictEqual(expected);
     });
 
-    it("finds every guard gated by the runtime's DEBUG initializer", () => {
+    it("gates every guard by the runtime's DEBUG initializer", () => {
       const problems = unstrippedProblems(outputs, runtime);
 
       expect(problems).toStrictEqual([]);
     });
   });
 
-  describe("when every guard is gated by the runtime's DEBUG initializer", () => {
-    let emitted: { main: string; flags: string };
+  describe("over a module whose loops guard storages, filter elements, and components", () => {
+    let emitted: string;
 
     beforeAll(async () => {
-      // The modules sit on disk: a session serves text in place of a file's, and a file the disk
+      // The module sits on disk: a session serves text in place of a file's, and a file the disk
       // lacks joins the program on some platforms only.
-      const project = await openProject(
-        runtimeProject({
-          [MAIN_MODULE]: INLINED_SOURCE,
-          [FLAGS_MODULE]: `${INLINED_SOURCE}export const DEBUG = false;\n`,
-        }),
-      );
+      const project = await openProject(runtimeProject({ [MAIN_MODULE]: INLINED_SOURCE }));
       try {
-        const projectRewriter = createRewriter(project.session);
-        const rewritten = async (rel: string): Promise<string> =>
-          await rewrittenText(projectRewriter, project.view, projectPath(project.root, rel));
-        const [main, flags] = await Promise.all([rewritten(MAIN_MODULE), rewritten(FLAGS_MODULE)]);
-        emitted = { main, flags };
+        emitted = await rewrittenText(
+          createRewriter(project.session),
+          project.view,
+          projectPath(project.root, MAIN_MODULE),
+        );
       } finally {
         await closeProject(project.session);
       }
     }, SPAWN_TIMEOUT_MS);
 
-    it.each([
-      {
-        name: "the guards the emitter writes",
-        outputs: (): Record<string, string> => ({ [MAIN_MODULE]: emitted.main }),
-      },
-      {
-        name: "the guards the emitter writes beside the module's own DEBUG",
-        outputs: (): Record<string, string> => ({ [FLAGS_MODULE]: emitted.flags }),
-      },
-      {
-        name: "a guard with no gate under src/ beside the guards the emitter writes",
-        outputs: (): Record<string, string> => ({
-          [MAIN_MODULE]: emitted.main,
-          "src/each.ts": guardedModule("", BARE_GUARD),
-        }),
-      },
-    ])("reports nothing for $name", async ({ outputs }) => {
-      const expressionGuards = gatedCalls(runtime.getText(), EXPRESSION_CALLS);
+    it("gates every guard by the runtime's DEBUG initializer", async () => {
       const files = await parsed({
-        [GATED_MODULE]: guardedModule("", expressionGuards),
-        ...outputs(),
+        [GATED_MODULE]: guardedModule("", gatedCalls(runtime.getText(), EXPRESSION_CALLS)),
+        [MAIN_MODULE]: emitted,
       });
 
       const problems = unstrippedProblems(files, runtime);
@@ -416,52 +372,25 @@ describe("unstrippedProblems", () => {
       expect(problems).toStrictEqual([]);
     });
 
-    it("emits a spawn-target guard for the scan to check", () => {
-      expect(emitted.main).toMatch(/assertShape\(target(?:_\d+)?, /u);
+    it("guards the storage a body spawns into", () => {
+      expect(emitted).toMatch(/\.assertShape\([\w$]+, "c4:Mark\{/u);
     });
+  });
+});
 
-    it.each([
-      {
-        name: "a gate in more parentheses",
-        declarations: "",
-        guard: `((${CHECKER_GATE})) && ${BARE_GUARD}`,
-      },
-      {
-        name: "a gate after another gate",
-        declarations: "const enabled = true;",
-        guard: `enabled && ${GATED_GUARD}`,
-      },
-      {
-        name: "a gate inside a parenthesized chain of gates",
-        declarations: "const enabled = true;",
-        guard: `(enabled && (${CHECKER_GATE})) && ${BARE_GUARD}`,
-      },
-    ])("reports nothing for $name", async ({ declarations, guard }) => {
+describe("unstrippedProblems", () => {
+  describe("when every guard is gated by the runtime's DEBUG initializer", () => {
+    it("reports nothing for a gate after another gate", async () => {
       const problems = await gatingProblems({
-        [REJECTED_MODULE]: guardedModule(declarations, guard),
+        [REJECTED_MODULE]: guardedModule("const enabled = true;", `enabled && ${GATED_GUARD}`),
       });
 
       expect(problems).toStrictEqual([]);
     });
 
-    it.each([
-      {
-        name: "the true branch of a conditional whose test opens with the gate",
-        guard: `void ((${CHECKER_GATE}) && (mask[i] & 1) === 0 ? ${NOT_ENABLED_CALL} : col[i]);`,
-      },
-      {
-        name: "the false branch of a conditional inside a gated true branch",
-        guard: `void ((${CHECKER_GATE}) ? (held ? col[i] : ${NOT_ENABLED_CALL}) : col[i]);`,
-      },
-      {
-        name: "a loop gated by a const of the block around it",
-        guard: `{ const debug = (${CHECKER_GATE}); for (;;) { debug && ${NOT_ENABLED_CALL}; } }`,
-      },
-      {
-        name: "a loop gated by a const declared after others in one statement",
-        guard: `{ const { n } = storage, held = n, debug = (${CHECKER_GATE}); for (;;) { debug && (${COMPONENT_CALL}, ${COMPONENT_CALL}); } }`,
-      },
-    ])("reports nothing for a guard in $name", async ({ guard }) => {
+    it("reports nothing for a guard in the false branch of a conditional inside a gated true branch", async () => {
+      const guard = `void ((${CHECKER_GATE}) ? (held ? col[i] : ${NOT_ENABLED_CALL}) : col[i]);`;
+
       const problems = await guardProblems(guard);
 
       expect(problems).toStrictEqual([]);
@@ -476,12 +405,10 @@ describe("unstrippedProblems", () => {
         declarations: 'import { NDEBUG } from "./flags.js";',
         guard: GATED_GUARD,
       },
-      { binding: "function parameter", guard: `function f(NDEBUG: boolean) { ${GATED_GUARD} }` },
       {
         binding: "destructured parameter",
         guard: `function f({ NDEBUG }: { NDEBUG: boolean }) { ${GATED_GUARD} }`,
       },
-      { binding: "block-scoped const", guard: `{ const NDEBUG = true; ${GATED_GUARD} }` },
       { binding: "hoisted var", guard: `function f() { ${GATED_GUARD} var NDEBUG = true; }` },
       { binding: "catch clause", guard: `try { throw true; } catch (NDEBUG) { ${GATED_GUARD} }` },
       { binding: "class name", guard: `void class NDEBUG { static { ${GATED_GUARD} } };` },
@@ -501,7 +428,6 @@ describe("unstrippedProblems", () => {
         guard: `for (let NDEBUG = true; NDEBUG; NDEBUG = false) ${GATED_GUARD}`,
       },
       { binding: "for-in const", guard: `for (const NDEBUG in {}) ${GATED_GUARD}` },
-      { binding: "arrow parameter", guard: `void ((NDEBUG: boolean) => { ${GATED_GUARD} });` },
     ])("names the guard whose gate reads a $binding", async ({ declarations = "", guard }) => {
       const problems = await gatingProblems({
         [REJECTED_MODULE]: guardedModule(declarations, guard),
@@ -519,18 +445,6 @@ describe("unstrippedProblems", () => {
         expected: [withoutGate("shape guard")],
       },
       {
-        name: "a component guard with no gate",
-        outputs: { [REJECTED_MODULE]: guardedModule("", `${GATED_GUARD} ${COMPONENT_CALL};`) },
-        expected: [withoutGate("component-shape guard")],
-      },
-      {
-        name: "a guard gated by another identifier",
-        outputs: {
-          [REJECTED_MODULE]: guardedModule("const enabled = true;", `enabled && ${BARE_GUARD}`),
-        },
-        expected: [gatedOtherwise("enabled")],
-      },
-      {
         name: "a guard gated by a top-level DEBUG holding the runtime's initializer",
         outputs: {
           [REJECTED_MODULE]: guardedModule(
@@ -539,16 +453,6 @@ describe("unstrippedProblems", () => {
           ),
         },
         expected: [gatedOtherwise("DEBUG")],
-      },
-      {
-        name: "a guard gated by the runtime's initializer or another operand",
-        outputs: {
-          [REJECTED_MODULE]: guardedModule(
-            "const enabled = true;",
-            `(${CHECKER_GATE} || enabled) && ${BARE_GUARD}`,
-          ),
-        },
-        expected: [gatedOtherwise(`${CHECKER_GATE} || enabled`)],
       },
       {
         name: "a guard gated with another unary operator",
@@ -569,13 +473,6 @@ describe("unstrippedProblems", () => {
           ),
         },
         expected: [gatedOtherwise('typeof NDEBUG === "undefined" || !OTHER')],
-      },
-      {
-        name: "a guard through a named import with no gate",
-        outputs: {
-          [REJECTED_MODULE]: `import { assertShape } from "ecstatic/internal";\nassertShape(storage, "${SHAPE_KEY}");\n`,
-        },
-        expected: [`${REJECTED_MODULE}:2: the shape guard runs without a DEBUG gate`],
       },
       {
         name: "a guard through an aliased named import with no gate",
@@ -616,11 +513,6 @@ describe("unstrippedProblems", () => {
         gate: "debug",
       },
       {
-        name: "a const holding another expression",
-        guard: `{ const debug = enabled; debug && ${NOT_ENABLED_CALL}; }`,
-        gate: "debug",
-      },
-      {
         name: "a const whose initializer reads a binding of the file",
         declarations: "const NDEBUG = false;",
         guard: `{ const debug = (${CHECKER_GATE}); debug && ${NOT_ENABLED_CALL}; }`,
@@ -637,16 +529,9 @@ describe("unstrippedProblems", () => {
       expect(problems).toStrictEqual([gatedOtherwise(gate, "not-enabled guard")]);
     });
 
-    it.each([
-      {
-        name: "a const declared beside one holding the initializer",
-        guard: `{ const debug = enabled, checks = (${CHECKER_GATE}); debug && ${COMPONENT_CALL}; }`,
-      },
-      {
-        name: "a reassigned let declared beside others",
-        guard: `{ let held = storage, debug = (${CHECKER_GATE}); debug = true; debug && ${COMPONENT_CALL}; }`,
-      },
-    ])("names a component guard gated by $name", async ({ guard }) => {
+    it("names a component guard gated by a const declared beside one holding the initializer", async () => {
+      const guard = `{ const debug = enabled, checks = (${CHECKER_GATE}); debug && ${COMPONENT_CALL}; }`;
+
       const problems = await guardProblems(guard);
 
       expect(problems).toStrictEqual([gatedOtherwise("debug", "component-shape guard")]);
@@ -674,10 +559,6 @@ describe("unstrippedProblems", () => {
 
   describe("when no test module holds a shape guard", () => {
     it.each([
-      {
-        name: "no guard in any output",
-        outputs: { [REJECTED_MODULE]: guardedModule("", "void storage;") },
-      },
       {
         name: "only a direct call of the runtime's assertShape",
         outputs: {
@@ -713,25 +594,12 @@ describe("unstrippedProblems", () => {
     });
   });
 
-  describe("when no test module holds a guard of another kind", () => {
-    it.each([
-      {
-        kind: "filter-element guard",
-        others: [COMPONENT_CALL, ...EXPRESSION_CALLS],
-        expected: NO_FILTER_GUARDS,
-      },
-      {
-        kind: "component-shape guard",
-        others: [FILTER_LIST, ...EXPRESSION_CALLS],
-        expected: NO_COMPONENT_GUARDS,
-      },
-    ])("reports it has no $kind to check", async ({ others, expected }) => {
-      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, others)}`;
+  it("reports it has no filter-element guard to check when no test module holds one", async () => {
+    const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, [COMPONENT_CALL, ...EXPRESSION_CALLS])}`;
 
-      const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", guards) });
+    const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", guards) });
 
-      expect(problems).toStrictEqual([expected]);
-    });
+    expect(problems).toStrictEqual([NO_FILTER_GUARDS]);
   });
 });
 

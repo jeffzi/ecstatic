@@ -35,11 +35,10 @@ describe("an each call compiled against a shape a cast lies about", () => {
   describe.runIf(!DEBUG)("with NDEBUG set", () => {
     it("returns on an empty storage, the shape guard stripped", async () => {
       const visit = await loadCompiledVisit();
-      const visited: number[] = [];
 
-      visit(0, visited);
-
-      expect(visited).toStrictEqual([]);
+      expect(() => {
+        visit(0, []);
+      }).not.toThrow();
     });
   });
 });

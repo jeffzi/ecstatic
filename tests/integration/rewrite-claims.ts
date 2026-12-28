@@ -4,10 +4,10 @@
  */
 
 import { RULES, type Rule } from "../../src/plugin/optimizer/emit/catalog.js";
-import { fixturePath, readFixtureFiles } from "./fixture-corpus.js";
+import { readFixtureFiles } from "./fixture-corpus.js";
 
 /** Starts a rewrite claim: a comment saying the fixture's rewrite applies the rule it names. */
-export const CLAIM_PREFIX = "// rewrite-applies:";
+const CLAIM_PREFIX = "// rewrite-applies:";
 
 /**
  * A line that mentions a rewrite claim anywhere, near misses included, so a misspelled one, or one
@@ -39,7 +39,7 @@ function isRule(name: string): name is Rule {
 }
 
 /** Every rule the rewrite claims in `content`, the text of `file` in `fixture`, name, in line order. */
-export function claimsIn(fixture: string, file: string, content: string): Claim[] {
+function claimsIn(fixture: string, file: string, content: string): Claim[] {
   return content.split("\n").flatMap((text, i) => {
     const comment = text.trim();
     if (!CLAIM_MARKER.test(comment)) return [];
@@ -55,9 +55,9 @@ export function claimsIn(fixture: string, file: string, content: string): Claim[
   });
 }
 
-/** Every rule the rewrite claims in the `.ts` files of `fixture`, held in `dir`, name, in file then line order. */
-export function readClaims(fixture: string, dir = fixturePath(fixture, "")): Claim[] {
-  return readFixtureFiles(fixture, dir, claimsIn);
+/** Every rule the rewrite claims in the `.ts` files of `fixture` name, in file then line order. */
+export function readClaims(fixture: string): Claim[] {
+  return readFixtureFiles(fixture, claimsIn);
 }
 
 /**

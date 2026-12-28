@@ -17,10 +17,8 @@ const RUNTIME_SOURCES: ReadonlyMap<string, string> = new Map([
 /**
  * A Vite plugin that makes `expected.ts.golden` files importable as TypeScript modules.
  *
- * Vite's `tsconfigPaths` and its `.js` → `.ts` rewrite both skip importers that are not
- * TypeScript files, so a golden's imports are resolved here: `ecstatic` and `ecstatic/internal`
- * map to the sources, and every other import resolves as it would from the `.ts` file the golden
- * is named after.
+ * Vite's `tsconfigPaths` skips importers that are not TypeScript files, so a golden's imports of
+ * `ecstatic` and `ecstatic/internal` map to the sources here. Vite resolves every other import.
  *
  * @returns The plugin, for a Vitest project's `plugins`.
  */
@@ -32,8 +30,7 @@ export function goldenLoader(): Plugin {
       if (importer?.endsWith(GOLDEN_SUFFIX) !== true) {
         return null;
       }
-      const namesake = importer.slice(0, -GOLDEN_SUFFIX.length);
-      return RUNTIME_SOURCES.get(source) ?? this.resolve(source, namesake, { skipSelf: true });
+      return RUNTIME_SOURCES.get(source) ?? null;
     },
     async load(id) {
       if (!id.endsWith(GOLDEN_SUFFIX)) {

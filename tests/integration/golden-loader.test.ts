@@ -20,12 +20,6 @@ function resolveFrom(source: string, importer: string): unknown {
   return hook("resolveId")(source, importer, { isEntry: false, attributes: {} });
 }
 
-/** Runs the loader's `resolveId` hook with `context` as the plugin context Vite would pass. */
-function resolveWithContext(context: object, source: string, importer: string): unknown {
-  const resolveId = boundMember(goldenLoader(), "resolveId", context);
-  return resolveId(source, importer, { isEntry: false, attributes: {} });
-}
-
 /** Runs the loader's `load` hook for the module `id`. */
 async function loadModule(id: string): Promise<unknown> {
   return await hook("load")(id);
@@ -42,26 +36,6 @@ describe("goldenLoader", () => {
       const resolved = resolveFrom(source, importer);
 
       expect(resolved).toBe(expected);
-    });
-  });
-
-  describe("when a golden imports any other module", () => {
-    it("resolves it as Vite would from the golden's namesake .ts", () => {
-      const calls: unknown[][] = [];
-      const context = {
-        resolve: (...args: unknown[]) => {
-          calls.push(args);
-          return "resolved";
-        },
-      };
-      const importer = join(createProject({}), GOLDEN_FILE);
-
-      const resolved = resolveWithContext(context, "../../schema.js", importer);
-
-      expect(resolved).toBe("resolved");
-      expect(calls).toStrictEqual([
-        ["../../schema.js", importer.slice(0, -".golden".length), { skipSelf: true }],
-      ]);
     });
   });
 
