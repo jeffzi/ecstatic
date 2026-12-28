@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -11,11 +10,6 @@ const HEADLESS_SHELL = "chromium-headless-shell";
 /** Whether a runtime's cases must run: the runtime is installed, or `ci` is set to anything but empty, `false`, or `0`. */
 export function requiresRuntime(installed: boolean, ci: string | undefined): boolean {
   return installed || (ci !== undefined && !NOT_CI.has(ci.toLowerCase()));
-}
-
-/** Whether this machine must run the real-Bun cases: `bun --version` succeeds, or the `CI` environment variable marks a CI runner. */
-export function realBunRequired(): boolean {
-  return requiresRuntime(spawnSync("bun", ["--version"]).status === 0, process.env["CI"]);
 }
 
 /** The `key` property of `value`, or undefined when `value` is not an object. */

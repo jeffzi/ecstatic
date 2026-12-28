@@ -1,7 +1,7 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Component, createWorld, type Storage, type World } from "ecstatic";
+import type { Component, Storage } from "ecstatic";
 
 import {
   bgArch,
@@ -31,17 +31,7 @@ export const FRAME_ARCHETYPES = [
   soa10Arch,
 ] as const;
 
-/** The context a bare-world benchmark builds: a world and nothing else. */
-export interface BareWorldCtx {
-  world: World;
-}
-
-/** A bare-world benchmark's context, holding a fresh empty world. */
-export function buildBareWorld(): BareWorldCtx {
-  return { world: createWorld() };
-}
-
-/** The column of `component`'s `field` in `storage`; throws when the storage has none. */
+/** The column of `component`'s `field` in `storage`. */
 function fieldColumn(storage: Storage, component: Component, field: string): SoAColumns[string] {
   const column = storage.columns.get(component)?.[field];
   if (column === undefined) {
@@ -141,20 +131,23 @@ export function run(): void {
 `;
 }
 
-/** A source a compile refuses, the compiles that refuse it, and a diagnostic the failed compile reports. */
+/** A source a compile refuses, the compile that refuses it, and what the failure's message holds. */
 export interface CompileFailure {
   label: string;
   source: string;
-  modes: readonly ("plain" | "optimized")[];
+  mode: "plain" | "optimized";
   diagnostic: string;
 }
 
-/** One source per way a compile fails: a TypeScript error, in both compiles, and a diagnostic only the optimized compile's strict mode makes an error. */
+/** A callback the optimized compile rewrites into a row loop. */
+export const MOVE = "(e) => { e.Position.x += 1; }";
+
+/** One source per way a compile fails: a TypeScript error, a diagnostic the optimized compile's strict mode makes an error, and an each call the optimizer never reports. */
 export const COMPILE_FAILURES: readonly CompileFailure[] = [
   {
     label: "a TypeScript error",
-    source: `${moverSource("(e) => { e.Position.x += 1; }")}\nexport const label: string = 5;\n`,
-    modes: ["plain", "optimized"],
+    source: `${moverSource(MOVE)}\nexport const label: string = 5;\n`,
+    mode: "plain",
     diagnostic: "TS2322",
   },
   {
@@ -162,13 +155,16 @@ export const COMPILE_FAILURES: readonly CompileFailure[] = [
     source: moverSource(`function* (e) {
     e.Position.x += 1;
   }`),
-    modes: ["optimized"],
+    mode: "optimized",
     diagnostic: "the callback is a generator function",
   },
+  {
+    label: "an each call the optimizer leaves alone by design",
+    source: moverSource(MOVE).replace("each(movers,", "each([movers],"),
+    mode: "optimized",
+    diagnostic: "main.ts:11:3: ",
+  },
 ];
-
-/** What the compile entry reads beside `benchmarks/`: its imports, the runtime sources the benchmark tsconfig maps, and the tsconfig it extends. */
-const ENTRY_TREE = ["benchmarks", "scripts", "src", "package.json", "tsconfig.json"];
 
 const benchmarkProjects: string[] = [];
 
@@ -201,28 +197,7 @@ export function benchmarkConfigProject(source: string): string {
   return join(dir, "tsconfig.json");
 }
 
-/**
- * Copies the benchmark sources and what the compile entry reads beside them, adding `source` as one
- * more benchmark source, so a run of the copied entry compiles it with the rest.
- *
- * The copy links the repository's `dist/`, which its `import "ecstatic"` resolves to as the
- * repository's own compiled suites do.
- *
- * @param source - Contents of the added source, `benchmarks/added.ts` in the copy.
- * @returns The copy's `scripts/compile-bench.ts`; `removeBenchmarkProjects` deletes the copy.
- * @throws Error when the copy cannot be written.
- */
-export function benchmarkTreeWith(source: string): string {
-  const dir = benchmarkProjectDir();
-  for (const entry of ENTRY_TREE) {
-    cpSync(join(REPO_ROOT, entry), join(dir, entry), { recursive: true });
-  }
-  symlinkSync(join(REPO_ROOT, "dist"), join(dir, "dist"), "junction");
-  writeFixture(join(dir, "benchmarks", "added.ts"), source);
-  return join(dir, "scripts", "compile-bench.ts");
-}
-
-/** Removes every project `benchmarkConfigProject` and `benchmarkTreeWith` made. */
+/** Removes every project `benchmarkConfigProject` made. */
 export function removeBenchmarkProjects(): void {
   for (const dir of benchmarkProjects.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
