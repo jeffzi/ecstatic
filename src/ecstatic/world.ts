@@ -138,13 +138,6 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
   /** Registered bitmask matchers, deduped by (all, any, none) triple */
   matchers: Matcher[];
 
-  /**
-   * Flat parallel view over `matchers[]`: `matcherMatched[i]` is always the
-   * same object as `matchers[i].matched` (both rebuilt together on growth,
-   * mirroring the flatColumns pattern).
-   */
-  matcherMatched: Uint8Array[];
-
   /** Map of component → SoA columns for that component */
   columns: Map<ComponentDescriptor, SoAColumns>;
 
@@ -164,6 +157,11 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
 
   /** Ref-marked columns whose freed slots are cleared on despawn (GC release) */
   despawnClear: Array<unknown>[];
+
+  /**
+   * True when `despawnClear` holds a column. Single despawn tests it on every
+   * call: looping over an empty `despawnClear` instead is measurably slower.
+   */
   hasDespawnClear: boolean;
 
   /**
@@ -189,7 +187,6 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
   readonly componentByName: Map<string, ComponentDescriptor>;
   readonly componentLookup: Set<ComponentDescriptor>;
   readonly optionalBitLookup: Map<ComponentDescriptor, number>;
-  readonly optionalNotBitLookup: Map<ComponentDescriptor, number>;
 
   /** Named SoA aliases (e.g., storage.Position.x accesses the Position component's x column) */
   [componentName: string]: unknown;
@@ -500,7 +497,7 @@ function buildColumns(arch: ArchetypeDescriptor): {
  *   component name, so this write cannot replace the storage's prototype through `__proto__`
  *   or shadow an inherited method.
  * - **Filter resolution inputs are fixed.** `componentByName`, `componentLookup`,
- *   `optionalBitLookup`, and `optionalNotBitLookup` are set here and never change, so a filter
+ *   and `optionalBitLookup` are set here and never change, so a filter
  *   resolves the same way for the storage's whole life.
  * - **Presence by name.** Generated code that learns a storage only at runtime reads a component's
  *   presence in it from its name. `componentByName` gives the descriptor the storage holds, or
@@ -530,7 +527,6 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
     n: 0,
     mask: new Uint32Array(INITIAL_ARCH_CAPACITY),
     matchers: [],
-    matcherMatched: [],
     columns,
     flatColumns,
     fieldColumns: collectFieldColumns(columns),
@@ -538,9 +534,7 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
     sparse: state.sparse,
     despawnClear,
     hasDespawnClear: despawnClear.length > 0,
-    // Optional relations need the default fill for sentinel target-column init
-    // even when they carry no data fields.
-    hasOptionalData: arch.optionals.some((comp) => columns.has(comp)),
+    hasOptionalData: arch.optionals.some((comp) => comp.__ecstatic_fields.length > 0),
     relationTargetColumns,
     relationDescriptors,
     relationOptionalBits,
@@ -548,7 +542,6 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
     componentByName: arch.componentByName,
     componentLookup: arch.componentLookup,
     optionalBitLookup: arch.optionalBitLookup,
-    optionalNotBitLookup: arch.optionalNotBitLookup,
   } as Storage;
 
   for (const [comp, soa] of columns) {

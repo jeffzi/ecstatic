@@ -213,18 +213,6 @@ function querySourcesUnfiltered(bucket: SourceBucket, callback: (view: EachView)
   }
 }
 
-/**
- * A matcher with no active masks matches every row, so the per-row flag test can be skipped.
- *
- * @param matcher - Matcher resolved for the current storage (never `false`; callers check that
- *   first).
- * @returns `true` when all three masks are 0 — the shape `resolveFilter` returns as
- *   `TRIVIAL_MATCHER` when required components alone satisfy every constraint.
- */
-function isTrivialMatcher(matcher: Matcher): boolean {
-  return matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0;
-}
-
 function querySourcesFilteredSole(
   bucket: SourceBucket,
   sole: Storage,
@@ -235,7 +223,7 @@ function querySourcesFilteredSole(
   if (matcher === false) {
     return;
   }
-  const skipMatchCheck = isTrivialMatcher(matcher);
+  const skipMatchCheck = matcher.filterMask === 0;
   const entries = bucket.entries();
   // The single-storage flag was read before the walk, so a source from
   // another archetype can still join the bucket mid-callback (inserting it
@@ -274,17 +262,11 @@ function querySourcesFilteredSole(
   }
 }
 
-/**
- * Per-storage state for the multi-storage filtered walk. Three explicit
- * outcomes needed per storage: skip the storage entirely, skip the per-row
- * check, or test the matcher's matched flags.
- */
+/** The storage a multi-storage filtered walk is in, refreshed when the entry's storage changes. */
 interface MultiStorageState {
-  skipStorage: boolean;
-  skipMatchCheck: boolean;
   /**
-   * The current storage's matcher — its `matched` array is read through it
-   * per row because growth inside the callback replaces the array.
+   * The storage's matcher, or `undefined` when no row of the storage can match. Its `matched` array
+   * is read through it per row because growth inside the callback replaces the array.
    */
   matcher: Matcher | undefined;
   /** The storage whose pooled view is currently checked out, if any. */
@@ -292,26 +274,12 @@ interface MultiStorageState {
   bound: BoundView | undefined;
 }
 
-interface ReadyState {
-  matcher: Matcher;
-  bound: BoundView;
-}
-
-function assertStorageReady(
-  state: MultiStorageState,
-): asserts state is MultiStorageState & ReadyState {
-  /* istanbul ignore next */
-  if (state.matcher === undefined || state.bound === undefined) {
-    throw new Error("invariant: enterStorage must set matcher and bound before row access");
-  }
-}
-
 /**
  * Re-resolve the matcher and swap the checked-out view for a new storage.
  *
- * @param state - Walk state mutated in place: `skipStorage` is set when the storage can never
- *   match (and nothing else changes), otherwise `skipMatchCheck`, `matcher`, `acquired`, and
- *   `bound` are refreshed and the previously acquired view is released.
+ * @param state - Walk state mutated in place: `matcher` is cleared when the storage can never match
+ *   (and nothing else changes), otherwise `matcher`, `acquired`, and `bound` are refreshed and the
+ *   previously acquired view is released.
  * @param storage - The storage the next bucket entries belong to.
  * @param filter - Component-array shorthand or `{all?, any?, none?}` descriptor resolved against
  *   `storage`.
@@ -323,11 +291,9 @@ function enterStorage(
 ): void {
   const matcher = resolveFilter(storage, filter);
   if (matcher === false) {
-    state.skipStorage = true;
+    state.matcher = undefined;
     return;
   }
-  state.skipStorage = false;
-  state.skipMatchCheck = isTrivialMatcher(matcher);
   state.matcher = matcher;
   releaseIfAcquired(state.acquired);
   state.acquired = storage;
@@ -363,8 +329,6 @@ function querySourcesFilteredMulti(
   let pendingEntry = pending;
   let lastStorage: Storage | undefined;
   const state: MultiStorageState = {
-    skipStorage: false,
-    skipMatchCheck: false,
     matcher: undefined,
     acquired: undefined,
     bound: undefined,
@@ -379,16 +343,18 @@ function querySourcesFilteredMulti(
         lastStorage = storage;
         enterStorage(state, storage, filter);
       }
-      if (state.skipStorage) {
+      const { matcher, bound } = state;
+      if (matcher === undefined) {
         continue;
       }
       const di = storage.sparse[sourceIndex];
       /* istanbul ignore next */
       if (di === undefined) throw new Error("invariant: source missing from sparse array");
-      assertStorageReady(state);
-      if (state.skipMatchCheck || state.matcher.matched[di] !== 0) {
-        state.bound.bind(di);
-        callback(state.bound.view);
+      /* istanbul ignore next */
+      if (bound === undefined) throw new Error("invariant: bound view unset after acquire");
+      if (matcher.filterMask === 0 || matcher.matched[di] !== 0) {
+        bound.bind(di);
+        callback(bound.view);
       }
     }
   } finally {

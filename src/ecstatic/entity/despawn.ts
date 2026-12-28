@@ -82,7 +82,7 @@ function relationTargetCleanup(world: WorldState, index: number): void {
  * index from the reverse map. Indices above the `world.maxTargetIndex`
  * watermark were never targeted and are skipped without a map lookup.
  *
- * @param world - World whose reverse map is pruned; returns immediately when it has no relations.
+ * @param world - World whose reverse map is pruned; nothing is read when it has no relations.
  * @param count - Number of dying entities, i.e. the range `[0, count)` passed to `getIndex`.
  * @param getIndex - Resolves the k-th dying entity's entity index; called once per entity per
  *   relation, so it must be cheap and side-effect free.
@@ -92,7 +92,6 @@ function bulkTargetCleanup(
   count: number,
   getIndex: (k: number) => number,
 ): void {
-  if (world.relations.length === 0) return;
   const maxTarget = world.maxTargetIndex;
   for (const rel of world.relations) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- rel registered in reverseMap at world init
@@ -234,7 +233,7 @@ function fillFreedSlots(
       }
       // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
       storage.mask[di] = storage.mask[last]!;
-      for (const matched of storage.matcherMatched) {
+      for (const { matched } of storage.matchers) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
         matched[di] = matched[last]!;
       }
@@ -253,11 +252,9 @@ function fillFreedSlots(
  * @param compactedN - Row count after despawning (start of the cleared range).
  */
 function clearFreedTail(storage: Storage, oldN: number, compactedN: number): void {
-  if (storage.hasDespawnClear) {
-    for (const col of storage.despawnClear) {
-      for (let i = compactedN; i < oldN; i++) {
-        col[i] = undefined;
-      }
+  for (const col of storage.despawnClear) {
+    for (let i = compactedN; i < oldN; i++) {
+      col[i] = undefined;
     }
   }
 }
@@ -293,7 +290,7 @@ export function despawn(storageOrWorld: Storage | WorldState, id: EntityId): voi
   const storage = isStorage(storageOrWorld) ? storageOrWorld : storageOrWorld.entityArch[index];
 
   if (storage === undefined) {
-    // Unreachable after the generation check (a matching slot is occupied); narrows the type.
+    // An enclosing despawnMany still reading its ids has marked this entity and will free it.
     return;
   }
 
@@ -304,15 +301,8 @@ export function despawn(storageOrWorld: Storage | WorldState, id: EntityId): voi
   despawnEntity(storage, index);
 }
 
-function isStorage(obj: unknown): obj is Storage {
-  return (
-    obj !== null &&
-    typeof obj === "object" &&
-    "n" in obj &&
-    "sparse" in obj &&
-    "entities" in obj &&
-    "world" in obj
-  );
+function isStorage(storageOrWorld: Storage | WorldState): storageOrWorld is Storage {
+  return "world" in storageOrWorld;
 }
 
 /**
@@ -551,11 +541,9 @@ function despawnEntity(storage: Storage, index: number): void {
 
     // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
     storage.mask[row] = storage.mask[last]!;
-    if (storage.matchers.length !== 0) {
-      for (const matched of storage.matcherMatched) {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
-        matched[row] = matched[last]!;
-      }
+    for (const { matched } of storage.matchers) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
+      matched[row] = matched[last]!;
     }
 
     // oxlint-disable-next-line typescript/no-non-null-assertion -- last < storage.n; row was swapped from last

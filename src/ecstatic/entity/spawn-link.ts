@@ -254,22 +254,18 @@ function assertRelationTarget(
 
 /**
  * Write the relation targets {@link readBirthTargets} held for this spawn into
- * a run of freshly spawned rows, birth-link the optional relations, and
- * release the frame. The relations' data fields are written with the spawn's
+ * a run of freshly spawned rows, record the reverse-map entry of every linked
+ * one, and release the frame. The relations' data fields are written with the spawn's
  * other held values, not here.
  *
- * Writes every required relation's target column (0 under NDEBUG when no
- * target was given), and every linked optional relation's target column and
- * reverse-map entries. Targets were validated when they were read, so this
- * write path never throws — see {@link readBirthTargets} before adding a check
- * here. A held 0 on an optional relation (unlinked, or under NDEBUG an
- * unvalidated 0 target) writes no target, leaving the sentinel
- * `writeOptionalDefaults` put in place. Runs no user code: every value it
- * writes was read before allocation.
+ * A held 0 (an unlinked optional relation, or under NDEBUG a target that was
+ * never validated) is written to the target column and records no entry.
+ * Targets were validated when they were read, so this write path never throws
+ * — see {@link readBirthTargets} before adding a check here. Runs no user
+ * code: every value it writes was read before allocation.
  *
  * @param storage - Storage the rows were spawned into; every row in the run
- *   must already hold its entity id, and `writeOptionalDefaults` must already
- *   have run so it does not overwrite the values written here.
+ *   must already hold its entity id.
  * @param denseStart - Dense index of the first new row.
  * @param count - Number of consecutive new rows from `denseStart`.
  * @returns The OR of the presence bits of the optional relations the
@@ -285,15 +281,14 @@ export function writeBirthRelations(storage: Storage, denseStart: number, count:
     const target = birthTargets[base + ri]!;
     // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relationDescriptors.length
     const rel = storage.relationDescriptors[ri]!;
-    const optional = storage.relationOptionalBits[ri] !== 0;
-    if (!optional || target !== 0) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relationTargetColumns.length
-      const targetCol = storage.relationTargetColumns[ri]!;
-      for (let di = denseStart; di < denseEnd; di++) {
-        targetCol[di] = target;
-      }
+    // Written even when 0, the unlinked sentinel: a recycled row holds the previous occupant's
+    // target, which despawn would read. No live id is 0.
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relationTargetColumns.length
+    const targetCol = storage.relationTargetColumns[ri]!;
+    for (let di = denseStart; di < denseEnd; di++) {
+      targetCol[di] = target;
     }
-    if (optional && target !== 0) {
+    if (target !== 0) {
       const targetIdx = entityIndex(target);
       for (let di = denseStart; di < denseEnd; di++) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a freshly spawned dense index
@@ -303,71 +298,4 @@ export function writeBirthRelations(storage: Storage, denseStart: number, count:
   }
   // oxlint-disable-next-line typescript/no-non-null-assertion -- readBirthTargets wrote the frame's presence slot
   return birthTargets[base + relN]!;
-}
-
-/**
- * Record reverse-map entries for the required relations of a run of freshly
- * spawned rows, reading targets from the already-initialized target columns.
- *
- * Target presence (0 = not provided) and liveness are validated by
- * `readBirthTargets` before the row exists — a stale target would seed a
- * reverse entry that aliases onto a reused slot. Under NDEBUG both checks are
- * absent: the entity spawns unlinked on a 0 target, and no reverse entry is
- * recorded.
- *
- * @param storage - Storage the rows were spawned into; its parallel
- *   `relationTargetColumns`, `relationDescriptors`, and `relationOptionalBits`
- *   arrays are walked, skipping optional relations.
- * @param denseStart - Dense index of the first new row.
- * @param count - Number of consecutive new rows from `denseStart`.
- */
-export function insertRequiredRelationEntries(
-  storage: Storage,
-  denseStart: number,
-  count: number,
-): void {
-  const relCols = storage.relationTargetColumns;
-  const relDescriptors = storage.relationDescriptors;
-  const relBits = storage.relationOptionalBits;
-  const relN = storage.relationN;
-
-  for (let ri = 0; ri < relN; ri++) {
-    if (relBits[ri] !== 0) {
-      continue;
-    }
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relCols.length
-    const col = relCols[ri]!;
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relDescriptors.length
-    const relDesc = relDescriptors[ri]!;
-    for (let i = 0; i < count; i++) {
-      const di = denseStart + i;
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a freshly spawned dense index
-      insertRequiredEntry(storage, relDesc, col[di]!, di);
-    }
-  }
-}
-
-/**
- * Record one required-relation birth entry in the reverse map.
- *
- * @param storage - Storage owning the source entity; its world's reverse map
- *   receives the entry.
- * @param rel - The required relation being recorded.
- * @param target - Target entity id read from the target column; 0 means "not
- *   provided", reachable only under NDEBUG, and leaves the entity unlinked
- *   with no reverse entry.
- * @param di - Dense row of the source entity; must already hold its entity
- *   id.
- */
-function insertRequiredEntry(
-  storage: Storage,
-  rel: ComponentDescriptor,
-  target: number,
-  di: number,
-): void {
-  if (target === 0) {
-    return;
-  }
-  // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a freshly spawned dense index
-  reverseInsert(rel, entityIndex(target), storage, entityIndex(storage.entities[di]!));
 }

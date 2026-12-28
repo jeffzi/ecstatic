@@ -23,7 +23,6 @@ export interface ArchetypeDescriptor<
   readonly componentByName: Map<string, ComponentDescriptor>;
   readonly componentLookup: Set<ComponentDescriptor>;
   readonly optionalBitLookup: Map<ComponentDescriptor, number>;
-  readonly optionalNotBitLookup: Map<ComponentDescriptor, number>;
 }
 
 /**
@@ -92,14 +91,12 @@ const RESERVED_NAMES = new Set<string>([
   "componentByName",
   "componentLookup",
   "optionalBitLookup",
-  "optionalNotBitLookup",
   // Runtime bookkeeping
   "generation",
   "despawnClear",
   "hasDespawnClear",
   "hasOptionalData",
   "matchers",
-  "matcherMatched",
   // Relation bookkeeping
   "relationTargetColumns",
   "relationDescriptors",
@@ -351,12 +348,9 @@ function buildArchetypeDescriptor(
 
   // Bits are assigned as 1, 2, 4, 8, ... in declaration order
   const optionalBitLookup = new Map<ComponentDescriptor, number>();
-  const optionalNotBitLookup = new Map<ComponentDescriptor, number>();
 
   for (const [i, comp] of optionals.entries()) {
-    const bit = 1 << i;
-    optionalBitLookup.set(comp, bit);
-    optionalNotBitLookup.set(comp, ~bit >>> 0); // 32-bit bitwise complement
+    optionalBitLookup.set(comp, 1 << i);
   }
 
   return {
@@ -366,6 +360,5 @@ function buildArchetypeDescriptor(
     componentByName,
     componentLookup,
     optionalBitLookup,
-    optionalNotBitLookup,
   };
 }

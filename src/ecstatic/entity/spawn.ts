@@ -14,11 +14,15 @@ import {
 } from "../entity-id.js";
 import { growMatcherArrays, maskSatisfies, refreshMatchersMask } from "../matcher.js";
 import type { RelationFields } from "../relation.js";
-import { getRelationMeta } from "../relation.js";
 import { syncColumnCaches } from "../world.js";
-import type { SoAColumns, Storage, TypedArray, WorldState } from "../world.js";
-import { insertRequiredRelationEntries, writeBirthRelations } from "./spawn-link.js";
-import { holdSpawnOverrides, releaseSpawnOverrides, writeHeldOverrides } from "./spawn-values.js";
+import type { Storage, TypedArray, WorldState } from "../world.js";
+import { writeBirthRelations } from "./spawn-link.js";
+import {
+  holdSpawnOverrides,
+  releaseSpawnOverrides,
+  writeDefaults,
+  writeHeldOverrides,
+} from "./spawn-values.js";
 
 // ---------------------------------------------------------------------------
 // Spawn override types
@@ -205,7 +209,7 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
   state.entityArch[index] = storage;
 
   if (storage.hasOptionalData) {
-    writeOptionalDefaults(storage, di, 1);
+    writeDefaults(storage, storage.archetype.optionals, di, 1);
   }
   const relationBits = storage.relationN > 0 ? writeBirthRelations(storage, di, 1) : 0;
   const spawnMask = writeHeldOverrides(storage, di, heldBase) | relationBits;
@@ -213,11 +217,6 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
   // Unconditional refresh: a recycled row holds the previous occupant's
   // matched flags.
   refreshMatchersMask(storage, di, spawnMask);
-
-  // Guarded so relation-free archetypes skip the call entirely.
-  if (storage.relationN > 0) {
-    insertRequiredRelationEntries(storage, di, 1);
-  }
 
   return eid;
 }
@@ -340,74 +339,6 @@ function growStorageArrays(storage: Storage): void {
 }
 
 // ---------------------------------------------------------------------------
-// Field initialization
-// ---------------------------------------------------------------------------
-
-/**
- * Reset a relation's target column to the unlinked sentinel for a run of rows. Unlinked
- * relations store 0 (not undefined) so liveness checks fail naturally — no live packed id is ever
- * 0 (generations start at MAX_INDEX + index), so 0 exclusively means "not linked".
- *
- * @param soa - The relation component's column record; a record without a `target` column is a
- *   no-op.
- * @param denseStart - First dense row of the run.
- * @param count - Number of consecutive rows written.
- */
-function initRelationTarget(soa: SoAColumns, denseStart: number, count: number): void {
-  const targetCol = soa["target"];
-  if (targetCol === undefined) {
-    return;
-  }
-  for (let i = 0; i < count; i++) {
-    targetCol[denseStart + i] = 0;
-  }
-}
-
-/**
- * Pre-populate optional-component columns with declared defaults (column-major). Runs on every
- * spawn — fresh and recycled — so a previous occupant's values never resurface; override patches
- * land on top afterwards. Ref fields stay untouched: despawn already cleared their slots.
- *
- * @param storage - Storage whose optional components' columns are written; field-less tag
- *   optionals have no column record and are skipped, and relation optionals get the 0 target
- *   sentinel.
- * @param denseStart - First dense row of the run.
- * @param count - Number of consecutive rows written.
- */
-function writeOptionalDefaults(storage: Storage, denseStart: number, count: number): void {
-  for (const comp of storage.archetype.optionals) {
-    const soa = storage.columns.get(comp);
-    if (soa === undefined) {
-      continue;
-    }
-
-    // Relation target sentinel: write 0 so despawn's target !== 0 check never
-    // reads a previous occupant's target on a recycled row.
-    if (getRelationMeta(comp) !== undefined) {
-      initRelationTarget(soa, denseStart, count);
-    }
-
-    const fields = comp.__ecstatic_fields;
-    const defaultValues = comp.__ecstatic_default_values;
-    const isRef = comp.__ecstatic_is_reference;
-
-    for (let fieldIdx = 0; fieldIdx < fields.length; fieldIdx++) {
-      if (isRef[fieldIdx] === true) {
-        continue;
-      }
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- fieldIdx < fields.length
-      const fieldName = fields[fieldIdx]!;
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- SoA column exists for every declared field
-      const col = soa[fieldName]!;
-      const defaultValue = defaultValues[fieldIdx];
-      for (let i = 0; i < count; i++) {
-        col[denseStart + i] = defaultValue;
-      }
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Batch spawn and override resolution
 // ---------------------------------------------------------------------------
 
@@ -488,7 +419,7 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
   out.length = count;
 
   if (storage.hasOptionalData) {
-    writeOptionalDefaults(storage, denseStart, count);
+    writeDefaults(storage, storage.archetype.optionals, denseStart, count);
   }
   const relationBits = storage.relationN > 0 ? writeBirthRelations(storage, denseStart, count) : 0;
   const optionalBits = writeHeldOverrides(storage, denseStart, heldBase) | relationBits;
@@ -499,10 +430,6 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
   }
 
   refreshBatchMatchers(storage, denseStart, count, optionalBits);
-
-  if (storage.relationN > 0) {
-    insertRequiredRelationEntries(storage, denseStart, count);
-  }
 }
 
 /**

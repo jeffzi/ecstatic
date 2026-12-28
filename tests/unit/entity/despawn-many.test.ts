@@ -12,6 +12,7 @@ import {
   type EntityId,
   get,
   has,
+  ref,
   register,
   spawn,
   spawnMany,
@@ -162,9 +163,64 @@ describe("despawnMany storage form", () => {
       expect(storage.n).toBe(0);
     });
   });
+
+  it.each([
+    {
+      form: "without ids",
+      freed: 3,
+      act: (storage: Storage) => {
+        despawnMany(storage);
+      },
+    },
+    {
+      form: "with ids",
+      freed: 2,
+      act: (storage: Storage, ids: EntityId[]) => {
+        despawnMany(storage, ids.slice(0, 2));
+      },
+    },
+  ])(
+    "leaves no reference value for the next entities in the freed rows $form",
+    ({ freed, act }) => {
+      const { DespawnManyTestHandle: Handle } = components({
+        DespawnManyTestHandle: { value: ref<string>() },
+      });
+      const storage = register(createWorld(), archetype([Handle]));
+      const ids = ["a", "b", "c"].map((value) =>
+        spawn(storage, { DespawnManyTestHandle: { value } }),
+      );
+
+      act(storage, ids);
+
+      const next = spawnMany(storage, freed);
+      expect(next.map((id) => get(storage, id, Handle.value))).toStrictEqual(
+        Array.from({ length: freed }, () => undefined),
+      );
+    },
+  );
 });
 
 describe("despawnMany world form", () => {
+  it("despawns once an entity that reading a later id despawns too", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const first = spawn(storage);
+    const second = spawn(storage);
+    const kept = spawn(storage);
+    const ids = [first, second];
+    Object.defineProperty(ids, 1, {
+      get: () => {
+        despawn(world, first);
+        return second;
+      },
+    });
+
+    despawnMany(world, ids);
+
+    expect([first, second, kept].map((id) => alive(world, id))).toStrictEqual([false, false, true]);
+    expect(storage.n).toBe(1);
+  });
+
   describe("without ids", () => {
     it("removes all entities from all storages", () => {
       const world = createWorld();

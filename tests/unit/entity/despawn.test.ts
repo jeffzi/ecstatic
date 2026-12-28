@@ -1,6 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { entityIndex } from "../../../src/ecstatic/entity-id.js";
 import { ERROR_WRONG_STORAGE } from "../../../src/ecstatic/errors.js";
 import {
   alive,
@@ -156,22 +155,6 @@ describe("despawn safety checks", () => {
 
     // After swap-pop, tail slot (index 1) must be cleared to release the ref
     expect(col["handle"]?.[1]).toBeUndefined();
-  });
-
-  it("world-form despawn is a no-op when entityArch[index] is unset", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-
-    // Manually clear entityArch to simulate the branch
-    const index = entityIndex(id);
-    world.entityArch[index] = undefined;
-
-    expect(() => {
-      despawn(world, id);
-    }).not.toThrow();
-    expect(storage.n).toBe(1);
   });
 });
 

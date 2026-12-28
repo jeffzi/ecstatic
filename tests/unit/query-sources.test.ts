@@ -249,6 +249,28 @@ describe("querySources", () => {
     expect(found).toStrictEqual([flaggedA, flaggedB]);
   });
 
+  it("skips a storage that can never match between two that do (multi-storage path)", () => {
+    const Rel = relation("QuerySourcesGap_Rel");
+    const { QuerySourcesGap_Wanted: Wanted, QuerySourcesGap_Other: Other } = components({
+      QuerySourcesGap_Wanted: {},
+      QuerySourcesGap_Other: {},
+    });
+    const world = createWorld();
+    const target = spawn(register(world, archetype([QSSpec_Comp])));
+    const matching = register(world, archetype([Wanted, Rel]));
+    const unmatched = register(world, archetype([Other, Rel]));
+    const before = spawn(matching, { QuerySourcesGap_Rel: { target } });
+    spawn(unmatched, { QuerySourcesGap_Rel: { target } });
+    const after = spawn(matching, { QuerySourcesGap_Rel: { target } });
+
+    const found: number[] = [];
+    querySources(world, Rel, target, [Wanted], (e) => {
+      found.push(e.id);
+    });
+
+    expect(found).toStrictEqual([before, after]);
+  });
+
   it("despawning the current source mid-callback is safe", () => {
     const Rel = relation("QuerySourcesDespawn_Rel");
     const world = createWorld();

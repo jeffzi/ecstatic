@@ -115,14 +115,7 @@ export function enableOne(
  * @throws If `comp` is not optional on the archetype
  */
 export function disableOne(storage: Storage, di: number, comp: ComponentDescriptor): void {
-  const notBit = storage.optionalNotBitLookup.get(comp);
-  if (notBit === undefined) {
-    throw new Error(errorNotOptional(comp.__ecstatic_name));
-  }
-
-  // oxlint-disable-next-line typescript/no-non-null-assertion -- notBit lookup above succeeded, so bit is also present
-  const bit = storage.optionalBitLookup.get(comp)!;
-  applyMaskAnd(storage, di, bit, notBit);
+  applyMaskAnd(storage, di, optionalBit(storage, comp));
 }
 
 // ---------------------------------------------------------------------------
@@ -445,40 +438,26 @@ export function disable(
     throw new Error(ERROR_DISABLE_EMPTY);
   }
 
-  const [combinedBit, combinedNotBit] = combineDisableBits(storage, comps);
-  applyMaskAnd(storage, di, combinedBit, combinedNotBit);
+  applyMaskAnd(storage, di, combineDisableBits(storage, comps));
 }
 
 /**
- * Pre-validate `comps` as optionals on the storage and accumulate the
- * combined positive bits plus the combined not-mask — starting from all-ones
- * so AND-ing not-bits progressively clears only the targeted positions.
- * Mutates nothing.
+ * Pre-validate `comps` as optionals on the storage and accumulate their
+ * presence bits. Mutates nothing.
  *
  * @param storage - Storage whose optional bit tables validate and resolve each component.
  * @param comps - Components to disable; every one must be an optional of the archetype.
- * @returns `[combinedBit, combinedNotBit]`: the OR of the presence bits, and the all-ones mask
- *   with exactly those bits cleared, as an unsigned 32-bit value.
+ * @returns The OR of the presence bits.
  * @throws If any component is a relation (link/unlink own relation toggles)
  * @throws If any component is not optional on the archetype
  */
-function combineDisableBits(
-  storage: Storage,
-  comps: readonly ComponentDescriptor[],
-): [combinedBit: number, combinedNotBit: number] {
+function combineDisableBits(storage: Storage, comps: readonly ComponentDescriptor[]): number {
   let combinedBit = 0;
-  let combinedNotBit = 0xff_ff_ff_ff;
   for (const comp of comps) {
     rejectRelation(comp, "unlink");
-    const notBit = storage.optionalNotBitLookup.get(comp);
-    if (notBit === undefined) {
-      throw new Error(errorNotOptional(comp.__ecstatic_name));
-    }
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- notBit lookup above succeeded, so bit is also present
-    combinedBit |= storage.optionalBitLookup.get(comp)!;
-    combinedNotBit = (combinedNotBit & notBit) >>> 0;
+    combinedBit |= optionalBit(storage, comp);
   }
-  return [combinedBit, combinedNotBit];
+  return combinedBit;
 }
 
 // ---------------------------------------------------------------------------
@@ -737,7 +716,8 @@ export function disableMany(
     throw new Error(ERROR_DISABLE_MANY_EMPTY);
   }
 
-  const [combinedBit, combinedNotBit] = combineDisableBits(storage, comps);
+  const combinedBit = combineDisableBits(storage, comps);
+  const combinedNotBit = ~combinedBit;
 
   const entityMask = storage.mask;
   if (ids === undefined) {

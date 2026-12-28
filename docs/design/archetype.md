@@ -59,7 +59,6 @@ Storage
 ├── n: number                             // current entity count
 ├── mask: Uint32Array                     // dense index → optional component bitmask
 ├── matchers: Matcher[]                   // registered matchers, deduped by (all, any, none)
-├── matcherMatched: Uint8Array[]          // matcherMatched[i] is matchers[i].matched
 ├── columns: Map<Descriptor, SoAColumns>  // descriptor → SoA column record
 ├── flatColumns: Column[]                 // every column, flat (swap-and-pop loops)
 ├── fieldColumns: Map<Descriptor, FieldColumn[]> // per-field handles that views read
@@ -69,8 +68,7 @@ Storage
 ├── relationTargetColumns, relationDescriptors, relationOptionalBits, relationN
 ├── componentByName: Map<string, Descriptor>
 ├── componentLookup: Set<Descriptor>
-├── optionalBitLookup: Map<Descriptor, number>    // optional descriptor → bit (0..31)
-└── optionalNotBitLookup: Map<Descriptor, number> // optional descriptor → inverted bit
+└── optionalBitLookup: Map<Descriptor, number> // optional descriptor → presence bit (1 << i)
 ```
 
 **Parallel arrays**: `entities`, `mask`, and every column are indexed in parallel. Index `i` refers

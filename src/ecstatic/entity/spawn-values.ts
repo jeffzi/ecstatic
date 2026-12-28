@@ -7,10 +7,12 @@
  * public API.
  */
 
+import type { ComponentDescriptor } from "../component.js";
 import { errorRequiredDisabled } from "../errors.js";
 import { getRelationMeta } from "../relation.js";
 import type { Storage } from "../world.js";
 import {
+  fillRows,
   heldTop,
   heldValue,
   hold,
@@ -140,8 +142,8 @@ function holdOptionalOverrides(storage: Storage, overrides: SpawnOverrides): num
  * `[denseStart, storage.n)`, or the required components' defaults when there is no frame, and
  * release the frame. Runs no user code, so the rows stay valid for the whole write.
  *
- * @param storage - Storage the rows were spawned into; `writeOptionalDefaults` must already have
- *   run so it does not overwrite the patches written here.
+ * @param storage - Storage the rows were spawned into; the optionals' {@link writeDefaults} must
+ *   already have run so it does not overwrite the patches written here.
  * @param denseStart - First dense row of the run; the run ends at `storage.n`, already advanced
  *   past it with the arrays grown. Every row gets the same values.
  * @param frame - What `holdSpawnOverrides` returned for this spawn.
@@ -151,7 +153,7 @@ function holdOptionalOverrides(storage: Storage, overrides: SpawnOverrides): num
 export function writeHeldOverrides(storage: Storage, denseStart: number, frame: number): number {
   const count = storage.n - denseStart;
   if (frame === NO_FRAME) {
-    writeRequiredDefaults(storage, denseStart, count);
+    writeDefaults(storage, storage.archetype.components, denseStart, count);
     return 0;
   }
   const bitsSlot = heldTop() - 1;
@@ -163,15 +165,22 @@ export function writeHeldOverrides(storage: Storage, denseStart: number, frame: 
 }
 
 /**
- * Write every required component's declared defaults into a run of rows, required relations' data
- * fields included. Ref fields stay as despawn left them, cleared.
+ * Write the declared defaults of a list of components into a run of rows, relations' data fields
+ * included. Runs on recycled rows too, so a previous occupant's values never resurface. Ref fields
+ * stay as despawn left them, cleared.
  *
  * @param storage - Storage the rows were spawned into.
+ * @param comps - Components of the storage to write; a tag has no columns and writes nothing.
  * @param denseStart - First dense row of the run.
  * @param count - Number of consecutive rows written.
  */
-function writeRequiredDefaults(storage: Storage, denseStart: number, count: number): void {
-  for (const comp of storage.archetype.components) {
+export function writeDefaults(
+  storage: Storage,
+  comps: readonly ComponentDescriptor[],
+  denseStart: number,
+  count: number,
+): void {
+  for (const comp of comps) {
     const columns = storage.fieldColumns.get(comp);
     if (columns === undefined) {
       continue;
@@ -181,20 +190,9 @@ function writeRequiredDefaults(storage: Storage, denseStart: number, count: numb
     for (let fieldIdx = 0; fieldIdx < columns.length; fieldIdx++) {
       if (isRef[fieldIdx] !== true) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- fieldIdx < columns.length
-        fillRange(columns[fieldIdx]!.array, denseStart, count, defaultValues[fieldIdx]);
+        fillRows(columns[fieldIdx]!.array, denseStart, count, defaultValues[fieldIdx]);
       }
     }
-  }
-}
-
-function fillRange(
-  col: { [i: number]: unknown },
-  start: number,
-  count: number,
-  value: unknown,
-): void {
-  for (let i = 0; i < count; i++) {
-    col[start + i] = value;
   }
 }
 

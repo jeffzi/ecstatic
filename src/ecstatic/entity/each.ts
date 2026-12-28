@@ -17,7 +17,7 @@ import type { ArchetypeDescriptor, ComponentsOf, OptionalsOf } from "../archetyp
 import type { ComponentDescriptor, ComponentFields, ComponentName } from "../component.js";
 import type { EntityId } from "../entity-id.js";
 import type { EachFilter } from "../filter.js";
-import { resolveFilter } from "../filter.js";
+import { resolveFilter, TRIVIAL_MATCHER } from "../filter.js";
 import type { Matcher } from "../matcher.js";
 import type { FieldColumn, Storage } from "../world.js";
 import type { AllNames } from "./optional-types.js";
@@ -442,28 +442,21 @@ function eachStorage(
   filterArg: readonly ComponentDescriptor[] | EachFilter | null,
   fn: (view: EachView) => void,
 ): void {
-  let matcher: Matcher | null = null;
-  if (filterArg !== null) {
-    const resolved = resolveFilter(storage, filterArg);
-    if (resolved === false) {
-      return;
-    }
-    matcher = resolved;
+  const matcher = filterArg === null ? TRIVIAL_MATCHER : resolveFilter(storage, filterArg);
+  if (matcher !== false) {
+    eachStorageMatched(storage, matcher, fn);
   }
-
-  eachStorageMatched(storage, matcher, fn);
 }
 
 /**
- * Iterate one storage against an already-resolved matcher (`null` or the
- * trivial matcher iterate unfiltered).
+ * Iterate one storage against an already-resolved matcher.
  *
  * @param storage - Storage to walk; an empty storage returns before any view
  *   is acquired.
  * @param matcher - Resolved matcher whose per-row `matched` flags gate each
  *   visit, read live so a same-pass enable or disable changes which
- *   not-yet-visited rows are seen; `null` or an all-zero-mask matcher visits
- *   every row.
+ *   not-yet-visited rows are seen; a matcher with no mask set visits every
+ *   row.
  * @param fn - Called once per visited row, from the last row down to row 0,
  *   with the storage's pooled view rebound in place; the same object is
  *   reused across calls and must not be retained.
@@ -471,21 +464,16 @@ function eachStorage(
  */
 export function eachStorageMatched(
   storage: Storage,
-  matcher: Matcher | null,
+  matcher: Matcher,
   fn: (view: EachView) => void,
 ): void {
-  const activeMatcher =
-    matcher !== null && (matcher.allMask !== 0 || matcher.anyMask !== 0 || matcher.noneMask !== 0)
-      ? matcher
-      : null;
-
   if (storage.n === 0) {
     return;
   }
 
   const bound = acquireView(storage);
   try {
-    if (activeMatcher === null) {
+    if (matcher.filterMask === 0) {
       for (let i = storage.n - 1; i >= 0; i--) {
         bound.bind(i);
         fn(bound.view);
@@ -496,7 +484,7 @@ export function eachStorageMatched(
     // array, and a callback that spawns past capacity must not detach the
     // in-flight pass from later same-pass enable/disable updates.
     for (let i = storage.n - 1; i >= 0; i--) {
-      if (activeMatcher.matched[i] !== 0) {
+      if (matcher.matched[i] !== 0) {
         bound.bind(i);
         fn(bound.view);
       }

@@ -33,6 +33,8 @@ function createStorage() {
   return { world, storage };
 }
 
+type ManyStorage = ReturnType<typeof createStorage>["storage"];
+
 describe("enableMany with ids", () => {
   it("enables optional tag on listed entities, leaves unlisted unchanged", () => {
     const { storage } = createStorage();
@@ -443,6 +445,32 @@ describe("enableMany without ids", () => {
     for (const id of ids) {
       expect(has(storage, id, Stunned)).toBe(true);
     }
+  });
+});
+
+describe("disableMany", () => {
+  it.each<{ form: string; act: (storage: ManyStorage, id: EntityId) => void }>([
+    {
+      form: "with ids",
+      act: (storage, id) => {
+        disableMany(storage, [id], [Stunned]);
+      },
+    },
+    {
+      form: "without ids",
+      act: (storage) => {
+        disableMany(storage, [Stunned]);
+      },
+    },
+  ])("leaves unlisted components as they were $form", ({ act }) => {
+    const { storage } = createStorage();
+    const id = spawn(storage, { ManyStunned: true, ManyOnFire: true });
+
+    act(storage, id);
+
+    expect(has(storage, id, Stunned)).toBe(false);
+    expect(has(storage, id, OnFire)).toBe(true);
+    expect(has(storage, id, Shield)).toBe(false);
   });
 });
 
