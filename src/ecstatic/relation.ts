@@ -17,7 +17,7 @@ import {
 } from "./component.js";
 import type { EntityId } from "./entity-id.js";
 
-/** Full runtime descriptor for a registered relation. Extends ComponentDescriptor. */
+/** Full runtime descriptor for a registered relation. */
 export interface RelationDescriptor extends ComponentDescriptor {
   readonly isRelation: true;
   readonly constraints: ComponentDescriptor[];
@@ -26,7 +26,8 @@ export interface RelationDescriptor extends ComponentDescriptor {
 /**
  * The relation's synthetic `target` field descriptor: readable through `get`
  * like any field, but branded so `set` can reject writes at compile time —
- * the target column is owned by `link`/`unlink`.
+ * the target column is written only by `spawn`, `link`, `unlink` and the
+ * runtime's own cleanup.
  */
 export interface RelationTargetFieldDescriptor extends FieldDescriptor<EntityId> {
   readonly __ecstatic_relation_target: true;
@@ -35,7 +36,7 @@ export interface RelationTargetFieldDescriptor extends FieldDescriptor<EntityId>
 /**
  * A typed entity-link descriptor. Extends `Component<N, T>` so it slots into
  * archetype tuples unchanged — the synthetic `target` field joins the data
- * fields in the mapped field descriptors (branded so only `link` can write
+ * fields in the mapped field descriptors (branded so `set` rejects
  * it). The `__ecstatic_relation_meta` slot is additive: its presence is what
  * distinguishes a relation from a plain component at the type level.
  *
@@ -80,6 +81,9 @@ export type CheckRelationTarget<T> = "target" extends keyof T
 // oxlint-disable-next-line typescript/no-generated-empty-object-type -- {} is the intent: it must add no keys when intersected with the target slot
 type NoFields = NonNullable<unknown>;
 
+/** Keys `relation()` sets on the descriptor, where a data field of the same name would collide. */
+const RESERVED_FIELD_NAMES = ["target", "isRelation", "constraints"] as const;
+
 /**
  * Narrow an unknown value to a relation descriptor.
  *
@@ -111,21 +115,26 @@ export function getRelationMeta(value: unknown): RelationDescriptor | undefined 
  * - `relation("Name", { offsetX: 0 })` — data-carrying relation with no constraints (two-arg shorthand).
  * - `relation("Name", [Comp], { offsetX: 0 })` — data-carrying relation with constraints.
  *
- * `target` is a reserved field name: a `defaults` key named `target` is
- * rejected at compile time.
+ * `target`, `isRelation` and `constraints` are reserved field names. A
+ * `defaults` key named `target` is also rejected at compile time.
  *
  * @param name - Relation name, shared with the component name namespace; its
  *   literal type becomes the descriptor's `N`.
  * @param constraints - Components the target entity must have; omit for an
- *   unconstrained relation.
- * @param defaults - Data-field defaults for the relation; the key `target` is
- *   reserved and rejected.
+ *   unconstrained relation. The array is copied, so changing it afterwards does
+ *   not reach the relation.
+ * @param defaults - Data-field defaults for the relation: a scalar, `ref()`, or
+ *   a width marker per field.
  * @returns A relation descriptor that slots into archetype tuples; re-declaring
  *   an identical shape returns the already-registered object.
- * @throws If `defaults` names a `target` field (reachable only past the
- *   compile-time check).
+ * @throws If `defaults` is not a plain object.
+ * @throws If `defaults` has a field named `target`, `isRelation` or
+ *   `constraints`.
+ * @throws If a field name is not an ASCII identifier, is `__proto__`, or starts
+ *   with `__ecstatic_`.
+ * @throws If a default is an object or array that neither `ref()` nor a width
+ *   constructor made.
  * @throws If `name` is already registered with a different shape.
- * @throws Whatever {@link createDescriptor} throws for malformed `defaults`.
  */
 export function relation<N extends string>(name: N): Relation<N, NoFields, []>;
 export function relation<N extends string, T extends Record<string, FieldDefault>>(
@@ -150,7 +159,6 @@ export function relation(
   constraintsOrDefaults?: ComponentDescriptor[] | Record<string, unknown>,
   maybeDefaults?: Record<string, unknown>,
 ): unknown {
-  // Detect whether the second argument is a constraints array or a defaults object
   const hasConstraints = Array.isArray(constraintsOrDefaults);
 
   const constraints: ComponentDescriptor[] = hasConstraints ? constraintsOrDefaults : [];
@@ -158,8 +166,10 @@ export function relation(
   const defaults: Record<string, unknown> =
     maybeDefaults ?? (hasConstraints ? {} : (constraintsOrDefaults ?? {}));
 
-  if ("target" in defaults) {
-    throw new Error(`relation field name 'target' is reserved: ${name}`);
+  for (const fieldName of RESERVED_FIELD_NAMES) {
+    if (fieldName in defaults) {
+      throw new Error(`relation field name '${fieldName}' is reserved: ${name}`);
+    }
   }
 
   const descriptor = createDescriptor(name, defaults, { isRelation: true, constraints });

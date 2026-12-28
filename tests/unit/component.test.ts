@@ -99,6 +99,24 @@ describe("component", () => {
       }).toThrow("must be a valid ASCII identifier");
     });
 
+    it.each([
+      { field: "__proto__", name: "ComponentSpecReserved_proto" },
+      { field: "__ecstatic_custom", name: "ComponentSpecReserved_prefix" },
+    ])("rejects the reserved field name $field", ({ field, name }) => {
+      expect(() => {
+        component(name, { [field]: 0 });
+      }).toThrow(field);
+    });
+
+    it.each([
+      { field: "isRelation", name: "ComponentSpecAllowed_isRelation" },
+      { field: "constraints", name: "ComponentSpecAllowed_constraints" },
+    ])("accepts $field, which only relations reserve", ({ field, name }) => {
+      const Comp = component(name, { [field]: 0 });
+
+      expect(asMutableDescriptor(Comp).__ecstatic_fields).toStrictEqual([field]);
+    });
+
     it("accepts valid field names (letter/underscore start, alphanumeric and underscores)", () => {
       expect(() => {
         components({
@@ -118,10 +136,13 @@ describe("component", () => {
       expect(ref1).toBe(ref2);
     });
 
-    it("errors on object default that is not ref()", () => {
+    it.each([
+      { label: "object", name: "ComponentSpecRefRejectObject", data: { a: 1 } },
+      { label: "array", name: "ComponentSpecRefRejectArray", data: [1] },
+    ])("errors on $label default that is not ref()", ({ name, data }) => {
       expect(() => {
-        // @ts-expect-error object defaults are rejected at the type level too
-        components({ ComponentSpecRefRejectObject: { data: { a: 1 } } });
+        // @ts-expect-error object and array defaults are rejected at the type level too
+        component(name, { data });
       }).toThrow(/object defaults are not supported/);
     });
 
@@ -213,91 +234,6 @@ describe("component", () => {
 
       expect(desc.__ecstatic_fields).toStrictEqual(fieldsBefore);
       expect(desc.__ecstatic_defaults).toStrictEqual(defaultsBefore);
-    });
-
-    describe("with array defaults", () => {
-      /** Registers a component whose defaults include arrays, which `FieldDefault` excludes. */
-      function componentWithArrayDefaults(name: string, fields: object): unknown {
-        // @ts-expect-error array defaults sit outside FieldDefault but are accepted at runtime
-        return component(name, fields);
-      }
-
-      it.each([
-        {
-          label: "an empty array",
-          name: "IdempotentSpec_EmptyArray",
-          freshShape: () => ({ tags: [] }),
-        },
-        {
-          label: "a numeric array",
-          name: "IdempotentSpec_NumericArray",
-          freshShape: () => ({ tags: [1, 2] }),
-        },
-        {
-          label: "a nested array",
-          name: "IdempotentSpec_NestedArray",
-          freshShape: () => ({ grid: [[1, 2], [3]] }),
-        },
-        {
-          label: "an array of records",
-          name: "IdempotentSpec_RecordArray",
-          freshShape: () => ({ points: [{ x: 1, y: [2] }] }),
-        },
-      ])(
-        "returns the identical descriptor when $label is re-declared as a fresh equal literal",
-        ({ name, freshShape }) => {
-          const original = componentWithArrayDefaults(name, freshShape());
-
-          const redeclared = componentWithArrayDefaults(name, freshShape());
-
-          expect(redeclared).toBe(original);
-        },
-      );
-
-      it.each([
-        {
-          label: "an array gains an element",
-          name: "IdempotentSpec_ArrayLength",
-          first: { tags: [1] },
-          second: { tags: [1, 2] },
-        },
-        {
-          label: "an empty array becomes non-empty",
-          name: "IdempotentSpec_ArrayEmptyToFilled",
-          first: { tags: [] },
-          second: { tags: [0] },
-        },
-        {
-          label: "a nested element differs",
-          name: "IdempotentSpec_NestedArrayValue",
-          first: { grid: [[1, 2], [3]] },
-          second: { grid: [[1, 2], [4]] },
-        },
-        {
-          label: "a record element value differs",
-          name: "IdempotentSpec_RecordArrayValue",
-          first: { points: [{ x: 1 }] },
-          second: { points: [{ x: 2 }] },
-        },
-        {
-          label: "a record element gains a key",
-          name: "IdempotentSpec_RecordArrayKey",
-          first: { points: [{ x: 1 }] },
-          second: { points: [{ x: 1, y: 2 }] },
-        },
-        {
-          label: "an empty array element becomes an empty record",
-          name: "IdempotentSpec_ArrayVersusRecord",
-          first: { slots: [[]] },
-          second: { slots: [{}] },
-        },
-      ])("throws on shape conflict when $label", ({ name, first, second }) => {
-        componentWithArrayDefaults(name, first);
-
-        expect(() => {
-          componentWithArrayDefaults(name, second);
-        }).toThrow(`component shape conflict: ${name}`);
-      });
     });
   });
 });

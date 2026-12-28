@@ -1,7 +1,12 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { archetype } from "../../src/ecstatic/archetype.js";
-import { component, components, isComponentDescriptor } from "../../src/ecstatic/component.js";
+import {
+  type Component,
+  component,
+  components,
+  isComponentDescriptor,
+} from "../../src/ecstatic/component.js";
 import { type EntityId, entityIndex } from "../../src/ecstatic/entity-id.js";
 import { get, getTarget } from "../../src/ecstatic/entity/access.js";
 import { alive } from "../../src/ecstatic/entity/common.js";
@@ -127,6 +132,25 @@ describe("relation", () => {
     }).toThrow("relation field name 'target' is reserved: DataOnlyRelSpec_ReservedTarget");
   });
 
+  it.each([
+    { field: "__proto__", name: "RelSpec_ReservedProto" },
+    { field: "__ecstatic_custom", name: "RelSpec_ReservedPrefix" },
+    { field: "isRelation", name: "RelSpec_ReservedFlag" },
+    { field: "constraints", name: "RelSpec_ReservedList" },
+  ])("rejects the reserved field name $field", ({ field, name }) => {
+    expect(() => {
+      // @ts-expect-error a computed key could be the reserved target
+      relation(name, { [field]: 0 });
+    }).toThrow(field);
+  });
+
+  it("errors on array default that is not ref()", () => {
+    expect(() => {
+      // @ts-expect-error array defaults are rejected at the type level too
+      relation("RelSpec_ArrayDefault", { data: [1] });
+    }).toThrow(/object defaults are not supported/);
+  });
+
   it("throws on shape conflict when re-declared with different fields", () => {
     relation("RelSpec_DupName");
     expect(() => {
@@ -199,6 +223,32 @@ describe("idempotent relation registration", () => {
     expect(() => {
       relation("IdempotentRelSpec_FieldConflict", { speed: 0 });
     }).toThrow("component shape conflict: IdempotentRelSpec_FieldConflict");
+  });
+});
+
+describe("when the caller mutates the constraints array after declaring", () => {
+  const { MutatedRelSpec_Kept, MutatedRelSpec_Added } = components({
+    MutatedRelSpec_Kept: { a: 0 },
+    MutatedRelSpec_Added: { b: 0 },
+  });
+
+  it("keeps the constraints the relation was declared with", () => {
+    const constraints: Component[] = [MutatedRelSpec_Kept];
+    const Rel = relation("MutatedRelSpec_Stored", constraints);
+
+    constraints.push(MutatedRelSpec_Added);
+
+    expect(getRelationMeta(Rel)?.constraints).toStrictEqual([MutatedRelSpec_Kept]);
+  });
+
+  it("returns the identical descriptor for an identical re-declaration", () => {
+    const constraints: Component[] = [MutatedRelSpec_Kept];
+    const first = relation("MutatedRelSpec_Redeclared", constraints);
+    constraints.push(MutatedRelSpec_Added);
+
+    const second = relation("MutatedRelSpec_Redeclared", [MutatedRelSpec_Kept]);
+
+    expect(second).toBe(first);
   });
 });
 
@@ -644,7 +694,7 @@ describe("reverse map maintenance", () => {
     spawn(storageB, { ReverseMapSpec_Flag: { target: targetId } });
     expect(relMap.get(-1)).toBe(false);
 
-    // Removing every source and re-inserting from one storage never re-promotes
+    // Removing a source and re-inserting it from one storage never re-promotes
     reverseRemove(world.reverseMap, meta, targetIndex, entityIndex(sourceA));
     reverseInsert(meta, targetIndex, storageA, entityIndex(sourceA));
     expect(relMap.get(-1)).toBe(false);

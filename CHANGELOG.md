@@ -26,6 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** Reject two different components with the same name in `archetype()` and
   `Archetype()`, instead of letting the second replace the first. This can happen when two copies of
   ecstatic are installed and each declares a component with that name
+- **Breaking:** Reject an array as a component or relation field's default, as an object already is.
+  Declare the field with `ref()` and set it on each entity
+- **Breaking:** Reject field names that overwrite a declaration's own data: `__proto__` everywhere,
+  names starting with `__ecstatic_` in components and relations, and `isRelation` and `constraints`
+  in relations. Rename any field that uses one
 - Include a view's `id`, component fields, and optional components in `Object.keys`,
   `JSON.stringify`, and spread, which used to leave them out
 
@@ -35,13 +40,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `spawnMany` when a getter in the record spawns an entity or returns a different value on a second
   read
 - Keep those values, and the link made by `link`, when a getter in the record despawns another
-  entity, except in `enableMany` without an ID list
+  entity
 - Throw, while debug checks are active, when a getter in the record passed to `set`, `enable`,
   `link`, or `enableMany` with an ID list despawns the entity being written
 - Leave no partly built entity behind when `spawn` throws, and leave the component disabled when a
   getter makes `enable` throw
-- Keep an archetype's components unchanged when the array passed to `archetype()` or `Archetype()`
-  is modified afterwards
+- Keep an archetype's components and a relation's constraints unchanged when the array passed to
+  `archetype()`, `Archetype()` or `relation()` is modified afterwards
 
 ## [0.5.0] - 2026-10-16
 

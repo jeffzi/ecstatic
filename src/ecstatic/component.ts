@@ -2,13 +2,12 @@
  * Component system: define components with typed fields and defaults.
  * Module-level name registry returns existing descriptors for equal shapes
  * and throws on shape conflicts.
- * Fields are validated against the pattern ^[A-Za-z_][A-Za-z0-9_]*$.
+ * Fields are validated against the pattern ^[A-Za-z_][A-Za-z0-9_]*$; `__proto__` and names starting
+ * with `__ecstatic_` are reserved.
  * Field order is deterministic (byte-order sorted).
- * Reference fields hold entity IDs and are unwrapped in APIs.
+ * Reference fields hold any value, such as an entity ID, handle or object, by reference.
  * Width markers (f32, i32, etc.) select TypedArray constructors for storage.
  */
-
-import { structurallyEqual } from "./structural-equality.js";
 
 /** Module-level name registry: name → descriptor. Returns existing on equal shape, throws on conflict. */
 const seenNames = new Map<string, Record<string, unknown>>();
@@ -16,7 +15,6 @@ const seenNames = new Map<string, Record<string, unknown>>();
 /** Module-level sentinel for reference field markers, compared by identity */
 const REF_SENTINEL: Record<string, never> = {};
 
-/** Width marker sentinels for column type selection */
 const F32_MARKER = Symbol("f32");
 const F64_MARKER = Symbol("f64");
 const I32_MARKER = Symbol("i32");
@@ -194,8 +192,8 @@ function getColumnCtorForMarker(marker: WidthMarkerType): NumericColumnCtor {
  * Select the default TypedArray column constructor for an unmarked scalar default.
  *
  * @param value - Field default that is neither a ref marker nor a width marker.
- * @returns `Float64Array` for numbers, `Uint8Array` for booleans, or `undefined` for strings,
- *   arrays, and anything else, meaning the column is a plain array.
+ * @returns `Float64Array` for numbers, `Uint8Array` for booleans, or `undefined` for strings
+ *   and anything else, meaning the column is a plain array.
  */
 function defaultColumnCtor(value: unknown): NumericColumnCtor | undefined {
   if (typeof value === "number") {
@@ -210,16 +208,25 @@ function defaultColumnCtor(value: unknown): NumericColumnCtor | undefined {
 const FIELD_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * Validates a field name against `^[A-Za-z_][A-Za-z0-9_]*$`.
+ * Prefix of a descriptor's metadata keys, which share one object with the field descriptors.
+ * `relation()` reserves the relation keys that lack it.
+ */
+const INTERNAL_KEY_PREFIX = "__ecstatic_";
+
+/**
+ * Validates a field name against `^[A-Za-z_][A-Za-z0-9_]*$` and the reserved names.
  *
- * Shared by `component()` and `resource()` so both namespaces accept exactly
- * the same field names; `kind` only selects the noun in the error message.
+ * Shared by `component()`, `relation()` and `resource()`. `__proto__` is reserved everywhere:
+ * assigning it on a record sets the prototype instead of creating a field.
  *
- * @param kind - Declaration kind naming the field group.
+ * @param kind - Declaration kind naming the field group. `"component"` covers relations and also
+ *   reserves the `__ecstatic_` prefix; resource fields never land on a descriptor, so they may
+ *   use it.
  * @param ownerName - Name of the component or resource declaring the field.
  * @param fieldName - Candidate field name.
  * @throws If `fieldName` is not a string.
  * @throws If `fieldName` does not match the ASCII identifier pattern.
+ * @throws If `fieldName` is `__proto__`, or starts with `__ecstatic_` in a component.
  */
 export function validateFieldName(
   kind: "component" | "resource",
@@ -234,6 +241,13 @@ export function validateFieldName(
     throw new Error(
       `${kind} field name must be a valid ASCII identifier (^[A-Za-z_][A-Za-z0-9_]*$): ${ownerName}.${fieldName}`,
     );
+  }
+
+  if (
+    fieldName === "__proto__" ||
+    (kind === "component" && fieldName.startsWith(INTERNAL_KEY_PREFIX))
+  ) {
+    throw new Error(`${kind} field name '${fieldName}' is reserved: ${ownerName}`);
   }
 }
 
@@ -262,19 +276,18 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  * @param fields - Raw value from the caller, before any typing.
  * @returns The same `fields` object, not a copy, narrowed to a record.
  * @throws If `fields` is not a plain object.
- * @throws Whatever {@link validateFieldName} throws for a key that is not an ASCII identifier.
+ * @throws Whatever {@link validateFieldName} throws for an invalid or reserved field name.
  */
 function validateFields(componentName: string, fields: unknown): Record<string, unknown> {
   if (!isPlainObject(fields)) {
     throw new Error(`component fields must be an object: ${componentName}`);
   }
 
-  const defaults = fields;
-  for (const fieldName in defaults) {
+  for (const fieldName in fields) {
     validateFieldName("component", componentName, fieldName);
   }
 
-  return defaults;
+  return fields;
 }
 
 /** Normalized per-field storage plan produced by classifyFieldDefault. */
@@ -287,13 +300,13 @@ interface FieldPlan {
 /**
  * Normalize a single field default into its per-field storage plan.
  *
- * @param defaultValue - Raw default as written in the declaration: a scalar, an array, a `ref()`
- *   marker, or a width marker.
+ * @param defaultValue - Raw default as written in the declaration: a scalar, a `ref()` marker, or a
+ *   width marker.
  * @returns A fresh plan. A ref marker yields `value: undefined` and no column constructor; a width
  *   marker yields the wrapped number and the TypedArray it selects; any other value is kept as-is
  *   with the constructor {@link defaultColumnCtor} picks.
- * @throws If `defaultValue` is a non-array object other than a marker: object defaults are not
- *   supported, the field has to be declared with `ref<T>()` and initialized per entity.
+ * @throws If `defaultValue` is an object other than a marker, arrays included: object defaults are
+ *   not supported, the field has to be declared with `ref<T>()` and initialized per entity.
  * @throws Whatever {@link getColumnCtorForMarker} throws for a forged width marker.
  */
 function classifyFieldDefault(defaultValue: unknown): FieldPlan {
@@ -309,13 +322,12 @@ function classifyFieldDefault(defaultValue: unknown): FieldPlan {
     };
   }
 
-  if (typeof defaultValue === "object" && defaultValue !== null && !Array.isArray(defaultValue)) {
+  if (typeof defaultValue === "object" && defaultValue !== null) {
     throw new Error(
       "ecstatic: object defaults are not supported; declare the field with ref<T>() and initialize it explicitly",
     );
   }
 
-  // Scalar default (number, string, boolean, array)
   return { value: defaultValue, isReference: false, columnCtor: defaultColumnCtor(defaultValue) };
 }
 
@@ -414,9 +426,7 @@ function shapeArraysMatch(
       if (a !== b) return false;
       continue;
     }
-    const equal =
-      key === "__ecstatic_default_values" ? structurallyEqual(a, b) : arraysIdentical(a, b);
-    if (!equal) return false;
+    if (!arraysIdentical(a, b)) return false;
   }
   return true;
 }
@@ -442,9 +452,7 @@ function relationMetadataMatch(
  * @param incoming - Throwaway descriptor built from the new declaration.
  * @param options - Relation metadata of the new declaration; `undefined` means a plain component.
  * @returns Whether field names, default values, reference flags, column constructors, relation
- *   flag, and constraints all match element-wise. Default values compare by content through
- *   {@link structurallyEqual}, so a fresh but equal array literal matches; everything else,
- *   constraints included, compares by `===`.
+ *   flag, and constraints all match element-wise by `===`.
  */
 function shapesEqual(
   existing: Record<string, unknown>,
@@ -454,7 +462,7 @@ function shapesEqual(
   return shapeArraysMatch(existing, incoming) && relationMetadataMatch(existing, options);
 }
 
-/** Relation metadata passed to createDescriptor for shape comparison. */
+/** Relation metadata: compared against a registered descriptor, stored on a new one. */
 export interface CreateDescriptorOptions {
   readonly isRelation?: true;
   readonly constraints?: ComponentDescriptor[];
@@ -495,8 +503,9 @@ function resolveExisting(
  *
  * @param name - Registry key; any string is accepted, it is not validated.
  * @param rawFields - Field defaults as passed by the caller; validated here.
- * @param options - Present for relations only. `isRelation` and `constraints` are copied onto a
- *   newly built descriptor and compared against an already registered one.
+ * @param options - Present for relations only. `isRelation` and `constraints` are compared against an
+ *   already registered descriptor, or stored on a newly built one, which keeps its own copy of the
+ *   array.
  * @returns The registered descriptor for `name`: the existing one on an equal-shape
  *   re-declaration, otherwise the newly built one, registered before it is returned.
  * @throws Whatever {@link validateFields} throws for a malformed `rawFields`.
@@ -519,7 +528,7 @@ export function createDescriptor(
 
   if (options?.isRelation === true) {
     descriptor["isRelation"] = true;
-    descriptor["constraints"] = options.constraints ?? [];
+    descriptor["constraints"] = [...(options.constraints ?? [])];
   }
 
   seenNames.set(name, descriptor);
@@ -548,8 +557,10 @@ export function component<N extends string>(name: N): Tag<N>;
  *   empty object declares a tag.
  * @returns The registered descriptor with one typed field descriptor per field, shared by every
  *   caller that declares this name.
- * @throws If a field name is not an ASCII identifier, a default is an object other than a marker,
- *   or `name` is already registered with a different shape.
+ * @throws If `fields` is not a plain object.
+ * @throws If a field name is not an ASCII identifier, is `__proto__`, or starts with `__ecstatic_`.
+ * @throws If a default is an object or array that neither `ref()` nor a width constructor made.
+ * @throws If `name` is already registered with a different shape.
  */
 export function component<N extends string, T extends Record<string, FieldDefault>>(
   name: N,
@@ -569,8 +580,11 @@ export function component(name: string, fields?: Record<string, unknown>): unkno
  * @param defs - Name to field defaults. An empty defaults object declares a tag.
  * @returns A fresh object with the same keys mapping to registered descriptors; a name already
  *   registered with equal shape maps to the existing descriptor rather than a new one.
- * @throws If any field name is not an ASCII identifier, any default is an object other than a
- *   marker, or any name is already registered with a different shape.
+ * @throws If an entry's defaults are not a plain object.
+ * @throws If any field name is not an ASCII identifier, is `__proto__`, or starts with
+ *   `__ecstatic_`.
+ * @throws If any default is an object or array that neither `ref()` nor a width constructor made.
+ * @throws If any name is already registered with a different shape.
  */
 export function components<T extends Record<string, Record<string, FieldDefault>>>(
   defs: T,

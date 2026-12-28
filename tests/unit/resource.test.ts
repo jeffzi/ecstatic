@@ -90,6 +90,18 @@ describe("resource", () => {
       expect(message).toContain("resource");
     });
 
+    it("rejects a field named __proto__", () => {
+      expect(() => resource("ResourceTestReservedProto", { ["__proto__"]: 0 })).toThrow(
+        "__proto__",
+      );
+    });
+
+    it("accepts the __ecstatic_ prefix, which only components and relations reserve", () => {
+      const Prefixed = resource("ResourceTestEcstaticPrefix", { __ecstatic_custom: 7 });
+
+      expect(getResource(createWorld(), Prefixed)).toStrictEqual({ __ecstatic_custom: 7 });
+    });
+
     it("accepts field names starting with a letter or underscore", () => {
       expect(() =>
         resource("ResourceTestFieldValidation_valid", {

@@ -18,8 +18,7 @@ const Stunned = component("Stunned");
 const Boost = component("Boost");
 const Body = component("Body", { z: false, a: "", m: 0 });
 const Packed = component("Packed", { w: u8(0), o: ref() });
-// @ts-expect-error array defaults sit outside FieldDefault but are accepted at runtime
-const Mixed = component("Mixed", { b: 0, Z: false, _q: [0] });
+const Mixed = component("Mixed", { b: 0, Z: false, _q: "" });
 const ChildOf = relation("ChildOf", { order: 0 });
 const CommaName = component("A,B");
 const A = component("A");
@@ -68,7 +67,7 @@ describe("assertShape", () => {
         key: "c6:Packed{1:o=p,1:w=n}|",
       },
       {
-        name: "mixed-case names in code-unit order and an array as plain",
+        name: "mixed-case names in code-unit order",
         arch: archetype([Mixed]),
         key: "c5:Mixed{1:Z=b,2:_q=p,1:b=n}|",
       },
