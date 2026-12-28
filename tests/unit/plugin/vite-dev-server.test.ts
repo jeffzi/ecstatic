@@ -596,6 +596,50 @@ describe("ecstatic() for Vite in a dev server", () => {
     SPAWN_TIMEOUT_MS,
   );
 
+  it(
+    "tells the client only to reload for a reported edit that one reader accepts and two that read each other do not",
+    async () => {
+      const readsSpare = `import type { RightRow as SpareRow } from "./spare.js";
+declare const spares: Storage<typeof SpareRow>;
+each(spares, (e) => {
+    e.Right.x += 1;
+});
+`;
+      const accepting = `${rowsSource("Reader", "Right", { from: "spare" })}import.meta.hot?.accept();\n`;
+      const files = { [LEFT_FILE]: `${LEFT_SOURCE}${readsSpare}`, [READER_FILE]: accepting };
+      const rows = await startRowsServer({}, {}, files);
+      for (const file of [LEFT_FILE, RIGHT_FILE, READER_FILE]) await rows.serve("client", file);
+      const send = vi.spyOn(rows.server.environments.client.hot, "send");
+
+      await rows.edit(SPARE_FILE, EDITED_RIGHT_SOURCE);
+      await vi.waitFor(() => {
+        expect(send).toHaveBeenCalled();
+      });
+
+      expect(send.mock.calls).toStrictEqual([[FULL_RELOAD]]);
+    },
+    SPAWN_TIMEOUT_MS,
+  );
+
+  it(
+    "sends the client the update alone for a reported edit when the only reader, which it reads back, accepts it",
+    async () => {
+      const files = { [LEFT_FILE]: `${LEFT_SOURCE}import.meta.hot?.accept();\n` };
+      const rows = await startRowsServer({}, {}, files);
+      await rows.serve("client", LEFT_FILE);
+      await rows.serve("client", RIGHT_FILE);
+      const send = vi.spyOn(rows.server.environments.client.hot, "send");
+
+      await rows.edit(RIGHT_FILE, EDITED_RIGHT_SOURCE);
+      await vi.waitFor(() => {
+        expect(send).toHaveBeenCalled();
+      });
+
+      expect(send.mock.calls).toStrictEqual([[expect.objectContaining({ type: "update" })]]);
+    },
+    SPAWN_TIMEOUT_MS,
+  );
+
   describe("when a module is first compiled while a file it names cannot be read", () => {
     it(
       "serves the module compiled again once the file is created, its directory with it",

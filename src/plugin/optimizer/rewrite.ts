@@ -30,6 +30,11 @@ export interface RewrittenModule {
    */
   readonly consulted: readonly string[];
   /**
+   * The path of each import the rewrite depends on that names no module yet, as the import writes
+   * it, extension included; sorted and unique. An import by a package's or an alias's name has none.
+   */
+  readonly missing: readonly string[];
+  /**
    * Whether a change to a file `consulted` leaves out can change the rewrite: an import it depends
    * on names no module yet, or analyzing the file threw.
    */
@@ -154,6 +159,7 @@ async function rewriteModule(
         detail: thrownMessage(error),
       },
       consulted: [],
+      missing: [],
       incomplete: true,
     };
   }
@@ -161,14 +167,18 @@ async function rewriteModule(
   const { inlined, failed } = await emitRewrites(context, { view, source }, analysis, rewrites);
   const consulted = new Set([...declarationFiles(analysis.sites), ...analysis.unnamed]);
   if (inlined !== undefined) consulted.add(inlined.debug);
-  const incomplete = consulted.delete(UNRESOLVED_MODULE);
   consulted.delete(file);
+  const names = [...consulted].toSorted();
+  const unresolved = names.filter((name) => name.startsWith(UNRESOLVED_MODULE));
   return {
     output: inlined === undefined ? undefined : await inlined.file.print(),
     bails: [...bails, ...failed],
     fileBail: undefined,
-    consulted: [...consulted].toSorted(),
-    incomplete,
+    consulted: names.filter((name) => !name.startsWith(UNRESOLVED_MODULE)),
+    missing: unresolved
+      .map((name) => name.slice(UNRESOLVED_MODULE.length))
+      .filter((path) => path !== ""),
+    incomplete: unresolved.length > 0,
   };
 }
 

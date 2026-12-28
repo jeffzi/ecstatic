@@ -8,6 +8,7 @@ import {
   type Plugin,
   type PluginOption,
   type ServerOptions,
+  type UserConfig,
   type ViteDevServer,
 } from "vite";
 
@@ -19,6 +20,8 @@ export interface Host {
   readonly warnings: string[];
   /** Each warning as the plugin passed it to `this.warn`, in the order reported. */
   readonly logs: unknown[];
+  /** Each path the plugin asked the build to watch. */
+  readonly watched: string[];
   transform(code: string, id: string): Promise<unknown>;
   /** Starts the build's plugin hooks again, as a watch build does at each rebuild. */
   buildStart(): Promise<void>;
@@ -66,12 +69,18 @@ async function callHook(hook: unknown, context: object, ...args: unknown[]): Pro
  *
  * @param root - The Vite root.
  * @param plugin - The plugin under test.
+ * @param build - The config's build options.
  * @returns The started plugin, whose `close` ends the build.
  * @throws Error when the plugin's `buildStart` fails.
  */
-export async function startPlugin(root: string, plugin: Plugin): Promise<Host> {
+export async function startPlugin(
+  root: string,
+  plugin: Plugin,
+  build: UserConfig["build"] = {},
+): Promise<Host> {
   const warnings: string[] = [];
   const logs: unknown[] = [];
+  const watched: string[] = [];
   const context = {
     meta: { watchMode: false },
     // A build's environment, which every hook of a Vite plugin sees as `this.environment`.
@@ -83,13 +92,19 @@ export async function startPlugin(root: string, plugin: Plugin): Promise<Host> {
     error: (error: unknown): never => {
       throw error instanceof Error ? error : new Error(warningText(error));
     },
-    addWatchFile: (): void => {},
+    addWatchFile: (path: string): void => {
+      watched.push(path);
+    },
   };
-  await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [plugin] }, "build");
+  await resolveConfig(
+    { root, configFile: false, logLevel: "silent", plugins: [plugin], build },
+    "build",
+  );
   await callHook(plugin.buildStart, context);
   return {
     warnings,
     logs,
+    watched,
     transform: (code, id) => callHook(plugin.transform, context, code, id),
     buildStart: async () => {
       await callHook(plugin.buildStart, context);

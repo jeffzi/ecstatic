@@ -20,6 +20,8 @@ export class ServedProject {
   readonly #rewritable: ReadonlyMap<string, string>;
   /** Every file name the session gave, keyed by {@link fileKey}. */
   readonly #names = new Map<string, string>();
+  /** Whether a rewrite since the last {@link rereadIncomplete} depended on a file it cannot name. */
+  #incomplete = false;
 
   /**
    * @param session - The open session; the project owns it from here on.
@@ -91,6 +93,7 @@ export class ServedProject {
       async (view) => await this.#rewriter.rewrite(view, file),
     );
     for (const name of rewritten.consulted) this.#names.set(this.#key(name), name);
+    if (rewritten.incomplete) this.#incomplete = true;
     return rewritten;
   }
 
@@ -101,6 +104,15 @@ export class ServedProject {
    */
   changed(id: string): void {
     this.#session.notifyChanged([this.#names.get(this.#key(id)) ?? id]);
+  }
+
+  /**
+   * Makes the next rewrite read every file from the disk again when an earlier one depended on a file
+   * it could not name, whose creation or change no file event may have reported.
+   */
+  rereadIncomplete(): void {
+    if (this.#incomplete) this.#session.reread();
+    this.#incomplete = false;
   }
 
   /** Ends the session's compiler process; closing again does nothing. */

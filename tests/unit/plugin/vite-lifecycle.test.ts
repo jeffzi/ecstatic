@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { Checker, Program } from "typescript/async";
@@ -44,8 +44,12 @@ const ADDED_FIELD = "banana";
 const LISTING_FAILURE = "listing went bananas";
 
 /** A module that names its archetype only as a type, so the bundle never imports the schema. */
-const TYPED_SOURCE = `import { each, type Storage } from "../src/ecstatic/index.js";
-import type { Mover } from "./schema.js";
+const TYPED_SOURCE = typedSource("./schema.js");
+
+/** A module that names its archetype only as a type, from the schema `specifier` names. */
+function typedSource(specifier: string): string {
+  return `import { each, type Storage } from "../src/ecstatic/index.js";
+import type { Mover } from "${specifier}";
 
 declare const movers: Storage<typeof Mover>;
 
@@ -53,6 +57,10 @@ each(movers, (e) => {
     e.Position.x += 1;
 });
 `;
+}
+
+/** The call of {@link typedSource} a rewrite removes. */
+const TYPED_CALL = "each(movers";
 
 const SCHEMA_FILE = "app/schema.ts";
 
@@ -345,6 +353,114 @@ describe("ecstatic() for Vite", () => {
 
       expect(output).toContain(ADDED_FIELD);
     });
+  });
+
+  describe("in a watch build whose module names a missing schema only as a type", () => {
+    /** A watch build of a module that names the missing schema `specifier`, once it generated a bundle. */
+    async function startWithout(specifier: string) {
+      const watchRoot = createProject(mainProject({ [MAIN_FILE]: typedSource(specifier) }));
+      const probe = processProbe(await runningProcesses());
+      const watcher = await startWatchBuild(watchRoot, probe);
+      onTestFinished(async () => watcher.close());
+      await waitForBundles(probe, 1);
+      await waitUntilIdle(probe);
+      return { watchRoot, probe, main: () => probe.outputs.get(viteId(watchRoot, MAIN_FILE)) };
+    }
+
+    it(
+      "rewrites the module once the schema is created in a new directory",
+      async () => {
+        const { watchRoot, probe, main } = await startWithout("./rows/schema.js");
+        expect(main()).toContain(TYPED_CALL);
+
+        writeFixture(
+          projectPath(watchRoot, "app/rows/schema.ts"),
+          schemaSource("x: 0").replace("../src", "../../src"),
+        );
+        await waitForBundles(probe, 2);
+
+        expect(main()).not.toContain(TYPED_CALL);
+      },
+      WATCH_SETUP_TIMEOUT_MS,
+    );
+
+    it(
+      "rewrites the module at the next rebuild when the schema is created beside the output directory",
+      async () => {
+        const { watchRoot, probe, main } = await startWithout("../schema.js");
+        writeFixture(
+          projectPath(watchRoot, "schema.ts"),
+          schemaSource("x: 0").replace("../src", "./src"),
+        );
+
+        writeFixture(projectPath(watchRoot, MAIN_FILE), `${typedSource("../schema.js")}\n`);
+        await waitForBundles(probe, 2);
+        await waitUntilIdle(probe);
+
+        expect(main()).not.toContain(TYPED_CALL);
+        expect(probe.bundles).toBe(2);
+      },
+      WATCH_SETUP_TIMEOUT_MS,
+    );
+  });
+
+  describe("when a build's module names a missing schema only as a type", () => {
+    it.each([
+      {
+        name: "the directory to hold it",
+        specifier: "./schema.js",
+        build: {},
+        watched: ["app"],
+      },
+      {
+        name: "nothing when that directory holds the output directory",
+        specifier: "./schema.js",
+        build: { outDir: "app/dist" },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory holds an output's own directory",
+        specifier: "./schema.js",
+        build: { rolldownOptions: { output: { dir: "app/dist" } } },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory is in the output directory",
+        specifier: "./schema.js",
+        build: { outDir: "." },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory is the root",
+        specifier: "../schema.js",
+        build: { outDir: "../dist" },
+        watched: [],
+      },
+      {
+        name: "nothing when a directory in the root has the schema's name",
+        specifier: "../src",
+        build: {},
+        watched: [],
+      },
+      {
+        name: "nothing for a specifier that is no path",
+        specifier: "banana",
+        build: {},
+        watched: [],
+      },
+    ])(
+      "watches $name",
+      async ({ specifier, build: options, watched }) => {
+        const host = await startPlugin(root, ecstatic(), options);
+        onTestFinished(() => host.close());
+
+        await host.transform(typedSource(specifier), viteId(root, MAIN_FILE));
+
+        const directories = host.watched.filter((path) => statSync(path).isDirectory());
+        expect(directories).toStrictEqual(watched.map((dir) => projectPath(root, dir)));
+      },
+      SPAWN_TIMEOUT_MS,
+    );
   });
 
   it(

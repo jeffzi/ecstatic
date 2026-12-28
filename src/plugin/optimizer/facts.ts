@@ -160,8 +160,8 @@ export interface Site {
   /**
    * The files whose edit can change how the site is rewritten, sorted and without duplicates: those
    * declaring what analysis consulted, and the modules re-exporting it, with
-   * {@link UNRESOLVED_MODULE} when an import on the way names no module. The build reports them as
-   * dependencies. Add to it with {@link addDeclarationFile}.
+   * {@link UNRESOLVED_MODULE} and a path when an import on the way names no module. The build
+   * reports them as dependencies. Add to it with {@link addDeclarationFile}.
    */
   readonly declarationFiles: string[];
   /**
@@ -253,10 +253,12 @@ export interface QueryTarget {
 }
 
 /**
- * Stands among declaration files for each module specifier that names no module: its file is
- * missing, or holds no import or export yet. The compiler does not tell which file it looked for.
+ * Starts the entry that stands among declaration files for a module specifier that names no module:
+ * its file is missing, or holds no import or export yet. The path the specifier names follows it, as
+ * written, extension included; nothing does when the specifier is no path. The compiler does not
+ * tell which files it looked for. No file name starts with it, as file names are absolute.
  */
-export const UNRESOLVED_MODULE = "";
+export const UNRESOLVED_MODULE = "unresolved:";
 
 /**
  * Adds a declaration file to a site, keeping its list sorted and free of duplicates.

@@ -774,9 +774,17 @@ describe("createRewriter", () => {
         const rewritten = await rewriteText(source);
 
         expect(rewritten.incomplete).toBe(true);
-        expect(rewritten.consulted).not.toContain("");
+        expect(rewritten.missing).toStrictEqual([path("app/absent.js")]);
+        expect(rewritten.consulted).not.toContain(rewritten.missing[0]);
       },
     );
+
+    it("names no missing file for an import of a package that is not installed", async () => {
+      const rewritten = await rewriteText('import { each } from "banana";\neach();\n');
+
+      expect(rewritten.incomplete).toBe(true);
+      expect(rewritten.missing).toStrictEqual([]);
+    });
 
     it("lists the module that lacks the op a call imports from it", async () => {
       const source = 'import { each } from "./components.js";\neach();\n';
@@ -835,6 +843,7 @@ describe("createRewriter", () => {
             detail: THROWN,
           },
           consulted: [],
+          missing: [],
           incomplete: true,
         });
       });

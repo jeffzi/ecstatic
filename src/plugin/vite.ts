@@ -2,9 +2,17 @@
  * The ecstatic Vite plugin: rewrites the `each()` and `query()` calls of every module the project's
  * program holds into inlined loops, before Vite strips the module's types.
  */
-import { resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-import type { DevEnvironment, Environment, EnvironmentModuleNode, Plugin, Rolldown } from "vite";
+import type {
+  DevEnvironment,
+  Environment,
+  EnvironmentModuleNode,
+  Plugin,
+  ResolvedConfig,
+  Rolldown,
+} from "vite";
 
 import { bailDiagnostics, locatedMessage } from "./optimizer/diagnostics.js";
 import { fileKey } from "./optimizer/file-names.js";
@@ -43,6 +51,7 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
   const strict = options.strict ?? false;
   let root = process.cwd();
   let serving = false;
+  let outputs: readonly string[] = [];
   const app = new ServedApp(async (context) => {
     return await openServedProject(context, resolve(root, options.project ?? DEFAULT_PROJECT));
   });
@@ -52,12 +61,15 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
     configResolved(config) {
       root = config.root;
       serving = config.command === "serve";
+      outputs = outputDirectories(config);
     },
     async buildStart() {
       await app.start(this);
     },
     async transform(code, id) {
-      return await transformModule(this, app, { code, id, strict });
+      const handed = { code, id, strict };
+      if (serving) return await transformModule(this, app, handed);
+      return await transformModule(this, app, handed, { root, outputs });
     },
     async watchChange(id) {
       await app.fileChanged(id);
@@ -117,6 +129,9 @@ function updateEnds(
   );
 }
 
+/** Tells every client of an environment to load its page again. */
+const FULL_RELOAD = { type: "full-reload", path: "*" } as const;
+
 /**
  * Tells an environment's clients that a module changed.
  *
@@ -126,9 +141,7 @@ function updateEnds(
  */
 async function reload(environment: DevEnvironment, node: EnvironmentModuleNode): Promise<void> {
   if (updateEnds(node)) await environment.reloadModule(node);
-  else if (environment.config.server.hmr !== false) {
-    environment.hot.send({ type: "full-reload", path: "*" });
-  }
+  else if (environment.config.server.hmr !== false) environment.hot.send(FULL_RELOAD);
 }
 
 /**
@@ -244,12 +257,14 @@ class ServedModules {
   /**
    * The modules a hot update of `file` updates: those Vite found, and the ones that read the file
    * which it left out. Vite updates the importers of a changed module only up to one that accepts
-   * the update, which can be the changed module itself.
+   * the update, which can be the changed module itself. When Vite would tell the clients nothing of
+   * one of them, they are told to reload here instead.
    *
    * @param environment - The updated environment.
    * @param file - The changed file.
    * @param modules - The modules Vite found for the update.
-   * @returns The modules to update, or undefined when Vite left none out.
+   * @returns The modules to update, none once the clients were told to reload, or undefined when
+   *   Vite left none out.
    */
   modulesToUpdate(
     environment: DevEnvironment,
@@ -260,7 +275,12 @@ class ServedModules {
     for (const [owner, node] of this.#dependents(fileKey(file))) {
       if (owner === environment && !modules.includes(node)) missing.push(node);
     }
-    return missing.length === 0 ? undefined : [...modules, ...missing];
+    const updated = [...modules, ...missing];
+    if (!updated.every((node) => updateEnds(node))) {
+      environment.hot.send(FULL_RELOAD);
+      return [];
+    }
+    return missing.length === 0 ? undefined : updated;
   }
 
   /**
@@ -304,7 +324,8 @@ class ServedApp {
    */
   async start(context: HookContext): Promise<void> {
     this.#left.delete(context.environment);
-    await this.join(context);
+    const project = await this.join(context);
+    project?.rereadIncomplete();
   }
 
   /**
@@ -382,6 +403,8 @@ interface HandedModule {
  * @param context - The transform's plugin context.
  * @param app - The project, and what each environment served from it.
  * @param module - The module.
+ * @param build - The directories of the build; absent in a dev server, whose watcher reports every
+ *   file under its root.
  * @returns The rewritten text with its source map, or undefined when the module is left unchanged.
  * @throws When the project cannot open, its session ended, or the rewrite fails; and under strict,
  *   the error listing the module's bails.
@@ -390,6 +413,7 @@ async function transformModule(
   context: TransformContext,
   app: ServedApp,
   { code, id, strict }: HandedModule,
+  build?: BuildDirectories,
 ): Promise<Rolldown.TransformResult> {
   if (id.includes("?")) return undefined;
   const project = await app.join(context);
@@ -401,9 +425,70 @@ async function transformModule(
   const rewritten = await rewriteCurrent(project, modules, file, code);
   modules.record(context.environment, id, rewritten);
   for (const consulted of rewritten.consulted) context.addWatchFile(consulted);
+  if (build !== undefined) {
+    for (const directory of missingDirectories(rewritten, build)) context.addWatchFile(directory);
+  }
   reportBails(context, id, rewritten, strict);
   const { output } = rewritten;
   return output === undefined ? undefined : { code: output.text, map: output.map };
+}
+
+/** The directories a build must not watch whole: its root, and those it writes to. */
+interface BuildDirectories {
+  readonly root: string;
+  readonly outputs: readonly string[];
+}
+
+/**
+ * The directories a build writes to, in any environment.
+ *
+ * @param config - The resolved config.
+ * @returns The absolute directories.
+ */
+function outputDirectories({ root, environments }: ResolvedConfig): string[] {
+  return Object.values(environments).flatMap(({ build: { outDir, rolldownOptions } }) =>
+    [rolldownOptions.output ?? {}].flat().map((output) => resolve(root, output.dir ?? outDir)),
+  );
+}
+
+/**
+ * The directories to watch for the missing files a rewrite depends on, since a watcher never reports
+ * a path that did not exist when it was told to watch it. A directory is watched whole, so one that
+ * holds the root or shares files with an output directory is left out: the build would rebuild for
+ * every file of the project, or without end for its own output.
+ *
+ * @param rewritten - The rewrite.
+ * @param build - The directories of the build.
+ * @returns The nearest directory that exists around each missing file, each once.
+ */
+function missingDirectories(
+  { missing }: RewrittenModule,
+  { root, outputs }: BuildDirectories,
+): Set<string> {
+  const directories = new Set(missing.map((path) => existingDirectory(dirname(path))));
+  for (const directory of directories) {
+    const writes = outputs.some((output) => holds(directory, output) || holds(output, directory));
+    if (writes || holds(directory, root)) directories.delete(directory);
+  }
+  return directories;
+}
+
+/** The nearest directory that exists, from `directory` up. */
+function existingDirectory(directory: string): string {
+  return existsSync(directory) ? directory : existingDirectory(dirname(directory));
+}
+
+/** Whether `directory` is `path` or holds it, whatever links lead to either. */
+function holds(directory: string, path: string): boolean {
+  const between = relative(realPath(directory), realPath(path));
+  return !/^\.\.(?:[/\\]|$)/u.test(between) && !isAbsolute(between);
+}
+
+/** The path with every link in the part of it that exists followed. */
+function realPath(path: string): string {
+  return existsSync(path)
+    ? realpathSync.native(path)
+    : join(realPath(dirname(path)), basename(path));
 }
 
 /**

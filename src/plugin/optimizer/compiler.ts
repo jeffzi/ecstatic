@@ -317,7 +317,8 @@ export function configuredProject(snapshot: Snapshot, tsconfig: string): Project
  *
  * @param snapshot - Snapshot the update builds on.
  * @param files - Text to serve, keyed by absolute file name.
- * @param changed - Absolute names of files changed on disk since `snapshot`, created ones too.
+ * @param changed - Absolute names of files changed on disk since `snapshot`, created ones too;
+ *   `"all"` when any file may have.
  * @returns The new snapshot, its programs rebuilt, or `snapshot` itself when the compiler answers
  *   with it.
  * @throws When the compiler process has exited.
@@ -325,15 +326,16 @@ export function configuredProject(snapshot: Snapshot, tsconfig: string): Project
 export async function updateSnapshot(
   snapshot: Snapshot,
   files: Readonly<Record<string, string>>,
-  changed: readonly string[],
+  changed: readonly string[] | "all",
 ): Promise<Snapshot> {
   const served: Record<string, string> = {};
   for (const [name, text] of Object.entries(files)) served[compilerFileName(name)] = text;
-  const names = changed.map((name) => compilerFileName(name));
+  const names = changed === "all" ? [] : changed.map((name) => compilerFileName(name));
   return await snapshot.update({
     fileSystem: { kind: "layer", files: served },
     // The compiler looks for a file whose directory was missing again only once told it was created.
-    fileNotifications: { changed: names, created: names },
+    fileNotifications:
+      changed === "all" ? { invalidateAll: true } : { changed: names, created: names },
     // Without it the snapshot keeps the program built before the update.
     ensurePrograms: true,
   });

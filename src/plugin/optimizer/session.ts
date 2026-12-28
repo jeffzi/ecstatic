@@ -157,6 +157,12 @@ export interface Session {
    */
   notifyChanged(files: readonly string[]): void;
   /**
+   * Makes the session read every file from the disk again before it next answers from its state, in
+   * case files changed or appeared with no {@link Session.notifyChanged} naming them. A file the
+   * session serves keeps its served text.
+   */
+  reread(): void;
+  /**
    * Parses a file outside the project's program. The parse is kept, and answers every later call
    * until the file's text on disk changes.
    *
@@ -329,7 +335,8 @@ class ProjectSession implements Session {
   readonly #parses = new Map<string, KeptParse>();
   /** The ends of the running {@link ProjectView.use} calls. */
   readonly #uses = new Set<Promise<void>>();
-  readonly #changed: string[] = [];
+  /** The files reported changed since the last update; `"all"` when any file may have changed. */
+  #changed: string[] | "all" = [];
   #closing: Promise<void> | undefined;
   readonly #compiler: Compiler;
   readonly #closeTimeoutMs: number;
@@ -378,7 +385,11 @@ class ProjectSession implements Session {
   }
 
   notifyChanged(files: readonly string[]): void {
-    this.#changed.push(...files);
+    if (this.#changed !== "all") this.#changed.push(...files);
+  }
+
+  reread(): void {
+    this.#changed = "all";
   }
 
   async parse(file: string): Promise<SourceFile> {
@@ -424,7 +435,8 @@ class ProjectSession implements Session {
    * @throws When the compiler process exited.
    */
   async #advance(files: Readonly<Record<string, string>>): Promise<CountedSnapshot> {
-    const changed = this.#changed.splice(0);
+    const changed = this.#changed;
+    this.#changed = [];
     // A failed update stays the latest, so every later update reports the same failure rather
     // than building on a snapshot that missed these changes.
     this.#latest = this.#latest.then(async (base) => {
@@ -444,7 +456,9 @@ class ProjectSession implements Session {
    * @throws When the compiler process exited.
    */
   async #current(): Promise<CountedSnapshot> {
-    return await (this.#changed.length === 0 ? this.#latest : this.#advance({}));
+    return await (this.#changed !== "all" && this.#changed.length === 0
+      ? this.#latest
+      : this.#advance({}));
   }
 
   /**
