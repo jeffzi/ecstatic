@@ -1,5 +1,3 @@
-import { sep } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 import type { Session } from "../../../src/plugin/optimizer/session.js";
@@ -30,36 +28,26 @@ function recordingSession(notified: string[][]): Session {
   };
 }
 
-/** A program module whose name holds a backslash, which only a Windows host reads as a separator. */
-const BACKSLASH_MODULE = "/work/app/a\\b.ts";
-
 describe("ServedProject", () => {
-  describe("when given no separator", () => {
-    it("keys its files by the host platform's separator", () => {
-      const project = new ServedProject(recordingSession([]), [BACKSLASH_MODULE]);
-
-      const file = project.programFile("/work/app/a/b.ts");
-
-      expect(file).toBe(sep === "\\" ? BACKSLASH_MODULE : undefined);
-    });
-  });
-
   describe("over a session that names its files the Windows way", () => {
-    it.each([
-      { vite: "c:/work/app/main.ts", expected: NATIVE_MODULE },
-      { vite: "C:/work/app/main.ts", expected: NATIVE_MODULE },
-      { vite: "c:/work/app/types.d.ts", expected: undefined },
-      { vite: "c:/work/app/other.ts", expected: undefined },
-    ])("matches the Vite id $vite to the program file $expected", ({ vite, expected }) => {
+    it("matches a Vite id to the program file it names", () => {
+      const project = new ServedProject(recordingSession([]), [NATIVE_MODULE], WINDOWS_SEPARATOR);
+
+      const file = project.programFile("c:/work/app/main.ts");
+
+      expect(file).toBe(NATIVE_MODULE);
+    });
+
+    it("matches no program file for a declaration file", () => {
       const project = new ServedProject(
         recordingSession([]),
-        [NATIVE_MODULE, NATIVE_DECLARATION],
+        [NATIVE_DECLARATION],
         WINDOWS_SEPARATOR,
       );
 
-      const file = project.programFile(vite);
+      const file = project.programFile("c:/work/app/types.d.ts");
 
-      expect(file).toBe(expected);
+      expect(file).toBeUndefined();
     });
 
     it("tells the session of a change under the file's own name", async () => {

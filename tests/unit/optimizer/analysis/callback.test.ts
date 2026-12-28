@@ -16,8 +16,8 @@ import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import {
   openProject,
   projectPath,
-  RUNTIME_TSCONFIG,
   runtimeProject,
+  runtimeTsconfig,
   SPAWN_TIMEOUT_MS,
 } from "../project.js";
 import {
@@ -798,17 +798,12 @@ describe("a script file's top-level NDEBUG", () => {
   ])(
     "records NDEBUG $name",
     async ({ path, bound }) => {
-      const config: { compilerOptions: Record<string, unknown> } = JSON.parse(RUNTIME_TSCONFIG);
       const opened = await openProject(
         runtimeProject({
-          "tsconfig.json": JSON.stringify({
-            ...config,
-            compilerOptions: {
-              ...config.compilerOptions,
-              module: "esnext",
-              moduleResolution: "bundler",
-              moduleDetection: "legacy",
-            },
+          "tsconfig.json": runtimeTsconfig({
+            module: "esnext",
+            moduleResolution: "bundler",
+            moduleDetection: "legacy",
           }),
           "app/script.ts": SCRIPT_SOURCE,
           "app/neighbor.ts": NEIGHBOR_SOURCE,

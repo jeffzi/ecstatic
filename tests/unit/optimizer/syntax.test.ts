@@ -94,6 +94,13 @@ const REFERENCE_CASES = [
     expected: false,
   },
   { name: "a type annotation", source: "let v: Base;", text: "Base", nth: 0, expected: false },
+  {
+    name: "the name of a meta-property",
+    source: "function f() { new.target; }",
+    text: "target",
+    nth: 0,
+    expected: false,
+  },
 ];
 
 const ARGUMENTS_READ_CASES = [
@@ -124,14 +131,18 @@ const SOURCES = [
 
 const CASE_STEM = "app/case";
 
+/** A file with JSX, which a `.ts` case file cannot hold. */
+const JSX_FILE = "app/attribute.tsx";
+
 let root = "";
 let session: Session;
 let view: ProjectView;
 
 beforeAll(async () => {
   ({ root, session, view } = await openProject({
-    "tsconfig.json": appTsconfig(),
+    "tsconfig.json": appTsconfig({ jsx: "preserve" }),
     ...caseFiles(CASE_STEM, SOURCES),
+    [JSX_FILE]: "<Row arguments={1} />;",
   }));
 }, SPAWN_TIMEOUT_MS);
 
@@ -223,5 +234,15 @@ describe("isArgumentsRead", () => {
     const read = isArgumentsRead(id);
 
     expect(read).toBe(expected);
+  });
+
+  it("answers false for a JSX attribute name", async () => {
+    const file = await view.sourceFile(projectPath(root, JSX_FILE));
+    const [id] = identifiersNamed(file, "arguments");
+    if (id === undefined) throw new Error(`${JSX_FILE} names arguments nowhere`);
+
+    const read = isArgumentsRead(id);
+
+    expect(read).toBe(false);
   });
 });

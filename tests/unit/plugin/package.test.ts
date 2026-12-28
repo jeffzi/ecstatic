@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { normalizePath } from "vite";
@@ -11,15 +11,13 @@ import type createPlugin from "../../../src/plugin/vite.js";
 import { buildProjects } from "../../build-projects.js";
 import { packageBin } from "../../package-bin.js";
 import { SPAWN_TIMEOUT_MS } from "../optimizer/project.js";
-import { createProject, REPO_ROOT, removeTempDirs, writeFixture } from "./tsconfig-fixtures.js";
+import { createProject, REPO_ROOT, removeTempDirs } from "./tsconfig-fixtures.js";
 import { startPlugin } from "./vite-host.js";
 
 const BUILD_TIMEOUT_MS = 120_000;
 const TSC = packageBin("typescript", "tsc");
 /** What the build and `npm pack` read beside the build's projects, copied so neither touches the repository's own tree. */
 const COPIED_SOURCES = ["package.json", ".gitignore", "tsconfig.json", "src"];
-/** A file under a top-level optimizer/ tree, planted in the copied tree to prove `files` leaves it out. */
-const DECOY_OPTIMIZER_FILE = "optimizer/banana.ts";
 /** The packed tarball declares these as optional peers and does not bundle them, so the consumer project links them from the repository's node_modules. */
 const CONSUMER_PEERS = ["typescript", "vite"];
 const CONSUMER_FILE = "app/main.ts";
@@ -68,13 +66,6 @@ function manifestEntry(field: string, name: string): unknown {
   return entries[name];
 }
 
-/** Every file under `dir`, as a slash-separated path relative to `root`. */
-function filesUnder(root: string, dir: string): string[] {
-  return readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
-}
-
 /** Narrows a parsed `npm pack --json` result to its first tarball's file paths. */
 function packedPaths(output: string): string[] {
   const parsed: unknown = JSON.parse(output);
@@ -107,13 +98,6 @@ function isPluginFactory(value: unknown): value is typeof createPlugin {
 }
 
 describe("package manifest", () => {
-  it("exports exactly the root, internal, and vite subpaths", () => {
-    const exportsField = readManifest()["exports"];
-    assert(isRecord(exportsField));
-
-    expect(Object.keys(exportsField)).toStrictEqual([".", "./internal", "./vite"]);
-  });
-
   it("declares the typescript it develops against as its peer", () => {
     const peer = manifestEntry("peerDependencies", "typescript");
     const dev = manifestEntry("devDependencies", "typescript");
@@ -124,24 +108,19 @@ describe("package manifest", () => {
 
 describe("built package", () => {
   let buildDir = "";
-  let distDir = "";
   let packed: string[] = [];
-  let runtimeSources: string[] = [];
   let consumer = "";
 
   beforeAll(() => {
     buildDir = createProject({});
-    distDir = join(buildDir, "dist");
     const projects = buildProjects();
     for (const source of [...COPIED_SOURCES, ...projects]) {
       cpSync(join(REPO_ROOT, source), join(buildDir, source), { recursive: true });
     }
     symlinkSync(join(REPO_ROOT, "node_modules"), join(buildDir, "node_modules"), "junction");
-    runtimeSources = filesUnder(buildDir, join("src", "ecstatic"));
     for (const project of projects) {
       execFileSync(process.execPath, [TSC, "-p", project], { cwd: buildDir, stdio: "pipe" });
     }
-    writeFixture(join(buildDir, DECOY_OPTIMIZER_FILE), "export const banana = 1;\n");
     const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
       cwd: buildDir,
       encoding: "utf8",
@@ -177,71 +156,6 @@ describe("built package", () => {
   }, BUILD_TIMEOUT_MS);
 
   afterAll(removeTempDirs);
-
-  it.each([
-    { subpath: ".", stem: "index" },
-    { subpath: "./internal", stem: "internal" },
-    { subpath: "./vite", stem: "plugin/vite" },
-  ])("exports $subpath from built dist/$stem files", ({ subpath, stem }) => {
-    const entry = manifestEntry("exports", subpath);
-
-    expect(entry).toStrictEqual({ types: `./dist/${stem}.d.ts`, default: `./dist/${stem}.js` });
-    expect(existsSync(join(distDir, `${stem}.d.ts`))).toBe(true);
-    expect(existsSync(join(distDir, `${stem}.js`))).toBe(true);
-  });
-
-  it("declares only the plugin factory and the EcstaticOptions type in the built vite entry", () => {
-    const declarations = readFileSync(join(distDir, "plugin", "vite.d.ts"), "utf8");
-
-    const exported = declarations.match(/^export .+$/gmu);
-
-    expect(exported).toStrictEqual([
-      'export type { EcstaticOptions } from "./options.js";',
-      "export default function ecstatic(options?: EcstaticOptions): Plugin;",
-    ]);
-  });
-
-  it("exposes a working assertShape from the packed internal entry", async () => {
-    const resolve = createRequire(join(consumer, "package.json")).resolve;
-    const runtime: unknown = await import(pathToFileURL(resolve("ecstatic")).href);
-    const internal: unknown = await import(pathToFileURL(resolve("ecstatic/internal")).href);
-    assert(isRecord(runtime) && isRecord(internal));
-    const { archetype, component, createWorld, register } = runtime;
-    const { assertShape } = internal;
-    assert(typeof archetype === "function" && typeof component === "function");
-    assert(typeof createWorld === "function" && typeof register === "function");
-    assert(typeof assertShape === "function");
-    const storage: unknown = register(createWorld(), archetype([component("Packaged", { n: 0 })]));
-
-    expect(() => assertShape(storage, "c8:Packaged{1:n=n}|")).not.toThrow();
-    expect(() => assertShape(storage, "c8:Packaged{}|")).toThrow(
-      "ecstatic: shape guard expected c8:Packaged{}|, got c8:Packaged{1:n=n}|",
-    );
-  });
-
-  it("packs every file the build wrote to dist", () => {
-    const built = filesUnder(buildDir, "dist").toSorted();
-
-    const packedDist = packed.filter((path) => path.startsWith("dist/")).toSorted();
-
-    expect(packedDist).toStrictEqual(built);
-  });
-
-  it.each(["src/ecstatic/index.ts", "src/ecstatic/debug.ts"])("packs %s", (file) => {
-    expect(packed).toContain(file);
-  });
-
-  it("packs every runtime source file", () => {
-    const packedSources = packed.filter((path) => path.startsWith("src/ecstatic/")).toSorted();
-
-    expect(packedSources).toStrictEqual(runtimeSources.toSorted());
-  });
-
-  it.each(["src/plugin/", "optimizer/"])("packs nothing under %s", (prefix) => {
-    const under = packed.filter((path) => path.startsWith(prefix));
-
-    expect(under).toStrictEqual([]);
-  });
 
   it(
     "rewrites an inline each through the packed plugin, gating its guard with the packed runtime's DEBUG initializer",

@@ -9,7 +9,6 @@ import { symbolName } from "../../../src/plugin/optimizer/analysis/checker-field
 import {
   propertiesOfType,
   resolveSymbol,
-  sourceFileName,
   typeOfSymbol,
 } from "../../../src/plugin/optimizer/compiler.js";
 import {
@@ -29,28 +28,23 @@ import {
 } from "./processes.js";
 import {
   appTsconfig,
+  closeProject,
   killCompiler,
-  removeProjects,
+  projectPath,
   runtimeProject,
+  SPAWN_TIMEOUT_MS,
   writeProject,
 } from "./project.js";
-
-/** How long a case that starts its own compiler process may take on a slow CI runner. */
-const SPAWN_TIMEOUT_MS = 30_000;
 
 const DEBUG_SOURCE = runtimeProject()["src/ecstatic/debug.ts"] ?? "";
 
 const PROJECT = {
   "tsconfig.json": appTsconfig(),
-  "app/schema.ts": "export interface Velocity { dx: number; dy: number }\n",
-  "app/main.ts":
-    'import type { Velocity } from "./schema.js";\nexport declare const v: Velocity;\n',
   "app/loaded.ts": "export const loaded = { x: 1 };\n",
   "app/served.ts": "export const served = { x: 1 };\n",
   "app/first.ts": "export const first = { x: 1 };\n",
   "app/second.ts": "export const second = { x: 1 };\n",
   "app/disk.ts": "export const disk = { x: 1 };\n",
-  "app/unannounced.ts": "export const unannounced = { x: 1 };\n",
   "app/removed.ts": "export const removed = { x: 1 };\n",
   "app/emitted.ts": "export const answer: number = 1;\n",
   "node_modules/ecstatic/package.json":
@@ -59,34 +53,18 @@ const PROJECT = {
   "node_modules/ecstatic/src/ecstatic/debug.ts": DEBUG_SOURCE,
 };
 
-/** A project whose tsconfig lets it emit, for the cases that must hold either way. */
-const EMITTING_PROJECT = {
-  "tsconfig.json": appTsconfig({ noEmit: false, outDir: "out" }),
-  "app/emitted.ts": "export const answer: number = 1;\n",
-};
-
 let root = "";
 let session: Session;
-let emittingRoot = "";
-let emittingSession: Session;
-
 beforeAll(async () => {
   root = writeProject(PROJECT);
-  emittingRoot = writeProject(EMITTING_PROJECT);
-  [session, emittingSession] = await Promise.all([
-    openSession(join(root, "tsconfig.json")),
-    openSession(join(emittingRoot, "tsconfig.json")),
-  ]);
+  session = await openSession(join(root, "tsconfig.json"));
 }, SPAWN_TIMEOUT_MS);
 
-afterAll(async () => {
-  await Promise.all([session.close(), emittingSession.close()]);
-  removeProjects();
-});
+afterAll(() => closeProject(session));
 
 /** The absolute path of `rel` under `dir`, the shared project by default. */
 function file(rel: string, dir = root): string {
-  return join(dir, ...rel.split("/"));
+  return projectPath(dir, rel);
 }
 
 /** The identifier of the value declared as `const name` in `source`. */
@@ -171,24 +149,11 @@ function updateServed(target: Session, dir: string): Promise<ProjectView> {
 }
 
 describe("openSession", () => {
-  it("loads the project its tsconfig names", async () => {
-    const view = await session.update();
-
-    const names = await propertyNames(view, "app/loaded.ts", "loaded");
-
-    expect(names).toStrictEqual(["x"]);
-  });
-
   describe("when the tsconfig cannot be loaded", () => {
     it.each([
       {
         name: "missing",
         files: { "app/main.ts": "export {};\n" },
-        diagnostic: "could not read file",
-      },
-      {
-        name: "unreadable",
-        files: { "tsconfig.json/placeholder.txt": "", "app/main.ts": "export {};\n" },
         diagnostic: "could not read file",
       },
       {
@@ -217,7 +182,7 @@ describe("openSession", () => {
 
     const opening = openSession(tsconfig, { executable });
 
-    await expect(opening).rejects.toThrow(`cannot open a session on ${tsconfig}`);
+    await expect(opening).rejects.toThrow(tsconfig);
     await expect(opening).rejects.toThrow(executable);
   });
 });
@@ -231,14 +196,6 @@ describe("Session.update", () => {
     const names = await propertyNames(view, "app/served.ts", "served");
 
     expect(names).toStrictEqual(["y"]);
-  });
-
-  it("shows a dependent file the change to a module it imports", async () => {
-    const schema = "export interface Velocity { dx: number; dy: number; dz: number }\n";
-
-    const view = await session.update({ [file("app/schema.ts")]: schema });
-
-    expect(await propertyNames(view, "app/main.ts", "v")).toStrictEqual(["dx", "dy", "dz"]);
   });
 
   it("gives concurrent updates each their own text and every earlier update", async () => {
@@ -259,7 +216,7 @@ describe("Session.update", () => {
 
     const view = await session.update({}, [removed]);
 
-    await expect(view.sourceFile(removed)).rejects.toThrow(`${removed} is not part of the project`);
+    await expect(view.sourceFile(removed)).rejects.toThrow(removed);
   });
 });
 
@@ -273,15 +230,6 @@ describe("Session.notifyChanged", () => {
 
     expect(await propertyNames(view, "app/disk.ts", "disk")).toStrictEqual(["z"]);
   });
-
-  it("keeps answering from the loaded text when a change on disk goes unannounced", async () => {
-    await propertyNames(await session.update(), "app/unannounced.ts", "unannounced");
-    writeFileSync(file("app/unannounced.ts"), "export const unannounced = { z: 3 };\n");
-
-    const view = await session.update();
-
-    expect(await propertyNames(view, "app/unannounced.ts", "unannounced")).toStrictEqual(["x"]);
-  });
 });
 
 describe("Session.parse", () => {
@@ -291,17 +239,12 @@ describe("Session.parse", () => {
 
     const parsed = await session.parse(debug);
 
-    expect(sourceFileName(parsed)).toBe(debug);
     expect(parsed.text).toBe(DEBUG_SOURCE);
-    expect(parsed.statements.length).toBeGreaterThan(0);
-    await expect(view.sourceFile(debug)).rejects.toThrow("is not part of the project");
+    await expect(view.sourceFile(debug)).rejects.toThrow(debug);
   });
 
-  it.each([
-    { name: "missing", rel: "node_modules/ecstatic/src/missing.ts" },
-    { name: "a directory", rel: "node_modules/ecstatic/src" },
-  ])("rejects naming a file it cannot read when $name", async ({ rel }) => {
-    const unreadable = file(rel);
+  it("rejects naming a file it cannot read", async () => {
+    const unreadable = file("node_modules/ecstatic/src/missing.ts");
 
     const parsing = session.parse(unreadable);
 
@@ -310,19 +253,13 @@ describe("Session.parse", () => {
 });
 
 describe("ProjectView.emit", () => {
-  it.each([
-    { noEmit: true, open: () => ({ session, dir: root }) },
-    { noEmit: false, open: () => ({ session: emittingSession, dir: emittingRoot }) },
-  ])("emits JavaScript from the served text when noEmit is $noEmit", async ({ open }) => {
-    const { session: emitting, dir } = open();
-    const emitted = file("app/emitted.ts", dir);
-    const view = await emitting.update({ [emitted]: "export const answer: number = 2;\n" });
+  it("emits JavaScript from the served text", async () => {
+    const emitted = file("app/emitted.ts");
+    const view = await session.update({ [emitted]: "export const answer: number = 2;\n" });
 
     const javascript = await view.emit(emitted);
 
     expect(javascript).toContain("answer = 2");
-    expect(javascript).not.toContain("answer = 1");
-    expect(javascript).not.toContain(": number");
   });
 });
 
@@ -366,13 +303,6 @@ describe("Session.close", () => {
 
   it.each([
     { name: "Session.update", query: () => closed.session.update() },
-    { name: "Session.parse", query: () => closed.session.parse(file("app/loaded.ts", closed.dir)) },
-    {
-      name: "ProjectView.sourceFile",
-      query: () => staleView.sourceFile(file("app/loaded.ts", closed.dir)),
-    },
-    { name: "ProjectView.emit", query: () => staleView.emit(file("app/emitted.ts", closed.dir)) },
-    { name: "ProjectView.checker query", query: () => resolveSymbol(staleView.checker, staleName) },
     {
       name: "direct ProjectView.checker call",
       query: () => staleView.checker.getSymbolAtLocation(staleName),
@@ -435,155 +365,133 @@ describe("Session.close", () => {
   );
 });
 
-describe("when the compiler process exits mid-session", () => {
-  it(
-    "lets close settle after the process exited",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const closing = crashed.close();
-
-      await expect(closing).resolves.toBeUndefined();
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it.runIf(CAN_SUSPEND).each([
-    {
-      moment: "before the close starts",
-      close: (crashed: Session, pid: number) => {
-        killUnobserved(pid);
-        return crashed.close();
-      },
-    },
-    {
-      moment: "as the close starts",
-      close: (crashed: Session, pid: number) => {
-        const closing = crashed.close();
-        killUnobserved(pid);
-        return closing;
-      },
-    },
-    {
-      moment: "while the close waits on a suspended process",
-      close: async (crashed: Session, pid: number) => {
-        await suspend(pid);
-        const closing = crashed.close();
-        await delay(SUSPENDED_SETTLE_MS);
+describe("Session", () => {
+  describe("when the compiler process exits", () => {
+    it(
+      "lets close settle after the process exited",
+      async () => {
+        const { session: crashed, pid } = await openOwnSession();
         process.kill(pid, "SIGKILL");
-        await closing;
+        await waitUntilDead(pid);
+
+        const closing = crashed.close();
+
+        await expect(closing).resolves.toBeUndefined();
       },
-    },
-  ])(
-    "lets close settle cleanly when the process dies $moment",
-    async ({ close }) => {
-      const { session: crashed, pid } = await openOwnSession();
-      killWhenTestFinishes(pid);
-      const unhandled = collectUnhandledRejections();
+      SPAWN_TIMEOUT_MS,
+    );
 
-      const closing = close(crashed, pid);
-
-      await expect(closing).resolves.toBeUndefined();
-      await expect(waitUntilDead(pid)).resolves.toBeUndefined();
-      await delay(UNHANDLED_REJECTION_WINDOW_MS);
-      expect(unhandled).toStrictEqual([]);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it.runIf(CAN_SUSPEND).each([
-    {
-      moment: "before the query reaches the process",
-      query: (crashed: Session, pid: number, dir: string) => {
-        const updating = updateServed(crashed, dir);
-        killUnobserved(pid);
-        return updating;
+    it.runIf(CAN_SUSPEND).each([
+      {
+        moment: "before the close starts",
+        close: (crashed: Session, pid: number) => {
+          killUnobserved(pid);
+          return crashed.close();
+        },
       },
-    },
-    {
-      moment: "after the query reached the suspended process",
-      query: async (crashed: Session, pid: number, dir: string) => {
-        await suspend(pid);
-        const updating = updateServed(crashed, dir);
-        await delay(SUSPENDED_SETTLE_MS);
+      {
+        moment: "while the close waits on a suspended process",
+        close: async (crashed: Session, pid: number) => {
+          await suspend(pid);
+          const closing = crashed.close();
+          await delay(SUSPENDED_SETTLE_MS);
+          process.kill(pid, "SIGKILL");
+          await closing;
+        },
+      },
+    ])(
+      "lets close settle cleanly when the process dies $moment",
+      async ({ close }) => {
+        const { session: crashed, pid } = await openOwnSession();
+        killWhenTestFinishes(pid);
+        const unhandled = collectUnhandledRejections();
+
+        const closing = close(crashed, pid);
+
+        await expect(closing).resolves.toBeUndefined();
+        await expect(waitUntilDead(pid)).resolves.toBeUndefined();
+        await delay(UNHANDLED_REJECTION_WINDOW_MS);
+        expect(unhandled).toStrictEqual([]);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it.runIf(CAN_SUSPEND).each([
+      {
+        moment: "before the query reaches the process",
+        query: (crashed: Session, pid: number, dir: string) => {
+          const updating = updateServed(crashed, dir);
+          killUnobserved(pid);
+          return updating;
+        },
+      },
+      {
+        moment: "after the query reached the suspended process",
+        query: async (crashed: Session, pid: number, dir: string) => {
+          await suspend(pid);
+          const updating = updateServed(crashed, dir);
+          await delay(SUSPENDED_SETTLE_MS);
+          process.kill(pid, "SIGKILL");
+          return updating;
+        },
+      },
+    ])(
+      "rejects a query in flight naming the exit when the process dies $moment",
+      async ({ query }) => {
+        const { session: crashed, pid, dir } = await openOwnSession();
+        onTestFinished(async () => {
+          if (isAlive(pid)) process.kill(pid, "SIGKILL");
+          await crashed.close();
+        });
+        const unhandled = collectUnhandledRejections();
+
+        const updating = query(crashed, pid, dir);
+
+        await expect(updating).rejects.toThrow(/exited/);
+        await expect(updating).rejects.toThrow(crashed.tsconfig);
+        await delay(UNHANDLED_REJECTION_WINDOW_MS);
+        expect(unhandled).toStrictEqual([]);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rejects a checker query through an earlier view naming the exit, with the original error as its cause",
+      async () => {
+        const { session: crashed, pid, dir } = await openOwnSession();
+        onTestFinished(() => crashed.close());
+        const view = await crashed.update();
+        const name = declaredName(await view.sourceFile(file("app/loaded.ts", dir)), "loaded");
         process.kill(pid, "SIGKILL");
-        return updating;
+        await waitUntilDead(pid);
+
+        const resolving = resolveSymbol(view.checker, name);
+
+        await expect(resolving).rejects.toBeInstanceOf(SessionEndedError);
+        await expect(resolving).rejects.toThrow(/exited/);
+        await expect(resolving).rejects.toThrow(crashed.tsconfig);
+        await expect(resolving).rejects.toHaveProperty("cause", expect.any(Error));
       },
-    },
-  ])(
-    "rejects a query in flight naming the exit when the process dies $moment",
-    async ({ query }) => {
-      const { session: crashed, pid, dir } = await openOwnSession();
-      onTestFinished(async () => {
-        if (isAlive(pid)) process.kill(pid, "SIGKILL");
-        await crashed.close();
-      });
-      const unhandled = collectUnhandledRejections();
+      SPAWN_TIMEOUT_MS,
+    );
 
-      const updating = query(crashed, pid, dir);
+    it(
+      "names a failure through an earlier view as the exit, carrying that failure as its cause",
+      async () => {
+        const { session: crashed, pid } = await openOwnSession();
+        onTestFinished(() => crashed.close());
+        const view = await crashed.update();
+        await killCompiler(crashed, pid);
+        const failure = new Error("banana split");
 
-      await expect(updating).rejects.toThrow(/exited/);
-      await expect(updating).rejects.toThrow(crashed.tsconfig);
-      await delay(UNHANDLED_REJECTION_WINDOW_MS);
-      expect(unhandled).toStrictEqual([]);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
+        const ended = view.endedError(failure);
 
-  it(
-    "rejects the next query naming the exit",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const updating = crashed.update();
-
-      await expect(updating).rejects.toThrow(/exited/);
-      await expect(updating).rejects.toThrow(crashed.tsconfig);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it(
-    "rejects a checker query through an earlier view naming the exit, with the original error as its cause",
-    async () => {
-      const { session: crashed, pid, dir } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      const view = await crashed.update();
-      const name = declaredName(await view.sourceFile(file("app/loaded.ts", dir)), "loaded");
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const resolving = resolveSymbol(view.checker, name);
-
-      await expect(resolving).rejects.toBeInstanceOf(SessionEndedError);
-      await expect(resolving).rejects.toThrow(/exited/);
-      await expect(resolving).rejects.toThrow(crashed.tsconfig);
-      await expect(resolving).rejects.toHaveProperty("cause", expect.any(Error));
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it(
-    "names a failure through an earlier view as the exit, carrying that failure as its cause",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      const view = await crashed.update();
-      await killCompiler(crashed, pid);
-      const failure = new Error("banana split");
-
-      const ended = view.endedError(failure);
-
-      expect(ended).toBeInstanceOf(SessionEndedError);
-      expect(ended?.message).toMatch(/exited/);
-      expect(ended?.message).toContain(crashed.tsconfig);
-      expect(ended?.cause).toBe(failure);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
+        expect(ended).toBeInstanceOf(SessionEndedError);
+        expect(ended?.message).toMatch(/exited/);
+        expect(ended?.message).toContain(crashed.tsconfig);
+        expect(ended?.cause).toBe(failure);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+  });
 });

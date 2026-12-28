@@ -17,8 +17,8 @@ import {
   closeProject,
   openProject,
   projectPath,
-  RUNTIME_TSCONFIG,
   runtimeProject,
+  runtimeTsconfig,
   SHARED_ARCHETYPE_FILES,
   SPAWN_TIMEOUT_MS,
 } from "../project.js";
@@ -685,19 +685,6 @@ const REF_FIELDS_SHAPE: ArchShape = {
   optional: [],
 };
 
-/** The runtime tsconfig with `strictNullChecks` set, and the options that require it following it. */
-function runtimeTsconfig(strictNullChecks: boolean): string {
-  const config: { compilerOptions: Record<string, unknown> } = JSON.parse(RUNTIME_TSCONFIG);
-  return JSON.stringify({
-    ...config,
-    compilerOptions: {
-      ...config.compilerOptions,
-      strictNullChecks,
-      exactOptionalPropertyTypes: strictNullChecks,
-    },
-  });
-}
-
 describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
   "resolveShapes with strictNullChecks $strictNullChecks",
   ({ strictNullChecks }) => {
@@ -712,7 +699,11 @@ describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
         view: refView,
       } = await openProject(
         runtimeProject({
-          "tsconfig.json": runtimeTsconfig(strictNullChecks),
+          // exactOptionalPropertyTypes requires strictNullChecks.
+          "tsconfig.json": runtimeTsconfig({
+            strictNullChecks,
+            exactOptionalPropertyTypes: strictNullChecks,
+          }),
           "app/refs.ts": REF_FIELDS_SOURCE,
           "app/declared.d.ts": REF_FIELDS_DECLARATION,
           "app/declared-refs.ts": DECLARED_REF_FIELDS_SOURCE,

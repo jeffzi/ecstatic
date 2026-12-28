@@ -1,8 +1,5 @@
 /** Recognizes what a rewrite adds to a file in its printed text, and the names the file declares. */
 
-/** The namespace import of the internal entry a rewritten file's preamble opens with. */
-export const NAMESPACE_IMPORT = /^import \* as [\w$]+ from "ecstatic\/internal";$/mu;
-
 /** Opens the row loop of an inlined each. */
 export const ROW_LOOP = "for (let ";
 

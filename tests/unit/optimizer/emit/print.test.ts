@@ -455,6 +455,7 @@ describe("printSpliced", () => {
       expect(new SourceMap(printed.map).findEntry(line, column)).toMatchObject({
         generatedLine: line,
         generatedColumn: column,
+        originalSource: basename(file),
         originalLine: expected.line - 1,
         originalColumn: expected.column - 1,
       });

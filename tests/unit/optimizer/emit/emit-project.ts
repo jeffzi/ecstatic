@@ -24,8 +24,8 @@ import {
   caseFiles,
   openProject,
   projectPath,
-  RUNTIME_TSCONFIG,
   runtimeProject,
+  runtimeTsconfig,
 } from "../project.js";
 
 const execFileAsync = promisify(execFile);
@@ -44,10 +44,7 @@ const PACKAGE_JSON = JSON.stringify({
  * The runtime compiler options over the runtime and `app/*.ts` alone, so the emitted `.mts` files
  * written beside the cases stay out of the program.
  */
-const TSCONFIG = ((): string => {
-  const runtime: Record<string, unknown> = JSON.parse(RUNTIME_TSCONFIG);
-  return JSON.stringify({ ...runtime, include: ["src/**/*.ts", "app/*.ts"] });
-})();
+const TSCONFIG = runtimeTsconfig({}, ["src/**/*.ts", "app/*.ts"]);
 
 const SCHEMA_SOURCE = `import { archetype, component, createWorld, ref, register, relation, spawn, u8 } from "../src/ecstatic/index.js";
 

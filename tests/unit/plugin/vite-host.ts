@@ -1,5 +1,7 @@
 /** Drives a Vite plugin's build hooks by hand, as a Vite build calls them. */
-import { resolveConfig, type Plugin } from "vite";
+import { normalizePath, resolveConfig, type Plugin } from "vite";
+
+import { projectPath } from "../optimizer/project.js";
 
 /** A plugin started as a Vite build starts it, with the warnings it reported. */
 export interface Host {
@@ -19,6 +21,11 @@ export interface Host {
 export interface Transformed {
   readonly result: unknown;
   readonly logs: readonly unknown[];
+}
+
+/** The id Vite gives the slash-separated `rel` of `dir`: absolute, with `/` separators. */
+export function viteId(dir: string, rel: string): string {
+  return normalizePath(projectPath(dir, rel));
 }
 
 /** The text of a warning a plugin reports through `this.warn`. */
