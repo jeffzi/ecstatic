@@ -9,6 +9,8 @@
  * Width markers (f32, i32, etc.) select TypedArray constructors for storage.
  */
 
+import { structurallyEqual } from "./structural-equality.js";
+
 /** Module-level name registry: name → descriptor. Returns existing on equal shape, throws on conflict. */
 const seenNames = new Map<string, Record<string, unknown>>();
 
@@ -420,13 +422,7 @@ function shapeArraysMatch(
   incoming: Record<string, unknown>,
 ): boolean {
   for (const key of SHAPE_ARRAY_KEYS) {
-    const a = existing[key];
-    const b = incoming[key];
-    if (!Array.isArray(a) || !Array.isArray(b)) {
-      if (a !== b) return false;
-      continue;
-    }
-    if (!arraysIdentical(a, b)) return false;
+    if (!structurallyEqual(existing[key], incoming[key])) return false;
   }
   return true;
 }
@@ -451,8 +447,8 @@ function relationMetadataMatch(
  * @param existing - Descriptor currently in the registry.
  * @param incoming - Throwaway descriptor built from the new declaration.
  * @param options - Relation metadata of the new declaration; `undefined` means a plain component.
- * @returns Whether field names, default values, reference flags, column constructors, relation
- *   flag, and constraints all match element-wise by `===`.
+ * @returns Whether field names, default values, reference flags, and column constructors match by
+ *   `structurallyEqual`, and the relation flag and constraints match by `===`.
  */
 function shapesEqual(
   existing: Record<string, unknown>,

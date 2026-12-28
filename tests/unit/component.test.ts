@@ -184,6 +184,11 @@ describe("component", () => {
       { label: "fields", name: "IdempotentSpec_Fields", shape: { x: 0, y: 0 } },
       { label: "ref fields", name: "IdempotentSpec_Ref", shape: { r: ref() } },
       { label: "width-marked fields", name: "IdempotentSpec_F32", shape: { x: f32(1) } },
+      {
+        label: "NaN defaults",
+        name: "IdempotentSpec_NaN",
+        shape: { x: Number.NaN, y: f32(Number.NaN) },
+      },
     ])(
       "returns the identical descriptor for $label re-declared with equal shape",
       ({ name, shape }) => {

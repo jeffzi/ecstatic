@@ -45,6 +45,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `link`, or `enableMany` with an ID list despawns the entity being written
 - Leave no partly built entity behind when `spawn` throws, and leave the component disabled when a
   getter makes `enable` throw
+- Keep every ID a despawned slot has held dead until the slot is reused, and stop treating ID 0 as
+  alive in a world that has not spawned yet
+- Leave the storage unchanged when `spawnMany` rejects a negative or fractional count, or when a
+  getter in the overrides uses up the last entity IDs
+- Share an instance of an `Array`, `Date`, `Map`, or `Set` subclass held in a resource, instead of
+  copying it into a plain container
+- Accept an identical re-declaration of a component or resource whose default holds `NaN` or an
+  invalid `Date`
+- Throw an error that names the resource when a value given to `resource` or `setResource` contains
+  itself, instead of overflowing the stack
 - Keep an archetype's components and a relation's constraints unchanged when the array passed to
   `archetype()`, `Archetype()` or `relation()` is modified afterwards
 
