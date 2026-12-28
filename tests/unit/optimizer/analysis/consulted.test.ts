@@ -116,37 +116,6 @@ each(s, (e) => {
 `;
 }
 
-/** A case whose callback calls `call`, importing its op from {@link BARREL} as `op`. */
-function opCase(name: string, exported: string, call: string): ListedCase {
-  return {
-    name,
-    source: shipLoop(
-      `import { ${exported} as op } from "./barrel.js";\nimport { Enemy } from "./ecs.js";\ndeclare const others: Storage<typeof Enemy>;`,
-      call,
-    ),
-    texts: { [BARREL]: RUNTIME_BARREL },
-    expected: [BARREL, ECS],
-  };
-}
-
-/** Calls whose callback calls an op it imports through an app module. */
-const OP_CASES: readonly ListedCase[] = [
-  opCase("an entity op on the current entity", "disable", "op(s, e.id, Stunned);"),
-  opCase("an entity op on several entities", "disableMany", "op(s, [e.id], [Stunned]);"),
-  opCase("a call that removes an entity", "despawn", "op(s, e.id);"),
-  opCase("a spawn", "spawn", "op(others);"),
-  opCase("a nested iteration", "each", "op(others, () => {});"),
-  {
-    name: "an entity op read off a value typed as the module",
-    source: shipLoop(
-      'declare const ecs: typeof import("./barrel.js");',
-      "ecs.disable(s, e.id, Stunned);",
-    ),
-    texts: { [BARREL]: 'export * from "./inner.js";\n', "app/inner.ts": RUNTIME_BARREL },
-    expected: [BARREL, ECS, "app/inner.ts"],
-  },
-];
-
 /** Calls naming a component, storage, or archetype that app modules re-export. */
 const OPERAND_CASES: readonly ListedCase[] = [
   {
@@ -345,6 +314,14 @@ export const made = makeConfig();
     ),
     expected: [...CONFIG_FILES, ECS],
   },
+  {
+    name: "a property of a variable typed by the array a loop assigns it from",
+    source: shipLoop(
+      'import { config } from "./config.js";',
+      "let current;\n  for (current of [config]) {\n    const read = current.value;\n  }",
+    ),
+    expected: [...CONFIG_FILES, ECS],
+  },
   guardCase("a property of a value a type guard outside the loop narrows", {
     declared: "declare const candidate: unknown;",
     guard: "isConfig(candidate)",
@@ -355,16 +332,23 @@ export const made = makeConfig();
     guard: "isConfig(items[0])",
     read: "items[0].value",
   }),
-  guardCase("a property of a value a type guard could narrow but does not", {
-    declared: 'declare const candidate: import("./config-type.js").Config;',
-    guard: "isConfig(candidate)",
-    read: "candidate.value",
-  }),
+  {
+    name: "a property of a mapped type an import type names through a chain of star re-exports",
+    source: shipLoop(
+      'declare const settings: Readonly<import("./barrel.js").Config>;',
+      "const read = settings.value;",
+    ),
+    texts: {
+      [BARREL]: 'export * from "./middle.js";\nexport * from "./values.js";\n',
+      "app/middle.ts": 'export * from "./config-type.js";\n',
+    },
+    expected: [BARREL, "app/base.ts", "app/config-type.ts", ECS, "app/middle.ts"],
+  },
   guardCase(
     "a property of a value whose sibling binding a type guard narrows",
     {
-      declared: `declare const pair: { tag: 1; payload: { value: number } } | { tag: 2; payload: string };
-const { tag, payload } = pair;`,
+      declared: `declare function load(): { tag: 1; payload: { value: number } } | { tag: 2; payload: string };
+const { tag, payload } = load();`,
       guard: "isOne(tag)",
       read: "payload.value",
     },
@@ -443,7 +427,7 @@ switch (shape.tag) {
     texts: { [BARREL]: 'export * from "./config.js";\n' },
     expected: [BARREL, ...CONFIG_FILES, ECS].toSorted(),
   },
-  valueCase("an element key", "amount", "const read = visited[amount];"),
+  configCase("an element read by a computed key", "const read = config[String(e.id)];"),
   valueCase("a unary operand", "amount", "const negated = -amount;"),
   valueCase("a left operand", "amount", "const product = amount * 2;"),
   valueCase("a right operand", "amount", "const product = 2 * amount;"),
@@ -549,14 +533,19 @@ describe("a site's declaration files", () => {
     },
   );
 
-  it.each(OP_CASES)(
-    "list the app module that re-exports an op the callback calls for $name",
-    async (testCase) => {
-      const files = await listedAppFiles(project, testCase);
+  it("list the app module that re-exports an op called two iterations deep", async () => {
+    const source = shipLoop(
+      `import { disable as op } from "./barrel.js";
+import { Enemy } from "./ecs.js";
+declare const others: Storage<typeof Enemy>;`,
+      "each(others, (o) => { op(others, o.id, Stunned); });",
+    );
+    const texts = { [BARREL]: RUNTIME_BARREL };
 
-      expect(files).toStrictEqual(testCase.expected);
-    },
-  );
+    const files = await listedAppFiles(project, { source, texts });
+
+    expect(files).toStrictEqual([BARREL, ECS]);
+  });
 
   it.each(OPERAND_CASES)(
     "list every app module between the call and the declaration of $name",

@@ -563,7 +563,7 @@ describe("benchmarks", () => {
   it("compile every each call of the systems hoisted", () => {
     const systems = run.planned.get(systemsFile);
 
-    expect(systems?.bails).toStrictEqual([]);
+    expect(moduleOf(run, systemsFile).bails).toStrictEqual([]);
     expect(systems?.rewrites).not.toHaveLength(0);
     expect(
       systems?.rewrites.filter(({ mode }) => mode !== "hoisted").map(({ pos }) => pos.line),
@@ -579,6 +579,15 @@ describe("benchmarks", () => {
       .map(({ mode }) => mode);
 
     expect(modes).toStrictEqual(["realloc-safe"]);
+  });
+
+  it.each([
+    { suite: "iteration", file: iterationFile },
+    { suite: "query", file: queryFile },
+  ])("emit every loop planned for the $suite suite", ({ file }) => {
+    const reasons = moduleOf(run, file).bails.map(({ reason }) => reason);
+
+    expect(reasons).not.toContain("INTERNAL");
   });
 
   it("compile the helper_call query call realloc-safe", () => {

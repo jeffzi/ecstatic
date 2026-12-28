@@ -22,12 +22,8 @@ import {
   typeOfSymbol,
   typeSymbol,
 } from "../../../src/plugin/optimizer/compiler.js";
-import {
-  openSession,
-  type ProjectView,
-  type Session,
-} from "../../../src/plugin/optimizer/session.js";
-import { appTsconfig, removeProjects, writeProject } from "./project.js";
+import type { ProjectView, Session } from "../../../src/plugin/optimizer/session.js";
+import { appTsconfig, closeProject, openProject, SPAWN_TIMEOUT_MS } from "./project.js";
 
 const SCHEMA = `export interface Velocity { dx: number; dy: number }
 export const origin = { x: 0 };
@@ -66,21 +62,16 @@ let session: Session;
 let view: ProjectView;
 
 beforeAll(async () => {
-  root = writeProject({
+  ({ root, session, view } = await openProject({
     "tsconfig.json": appTsconfig({ lib: ["es2024"] }),
     "app/schema.ts": SCHEMA,
     "app/uses.ts": USES,
     "app/globals.ts": GLOBALS,
     "app/shadows.ts": SHADOWS,
-  });
-  session = await openSession(join(root, "tsconfig.json"));
-  view = await session.update();
-});
+  }));
+}, SPAWN_TIMEOUT_MS);
 
-afterAll(async () => {
-  await session.close();
-  removeProjects();
-});
+afterAll(() => closeProject(session));
 
 /** The absolute path of the project file `app/<name>`. */
 function appFile(name: string): string {
@@ -619,14 +610,14 @@ describe("closeCompiler", () => {
     }
 
     it("kills the process and rejects with the close failure", async () => {
-      const { closeCompiler, compiler, kill } = await startWithClose(async () => {
+      const { closeCompiler, compiler } = await startWithClose(async () => {
         throw new Error("close refused");
       });
 
       const closing = closeCompiler(compiler, 60_000);
 
       await expect(closing).rejects.toThrow("close refused");
-      expect(kill).toHaveBeenCalled();
+      expect(compiler.exited).toBe(true);
     });
 
     it("kills nothing when the close finishes before the deadline", async () => {
@@ -641,14 +632,12 @@ describe("closeCompiler", () => {
     });
 
     it("kills the process when the close hangs past the deadline", async () => {
-      const { closeCompiler, compiler, kill } = await startWithClose(
-        () => new Promise<void>(() => {}),
-      );
+      const { closeCompiler, compiler } = await startWithClose(() => new Promise<void>(() => {}));
       void closeCompiler(compiler, 1_000).catch(() => {});
 
       await vi.advanceTimersByTimeAsync(1_000);
 
-      expect(kill).toHaveBeenCalled();
+      expect(compiler.exited).toBe(true);
     });
   });
 });

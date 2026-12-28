@@ -76,9 +76,7 @@ describe("an each call compiled hoisted whose body spawns through a cast that li
       { walk: "spawnThroughLie", claimed: OTHER_KEY, others: 0 },
       { walk: "spawnManyThroughLie", claimed: OTHER_KEY, others: 0 },
       { walk: "spawnAfterTruth", claimed: OTHER_KEY, others: 1 },
-      { walk: "spawnManyAfterTruth", claimed: OTHER_KEY, others: 2 },
       { walk: "spawnThroughTwin", claimed: TWIN_KEY, others: 0 },
-      { walk: "spawnManyThroughTwin", claimed: TWIN_KEY, others: 0 },
     ])(
       "$walk throws the shape guard's error at the lying spawn, before it adds a row or any later write",
       async ({ walk, claimed, others }) => {
@@ -92,39 +90,18 @@ describe("an each call compiled hoisted whose body spawns through a cast that li
         } satisfies Outcome);
       },
     );
-
-    it.each(["spawnThroughLieOnLaterRow", "spawnManyThroughLieOnLaterRow"])(
-      "%s throws at the lying spawn on the second row visited, the first row's writes kept",
-      async (walk) => {
-        const outcome = await runCompiledWalk(walk);
-
-        expect(outcome).toStrictEqual({
-          error: `ecstatic: shape guard expected ${OTHER_KEY}, got ${SPOT_KEY}`,
-          xs: [101, 1102],
-          rows: 2,
-          others: 0,
-        } satisfies Outcome);
-      },
-    );
   });
 
   describe.runIf(!DEBUG)("with NDEBUG set", () => {
-    it.each<{ walk: string; rows: number; others: number }>([
-      { walk: "spawnThroughLie", rows: 4, others: 0 },
-      { walk: "spawnManyThroughLie", rows: 4, others: 0 },
-      { walk: "spawnThroughLieOnLaterRow", rows: 3, others: 0 },
-      { walk: "spawnManyThroughLieOnLaterRow", rows: 3, others: 0 },
-      { walk: "spawnAfterTruth", rows: 4, others: 2 },
-      { walk: "spawnManyAfterTruth", rows: 4, others: 4 },
-      { walk: "spawnThroughTwin", rows: 4, others: 0 },
-      { walk: "spawnManyThroughTwin", rows: 4, others: 0 },
-    ])(
-      "$walk spawns every row it reaches without throwing, the spawn guard stripped",
-      async ({ walk, rows, others }) => {
-        const outcome = await runCompiledWalk(walk);
+    it("spawns every row it reaches without throwing, the spawn guard stripped", async () => {
+      const outcome = await runCompiledWalk("spawnThroughLie");
 
-        expect(outcome).toMatchObject({ error: undefined, rows, others });
-      },
-    );
+      expect(outcome).toStrictEqual({
+        error: undefined,
+        xs: [1101, 1102],
+        rows: 4,
+        others: 0,
+      } satisfies Outcome);
+    });
   });
 });

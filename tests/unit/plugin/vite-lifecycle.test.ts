@@ -2,6 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { Checker, Program } from "typescript/async";
 import {
   build,
   createServer,
@@ -14,9 +15,10 @@ import {
 } from "vite";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { ProjectView, Session } from "../../../src/plugin/optimizer/session.js";
 import ecstatic from "../../../src/plugin/vite.js";
 import {
+  ASYNC_CALL,
+  callPosition,
   COMPONENTS_FILE,
   HEALTH_FILE,
   MAIN_FILE,
@@ -42,9 +44,6 @@ const SUSPENDED_SETTLE_MS = 50;
 
 /** The analysis module, as this file names it to mock it. */
 const ANALYZE_MODULE = "../../../src/plugin/optimizer/analysis/analyze.js";
-
-/** The session module, as this file names it to mock it. */
-const SESSION_MODULE = "../../../src/plugin/optimizer/session.js";
 
 /** How long a dev server may take to see a change on disk and act on it. */
 const REBUILD_TIMEOUT_MS = 15_000;
@@ -293,7 +292,6 @@ async function freshEcstatic(): Promise<typeof ecstatic> {
   vi.resetModules();
   onTestFinished(() => {
     vi.doUnmock("typescript/async");
-    vi.doUnmock(SESSION_MODULE);
     vi.doUnmock(ANALYZE_MODULE);
     vi.resetModules();
   });
@@ -304,17 +302,6 @@ async function freshEcstatic(): Promise<typeof ecstatic> {
 /** An error as Node's module loader raises it, with its `code`. */
 function loaderError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
-}
-
-/** `view`, except that listing the program's files rejects with {@link LISTING_FAILURE}. */
-function failingListing(view: ProjectView): ProjectView {
-  return new Proxy(view, {
-    get(target, key) {
-      if (key === "sourceFileNames") return () => Promise.reject(new Error(LISTING_FAILURE));
-      const value: unknown = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
 }
 
 let root: string;
@@ -355,14 +342,12 @@ describe("ecstatic() for Vite", () => {
     async () => {
       const probe = processProbe(await runningProcesses());
 
-      const failure: unknown = await build(
-        buildConfig(root, [ecstatic({ strict: true }), probe.plugin]),
-      ).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const building = build(buildConfig(root, [ecstatic({ strict: true }), probe.plugin]));
 
-      expect(failure).toBeInstanceOf(Error);
+      const { line, column } = callPosition(root, ASYNC_CALL);
+      await expect(building).rejects.toThrow(
+        `${viteId(root, MAIN_FILE)}:${line}:${column}: ecstatic: `,
+      );
       expect(probe.processes.size).toBe(1);
       await expect(waitUntilAllDead(probe.processes)).resolves.toBeUndefined();
     },
@@ -656,35 +641,46 @@ describe("ecstatic() for Vite", () => {
   );
 
   describe("when the disk deletes a file it had transformed", () => {
-    it.each([
-      { name: "keeps the call needing it", recreated: false, keptCalls: [STATUES_CALL] },
-      {
-        name: "rewrites the call again once the disk re-creates it",
-        recreated: true,
-        keptCalls: [],
+    /**
+     * Transforms the main file once a file it needs was transformed and deleted, and once more after
+     * that file is back when `recreated`.
+     */
+    async function transformAfterDelete({ recreated }: { readonly recreated: boolean }) {
+      const changedRoot = createProject(mainProject());
+      const host = await startPlugin(changedRoot, ecstatic());
+      onTestFinished(() => host.close());
+      const health = projectPath(changedRoot, HEALTH_FILE);
+      const healthText = readFileSync(health, "utf8");
+      await host.transform(healthText, viteId(changedRoot, HEALTH_FILE));
+      rmSync(health);
+      await host.watchChange(viteId(changedRoot, HEALTH_FILE), "delete");
+      if (recreated) {
+        await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+        writeFixture(health, healthText);
+        await host.watchChange(viteId(changedRoot, HEALTH_FILE), "create");
+      }
+      return await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+    }
+
+    it(
+      "keeps the call needing it",
+      async () => {
+        const result = await transformAfterDelete({ recreated: false });
+
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.stringContaining(STATUES_CALL) }),
+        );
       },
-    ])(
-      "$name",
-      async ({ recreated, keptCalls }) => {
-        const changedRoot = createProject(mainProject());
-        const host = await startPlugin(changedRoot, ecstatic());
-        onTestFinished(() => host.close());
-        const health = projectPath(changedRoot, HEALTH_FILE);
-        const healthText = readFileSync(health, "utf8");
-        await host.transform(healthText, viteId(changedRoot, HEALTH_FILE));
-        rmSync(health);
-        await host.watchChange(viteId(changedRoot, HEALTH_FILE), "delete");
-        if (recreated) {
-          writeFixture(health, healthText);
-          await host.watchChange(viteId(changedRoot, HEALTH_FILE), "create");
-        }
+      SPAWN_TIMEOUT_MS,
+    );
 
-        const result = await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+    it(
+      "rewrites the call again once the disk re-creates it",
+      async () => {
+        const result = await transformAfterDelete({ recreated: true });
 
-        const code =
-          typeof result === "object" && result !== null && "code" in result ? result.code : "";
-        expect([STATUES_CALL].filter((call) => String(code).includes(call))).toStrictEqual(
-          keptCalls,
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
         );
       },
       SPAWN_TIMEOUT_MS,
@@ -694,15 +690,13 @@ describe("ecstatic() for Vite", () => {
   it(
     "warns of a file it could not analyze at the file's start",
     async () => {
-      vi.doMock(ANALYZE_MODULE, async (importOriginal) => {
-        const original =
-          await importOriginal<
-            typeof import("../../../src/plugin/optimizer/analysis/analyze.js")
-          >();
-        return { ...original, analyze: () => Promise.reject(new Error("banana split")) };
+      const reading = vi
+        .spyOn(Checker.prototype, "getSymbolAtLocation")
+        .mockRejectedValue(new Error("banana split"));
+      onTestFinished(() => {
+        reading.mockRestore();
       });
-      const plugin = await freshEcstatic();
-      const host = await startPlugin(root, plugin());
+      const host = await startPlugin(root, ecstatic());
       onTestFinished(() => host.close());
 
       const { logs } = await transformCollecting(host, MAIN_SOURCE, viteId(root, MAIN_FILE));
@@ -808,27 +802,23 @@ describe("ecstatic() for Vite", () => {
     it(
       "closes the session it opened when listing the program's files fails",
       async () => {
-        const opened: Session[] = [];
-        vi.doMock(SESSION_MODULE, async (importOriginal) => {
-          const original =
-            await importOriginal<typeof import("../../../src/plugin/optimizer/session.js")>();
-          return {
-            ...original,
-            openSession: async (...args: Parameters<typeof original.openSession>) => {
-              const session = await original.openSession(...args);
-              opened.push(session);
-              const update = session.update.bind(session);
-              session.update = async (files) => failingListing(await update(files));
-              return session;
-            },
-          };
+        const before = await runningProcesses();
+        const started: number[] = [];
+        const listing = vi
+          .spyOn(Program.prototype, "getSourceFileNames")
+          .mockImplementation(async () => {
+            started.push(...(await processesStartedSince(before)));
+            throw new Error(LISTING_FAILURE);
+          });
+        onTestFinished(() => {
+          listing.mockRestore();
         });
-        const plugin = await freshEcstatic();
 
-        const starting = startPlugin(root, plugin());
+        const starting = startPlugin(root, ecstatic());
 
         await expect(starting).rejects.toThrow(LISTING_FAILURE);
-        await expect(opened[0]?.update()).rejects.toThrow(/closed/u);
+        expect(started).toHaveLength(1);
+        await expect(waitUntilAllDead(started)).resolves.toBeUndefined();
       },
       SPAWN_TIMEOUT_MS,
     );

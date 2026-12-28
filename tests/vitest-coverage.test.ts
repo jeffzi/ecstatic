@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isCoverageCurrent, runVitest } from "../scripts/vitest-coverage.js";
 
@@ -184,15 +184,22 @@ describe("runVitest", () => {
   });
 
   describe("when the coverage run passes", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it("dates the report to when the run started", () => {
       const dir = createProject({ "src/world.ts": OLDER });
-      const before = Date.now();
+      const start = COVERAGE_MTIME * 1000;
+      vi.useFakeTimers({ now: start });
+      const vitest = fakeVitest(dir, 0);
 
-      runVitest(dir, [], fakeVitest(dir, 0));
+      runVitest(dir, [], (args) => {
+        vi.advanceTimersByTime(60_000);
+        return vitest(args);
+      });
 
-      const { mtimeMs } = statSync(join(dir, REPORT));
-      expect(mtimeMs).toBeLessThan(LATER * 1000);
-      expect(mtimeMs).toBeGreaterThanOrEqual(before - 1000);
+      expect(statSync(join(dir, REPORT)).mtimeMs).toBe(start);
     });
   });
 

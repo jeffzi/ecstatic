@@ -9,6 +9,7 @@ import {
   listedFiles,
   openListedProject,
   RUNTIME,
+  siteLister,
 } from "./listed-files.js";
 
 /** The files declaring `Config` and the type it extends. */
@@ -133,6 +134,12 @@ const NARROWED_TYPE_CASES: readonly ListedCase[] = [
   ),
 ];
 
+/** A type guard in a file of its own, and a barrel that re-exports it. */
+const GUARD_BARREL_TEXTS = {
+  "app/barrel.ts": 'export { isConfig } from "./guards.js";\n',
+  "app/guards.ts": `${CONFIG_IMPORT}export declare function isConfig(v: unknown): v is Config;\n`,
+};
+
 /** A `guards` object typed by an interface that a file of its own declares. */
 const INTERFACE_GUARD_TEXTS = {
   "app/guard-types.ts": `${CONFIG_IMPORT}export interface Guards { isConfig: (v: unknown) => v is Config }\n`,
@@ -162,13 +169,18 @@ export function isOne(v: { k: 1; value: number } | { k: 2; get value(): number }
 /** Forms of the function `c` is passed to, each declared in a file of its own. */
 const CALLEE_CASES: readonly ListedCase[] = [
   guardedCase({
-    name: "a property of a module",
-    imports: 'import * as guards from "./guards.js";',
+    name: "a function imported from a barrel",
+    imports: 'import { isConfig } from "./barrel.js";',
+    condition: "isConfig(c)",
+    texts: GUARD_BARREL_TEXTS,
+    lists: [...CONFIG_FILES, "app/barrel.ts", "app/guards.ts"],
+  }),
+  guardedCase({
+    name: "a property of a module that star-exports a barrel",
+    imports: 'import * as guards from "./outer.js";',
     condition: "guards.isConfig(c)",
-    texts: {
-      "app/guards.ts": `${CONFIG_IMPORT}export declare function isConfig(v: unknown): v is Config;\n`,
-    },
-    lists: [...CONFIG_FILES, "app/guards.ts"],
+    texts: { ...GUARD_BARREL_TEXTS, "app/outer.ts": 'export * from "./barrel.js";\n' },
+    lists: [...CONFIG_FILES, "app/barrel.ts", "app/guards.ts", "app/outer.ts"],
   }),
   guardedCase({
     name: "an object literal's arrow function",
@@ -492,11 +504,31 @@ export declare const tree: Tree;
 `,
     };
 
-    const [, files] = await listedFiles(project, { source, texts });
+    const [, files = []] = await listedFiles(project, { source, texts });
 
-    expect(files).toStrictEqual(
-      expect.arrayContaining(["app/forest.ts", "app/tree.ts", "app/woods.ts"]),
+    expect(files.filter((rel) => rel.startsWith("app/"))).toStrictEqual([
+      ECS,
+      "app/forest.ts",
+      "app/tree.ts",
+      "app/woods.ts",
+    ]);
+  });
+
+  it("list the same files when the file is analyzed again", async () => {
+    const source = mainSource(
+      `import { VERSION } from "${RUNTIME}";\nimport { made } from "./made.js";`,
+      "each(s, () => { const read = [made.value, VERSION.length]; });",
     );
+    const texts = { "app/made.ts": `${CONFIG_IMPORT}export declare const made: Config;\n` };
+    const list = await siteLister(project, { source, texts });
+    const first = await list();
+
+    const second = await list();
+
+    expect(first.flat()).toStrictEqual(
+      expect.arrayContaining(["app/made.ts", "src/ecstatic/version.ts"]),
+    );
+    expect(second).toStrictEqual(first);
   });
 
   it("list the file a module exports from after an edit to that module alone", async () => {

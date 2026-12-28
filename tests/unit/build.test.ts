@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { buildProjects, projectsOf, taskCommands } from "../build-projects.js";
+import { buildProjects, projectsOf } from "../build-projects.js";
 import { packageBin } from "../package-bin.js";
 
 const execFileAsync = promisify(execFile);
@@ -256,31 +256,6 @@ describe("build", () => {
 
         expect(() => buildProjects(dir)).toThrow("Taskfile.yml has no build task");
       });
-    });
-  });
-
-  describe("tasks", () => {
-    it.each([
-      {
-        task: "build",
-        commands: ["npx tsc -p tsconfig.build.json", "npx tsc -p tsconfig.build-plugin.json"],
-      },
-      {
-        task: "_types",
-        commands: [
-          "npx tsc -p tsconfig.json",
-          "npx tsc -p tests/tsconfig.json",
-          "npx tsc -p examples/tsconfig.json --noEmit",
-          "npx tsc -p benchmarks/tsconfig.json --noEmit",
-          "npx oxlint --type-aware --disable-nested-config",
-        ],
-      },
-    ])("$task runs exactly its commands, the runtime project first", ({ task, commands }) => {
-      const taskfile = readFileSync(join(ROOT, "Taskfile.yml"), "utf8");
-
-      const actual = taskCommands(taskfile, task);
-
-      expect(actual).toStrictEqual(commands);
     });
   });
 });

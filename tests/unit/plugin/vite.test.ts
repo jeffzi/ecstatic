@@ -191,7 +191,7 @@ describe("ecstatic() for Vite", () => {
       };
 
       expect(create).toThrow(TypeError);
-      expect(create).toThrow(key);
+      expect(create).toThrow(`"${key}"`);
       expect(create).toThrow("project");
       expect(create).toThrow("strict");
     });

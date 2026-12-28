@@ -3,16 +3,25 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 
+/** An item of a task's `cmds` list, whatever its form. */
+const LIST_ITEM = /^ +- *(.*)$/u;
+
+/** A command run through mise, written as one quoted string. */
+const MISE_COMMAND = /^(["'])\{\{\.MISE\}\} (.+)\1$/u;
+
+/** The command that removes `dist/` ahead of the compiles; a copy of the package has none. */
+const REMOVE_DIST = /^node -e "fs\.rmSync\('dist', \{[^{}]*\}\)"$/u;
+
 /**
- * The commands of a Taskfile task that run through mise, in order, without the `mise exec` prefix.
+ * The commands of the Taskfile's `build` task, in order, without the `mise exec` prefix.
  *
  * @param taskfile - Contents of a Taskfile.
- * @param task - The task's name.
  * @returns The commands, or an empty list when the task is absent or runs none.
+ * @throws Error when an item is not a quoted command run through mise, naming the item.
  */
-export function taskCommands(taskfile: string, task: string): string[] {
+function buildCommands(taskfile: string): string[] {
   const lines = taskfile.split(/\r?\n/u);
-  const start = lines.indexOf(`  ${task}:`);
+  const start = lines.indexOf("  build:");
   if (start === -1) {
     return [];
   }
@@ -20,7 +29,12 @@ export function taskCommands(taskfile: string, task: string): string[] {
   const end = rest.findIndex((line) => /^ {0,2}[^ #]/u.test(line));
   return rest
     .slice(0, end === -1 ? rest.length : end)
-    .flatMap((line) => /^ +- "\{\{\.MISE\}\} (.+)"$/u.exec(line)?.[1] ?? []);
+    .flatMap((line) => LIST_ITEM.exec(line)?.[1] ?? [])
+    .map((item) => {
+      const [, quote, command] = MISE_COMMAND.exec(item) ?? [];
+      if (command === undefined) throw new Error(`the build task has an unknown item: ${item}`);
+      return quote === "'" ? command.replaceAll("''", "'") : command;
+    });
 }
 
 /**
@@ -46,14 +60,14 @@ export function projectsOf(commands: readonly string[]): string[] {
  *
  * @param root - The directory holding the `Taskfile.yml` read; the repository root by default.
  * @returns Each project's path relative to `root`.
- * @throws Error when the `build` task compiles nothing, or a command of it is not
- *   `npx tsc -p <project>`.
+ * @throws Error when the `build` task compiles nothing, holds an item that is not a quoted command
+ *   run through mise, or runs a command that is neither `npx tsc -p <project>` nor the removal of
+ *   `dist/`.
  * @throws Error when the Taskfile cannot be read; the `readFileSync` system error passes through.
  */
 export function buildProjects(root = ROOT): string[] {
   const taskfile = readFileSync(join(root, "Taskfile.yml"), "utf8");
-  // The first command removes dist/ with node, not a compile.
-  const commands = taskCommands(taskfile, "build").filter((line) => !line.startsWith("node "));
+  const commands = buildCommands(taskfile).filter((command) => !REMOVE_DIST.test(command));
   if (commands.length === 0) throw new Error("Taskfile.yml has no build task");
   return projectsOf(commands);
 }

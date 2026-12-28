@@ -4,9 +4,9 @@ import { isIdentifier, type Identifier, type Node } from "typescript/ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { nodePosition } from "../../../src/plugin/optimizer/position.js";
-import { openSession, type Session } from "../../../src/plugin/optimizer/session.js";
+import type { Session } from "../../../src/plugin/optimizer/session.js";
 import { locate } from "./locate.js";
-import { appTsconfig, removeProjects, writeProject } from "./project.js";
+import { appTsconfig, closeProject, openProject, SPAWN_TIMEOUT_MS } from "./project.js";
 
 const CASES = [
   {
@@ -51,14 +51,10 @@ let session: Session;
 
 beforeAll(async () => {
   const placeholders = Object.fromEntries(CASES.map(({ file }) => [`app/${file}`, "export {};\n"]));
-  root = writeProject({ "tsconfig.json": appTsconfig(), ...placeholders });
-  session = await openSession(join(root, "tsconfig.json"));
-});
+  ({ root, session } = await openProject({ "tsconfig.json": appTsconfig(), ...placeholders }));
+}, SPAWN_TIMEOUT_MS);
 
-afterAll(async () => {
-  await session.close();
-  removeProjects();
-});
+afterAll(() => closeProject(session));
 
 /** The identifiers under `node` named `name`, in source order. */
 function identifiersNamed(node: Node, name: string): Identifier[] {
