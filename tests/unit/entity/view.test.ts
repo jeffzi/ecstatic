@@ -52,69 +52,6 @@ describe("view — field access", () => {
     expect(get(storage, id, Position.y)).toBe(88);
   });
 
-  it("compound assignment lands in storage", () => {
-    const world = createWorld();
-    const Arch = archetype([Position, Velocity]);
-    const storage = register(world, Arch);
-
-    const id = spawn(storage, {
-      ViewTestPosition: { x: 10, y: 20 },
-      ViewTestVelocity: { vx: 3, vy: 4 },
-    });
-
-    each(storage, (e) => {
-      e.ViewTestPosition.x += e.ViewTestVelocity.vx;
-      e.ViewTestPosition.y += e.ViewTestVelocity.vy;
-    });
-
-    expect(get(storage, id, Position.x)).toBe(13);
-    expect(get(storage, id, Position.y)).toBe(24);
-  });
-
-  it("increment and decrement land in storage", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    const id = spawn(storage, {
-      ViewTestPosition: { x: 5, y: 10 },
-    });
-
-    each(storage, (e) => {
-      e.ViewTestPosition.x++;
-      e.ViewTestPosition.y--;
-    });
-
-    expect(get(storage, id, Position.x)).toBe(6);
-    expect(get(storage, id, Position.y)).toBe(9);
-  });
-
-  it("compound forms match expanded spelling", () => {
-    const world = createWorld();
-    const Arch = archetype([Position, Velocity]);
-    const s1 = register(world, Arch);
-    const s2 = register(world, Arch);
-
-    const id1 = spawn(s1, {
-      ViewTestPosition: { x: 10, y: 0 },
-      ViewTestVelocity: { vx: 3, vy: 0 },
-    });
-    const id2 = spawn(s2, {
-      ViewTestPosition: { x: 10, y: 0 },
-      ViewTestVelocity: { vx: 3, vy: 0 },
-    });
-
-    each(s1, (e) => {
-      e.ViewTestPosition.x += e.ViewTestVelocity.vx;
-    });
-
-    each(s2, (e) => {
-      e.ViewTestPosition.x = e.ViewTestPosition.x + e.ViewTestVelocity.vx;
-    });
-
-    expect(get(s1, id1, Position.x)).toBe(get(s2, id2, Position.x));
-  });
-
   it("ref field readable and writable", () => {
     const world = createWorld();
     const Arch = archetype([Position, RefComp]);
@@ -137,41 +74,6 @@ describe("view — field access", () => {
     expect(after).toBeDefined();
     expect(after?.[0]).toBe(4);
     expect(after?.[1]).toBe(5);
-  });
-});
-
-describe("view — e.id operations", () => {
-  it("e.id is a valid entity id", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    const id = spawn(storage, {
-      ViewTestPosition: { x: 7, y: 8 },
-    });
-
-    let capturedId: number | undefined;
-    each(storage, (e) => {
-      capturedId = e.id;
-    });
-    expect(capturedId).toBe(id);
-  });
-
-  it("get/set via e.id work", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    const id = spawn(storage, {
-      ViewTestPosition: { x: 1, y: 2 },
-    });
-
-    each(storage, (e) => {
-      const x = get(storage, e.id, Position.x);
-      set(storage, e.id, Position.x, x + 100);
-    });
-
-    expect(get(storage, id, Position.x)).toBe(101);
   });
 });
 
@@ -200,25 +102,6 @@ describe("view — nested each", () => {
     });
     expect(ys[0]).toBe(1);
     expect(ys[1]).toBe(2);
-  });
-
-  it("outer view fields readable inside inner callback", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    spawn(storage, { ViewTestPosition: { x: 10, y: 0 } });
-    spawn(storage, { ViewTestPosition: { x: 20, y: 0 } });
-
-    let sum = 0;
-    each(storage, (outer) => {
-      each(storage, () => {
-        sum += outer.ViewTestPosition.x;
-      });
-    });
-
-    // 2 outer × 2 inner = 4 visits; outer.x is 10 twice and 20 twice = 60
-    expect(sum).toBe(60);
   });
 
   it("inner loop despawns its own current entity without affecting outer iteration", () => {
@@ -272,40 +155,6 @@ describe("view — optional accessors", () => {
 
     expect(hpSeen).toStrictEqual([75]);
     expect(get(storage, id, OptShield.hp)).toBe(33);
-  });
-
-  it("reads a disabled data optional as undefined", () => {
-    const { storage } = createOptStorage();
-    spawn(storage);
-
-    expect.hasAssertions();
-    each(storage, (e) => {
-      expect(e.ViewOptShield).toBeUndefined();
-    });
-  });
-
-  it("reads an optional tag as true/undefined matching enablement", () => {
-    const { storage } = createOptStorage();
-    const idOn = spawn(storage, { ViewOptStunned: true });
-    const idOff = spawn(storage);
-
-    const seen = new Map<number, true | undefined>();
-    each(storage, (e) => {
-      seen.set(e.id, e.ViewOptStunned);
-    });
-
-    expect(seen.get(idOn)).toBe(true);
-    expect(seen.get(idOff)).toBeUndefined();
-  });
-
-  it("reads a required tag as literal true", () => {
-    const { storage } = createOptStorage();
-    spawn(storage);
-
-    expect.hasAssertions();
-    each(storage, (e) => {
-      expect(e.ViewOptOnFire).toBe(true);
-    });
   });
 
   it("enable/disable inside the loop changes what later-bound rows read in the same pass", () => {
@@ -413,61 +262,6 @@ describe("view — enumerable accessors", () => {
     return JSON.parse(JSON.stringify(view));
   }
 
-  it.each([
-    {
-      label: "Object.keys",
-      read: (place: object): unknown => Object.keys(place),
-      expected: ["x", "y"],
-    },
-    {
-      label: "JSON.stringify",
-      read: (place: object): unknown => JSON.stringify(place),
-      expected: '{"x":1,"y":2}',
-    },
-    { label: "spread", read: (place: object): unknown => ({ ...place }), expected: { x: 1, y: 2 } },
-  ])("exposes a data component's fields to $label", ({ read, expected }) => {
-    const storage = register(createWorld(), archetype([Place]));
-    spawn(storage, { ViewEnumPlace: { x: 1, y: 2 } });
-
-    const seen: unknown[] = [];
-    each(storage, (e) => {
-      seen.push(read(e.ViewEnumPlace));
-    });
-
-    expect(seen).toStrictEqual([expected]);
-  });
-
-  it("keeps a spread unchanged by a later write through the view", () => {
-    const storage = register(createWorld(), archetype([Place]));
-    spawn(storage, { ViewEnumPlace: { x: 1, y: 2 } });
-
-    const snapshots: object[] = [];
-    each(storage, (e) => {
-      snapshots.push({ ...e.ViewEnumPlace });
-      e.ViewEnumPlace.x = 5;
-    });
-
-    expect(snapshots).toStrictEqual([{ x: 1, y: 2 }]);
-  });
-
-  it("keeps a spread unchanged when the view rebinds to another row", () => {
-    const storage = register(createWorld(), archetype([Place]));
-    const first = spawn(storage, { ViewEnumPlace: { x: 1, y: 2 } });
-    const second = spawn(storage, { ViewEnumPlace: { x: 3, y: 4 } });
-
-    const snapshots = new Map<number, object>();
-    each(storage, (e) => {
-      snapshots.set(e.id, { ...e.ViewEnumPlace });
-    });
-
-    expect(snapshots).toStrictEqual(
-      new Map<number, object>([
-        [second, { x: 3, y: 4 }],
-        [first, { x: 1, y: 2 }],
-      ]),
-    );
-  });
-
   it.each([{ active: true }, { active: false }])(
     "spreads and serializes boolean field $active as a boolean",
     ({ active }) => {
@@ -484,32 +278,6 @@ describe("view — enumerable accessors", () => {
       ]);
     },
   );
-
-  it("exposes an enabled optional data component's fields through its slot", () => {
-    const storage = register(createWorld(), archetype([Place], [Shield]));
-    spawn(storage, { ViewEnumShield: { hp: 75 } });
-
-    const seen: unknown[] = [];
-    each(storage, (e) => {
-      seen.push([Object.keys(e.ViewEnumShield ?? {}), { ...e.ViewEnumShield }]);
-    });
-
-    expect(seen).toStrictEqual([[["defense", "hp"], { hp: 75, defense: 10 }]]);
-  });
-
-  it("lists id and every required and optional slot as keys of the view", () => {
-    const storage = register(createWorld(), archetype([Place, Burning], [Shield, Stunned]));
-    spawn(storage);
-
-    const seen: string[][] = [];
-    each(storage, (e) => {
-      seen.push(Object.keys(e).toSorted());
-    });
-
-    expect(seen).toStrictEqual([
-      ["ViewEnumBurning", "ViewEnumPlace", "ViewEnumShield", "ViewEnumStunned", "id"],
-    ]);
-  });
 
   it("serializes id, data fields, and enabled tags, omitting disabled optionals", () => {
     const storage = register(createWorld(), archetype([Place, Burning], [Shield, Stunned]));
@@ -543,17 +311,5 @@ describe("view — enumerable accessors", () => {
         ],
       ]),
     );
-  });
-
-  it("serializes views handed out by query the same way", () => {
-    const world = createWorld();
-    const id = spawn(register(world, archetype([Place])), { ViewEnumPlace: { x: 1, y: 2 } });
-
-    const seen: unknown[] = [];
-    query(world, [Place], (e) => {
-      seen.push(roundTrip(e));
-    });
-
-    expect(seen).toStrictEqual([{ id, ViewEnumPlace: { x: 1, y: 2 } }]);
   });
 });

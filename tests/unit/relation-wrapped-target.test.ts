@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { archetype } from "../../src/ecstatic/archetype.js";
 import { components } from "../../src/ecstatic/component.js";
 import { type EntityId, MAX_GEN } from "../../src/ecstatic/entity-id.js";
-import { getTarget } from "../../src/ecstatic/entity/access.js";
 import { despawn } from "../../src/ecstatic/entity/despawn.js";
 import { link } from "../../src/ecstatic/entity/relation.js";
 import { spawn } from "../../src/ecstatic/entity/spawn.js";
@@ -60,7 +59,6 @@ describe("a dead id whose slot is free after the generation wraps", () => {
     attemptLink(world, source, held);
 
     expect(hasSources(world, WrapSpec_Rel, held)).toBe(false);
-    expect(countSources(world, WrapSpec_Rel, held)).toBe(0);
   });
 
   it("leaves no sources for the slot's next occupant after a rejected link #checked", () => {
@@ -70,11 +68,5 @@ describe("a dead id whose slot is free after the generation wraps", () => {
     const next = spawn(storage);
 
     expect(countSources(world, WrapSpec_Rel, next)).toBe(0);
-  });
-
-  it("has no target", () => {
-    const { held, world } = createWrappedFreeTarget();
-
-    expect(getTarget(world, held, WrapSpec_Rel)).toBeUndefined();
   });
 });

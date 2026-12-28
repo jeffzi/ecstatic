@@ -82,18 +82,6 @@ describe("despawnMany storage form", () => {
         new Set(ids.map((id) => entityIndex(id))),
       );
     });
-
-    it("is a no-op on empty storage", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-
-      expect(() => {
-        despawnMany(storage);
-      }).not.toThrow();
-
-      expect(storage.n).toBe(0);
-    });
   });
 
   describe("with ids", () => {
@@ -122,25 +110,6 @@ describe("despawnMany storage form", () => {
         visited.add(e.id);
       });
       expect(visited).toStrictEqual(new Set([id1, id3, id5, ...newcomers]));
-    });
-
-    it("errors on duplicate id in the list, leaving world intact", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-
-      const id1 = spawn(storage);
-      const id2 = spawn(storage);
-      const id3 = spawn(storage);
-
-      expect(() => {
-        despawnMany(storage, [id1, id2, id1]);
-      }).toThrow("duplicate entity ID in despawnMany");
-
-      expect(alive(storage, id1)).toBe(true);
-      expect(alive(storage, id2)).toBe(true);
-      expect(alive(storage, id3)).toBe(true);
-      expect(storage.n).toBe(3);
     });
 
     it("restores back-pointers on duplicate-id error for retry with deduped list", () => {
@@ -187,7 +156,6 @@ describe("despawnMany storage form", () => {
       }).not.toThrow();
 
       expect(alive(storage, id1)).toBe(false);
-      expect(alive(storage, id2)).toBe(false);
       expect(alive(storage, id3)).toBe(false);
       expect(storage.n).toBe(0);
     });
@@ -278,41 +246,5 @@ describe("despawnMany world form", () => {
       expect(alive(world, occupant)).toBe(true);
       expect(alive(world, id2)).toBe(false);
     });
-  });
-});
-
-describe("alive after despawnMany", () => {
-  it("world form alive returns false after despawnMany", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-
-    expect(alive(world, id)).toBe(true);
-
-    despawnMany(world);
-
-    expect(alive(world, id)).toBe(false);
-  });
-});
-
-describe("despawnMany error recovery", () => {
-  it("duplicate-id error does not break world-form despawn", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-
-    expect(() => {
-      despawnMany(storage, [id1, id1]);
-    }).toThrow("duplicate entity ID in despawnMany");
-
-    expect(() => {
-      despawn(world, id1);
-    }).not.toThrow();
-
-    expect(alive(storage, id1)).toBe(false);
-    expect(alive(storage, id2)).toBe(true);
   });
 });

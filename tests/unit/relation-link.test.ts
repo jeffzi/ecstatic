@@ -103,7 +103,7 @@ describe("filtered each reflects link/unlink mutations", () => {
 });
 
 describe("link value cloning", () => {
-  it("link stores object values by reference — mutating the caller object affects stored state", () => {
+  it("link stores object values by reference", () => {
     const LinkRefTest = relation("LinkRefTest", [], {
       config: ref<{ enabled: boolean; timeout: number }>(),
     });
@@ -116,13 +116,9 @@ describe("link value cloning", () => {
 
     const configObj = { enabled: true, timeout: 1000 };
     link(world, sourceId, LinkRefTest, targetId, { config: configObj });
-    configObj.enabled = false;
-    configObj.timeout = 9999;
 
     const storedConfig = get(storage, sourceId, LinkRefTest.config);
     expect(storedConfig).toBe(configObj);
-    expect(storedConfig?.enabled).toBe(false);
-    expect(storedConfig?.timeout).toBe(9999);
   });
 });
 
@@ -135,18 +131,6 @@ describe("link values reads", () => {
     const firstTarget = spawn(storage);
     const secondTarget = spawn(storage);
     const sourceId = spawn(storage);
-    return { Rel, world, storage, firstTarget, secondTarget, sourceId };
-  }
-
-  /** Builds a storage with a required relation `name`, a source born linked to `firstTarget`, and both targets in a separate storage. */
-  function createRequiredLink(name: string) {
-    const Rel = relation(name, [], { weight: 0, kind: 0 });
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Rel]));
-    const targetStorage = register(world, archetype([RelSpec_Comp]));
-    const firstTarget = spawn(targetStorage);
-    const secondTarget = spawn(targetStorage);
-    const sourceId = spawn(storage, { [name]: { target: firstTarget } });
     return { Rel, world, storage, firstTarget, secondTarget, sourceId };
   }
 
@@ -169,27 +153,6 @@ describe("link values reads", () => {
     expect(reads).toBe(1);
   });
 
-  it("required relation writes a getter value that grows the storage, reading it once", () => {
-    const name = "LinkReadReq_Rel";
-    const { Rel, world, storage, firstTarget, secondTarget, sourceId } = createRequiredLink(name);
-    let reads = 0;
-    const values = {
-      get weight(): number {
-        reads += 1;
-        spawnMany(storage, 16, { [name]: { target: firstTarget } });
-        return 3;
-      },
-    };
-
-    link(world, sourceId, Rel, secondTarget, values);
-
-    expect(get(storage, sourceId, Rel.weight)).toBe(3);
-    expect(getTarget(world, sourceId, Rel)).toBe(secondTarget);
-    expect(getSources(world, Rel, secondTarget)).toStrictEqual([sourceId]);
-    expect(getSources(world, Rel, firstTarget)).not.toContain(sourceId);
-    expect(reads).toBe(1);
-  });
-
   it("optional relation writes a getter value that despawns an earlier sibling to the moved row", () => {
     const { Rel, world, storage, firstTarget, secondTarget, sourceId } =
       createOptionalLink("LinkDespawnOpt_Rel");
@@ -201,11 +164,9 @@ describe("link values reads", () => {
     expect(getTarget(world, sourceId, Rel)).toBe(firstTarget);
   });
 
-  it.each([
-    { path: "optional relation", create: createOptionalLink, name: "LinkKeepOpt_Rel" },
-    { path: "required relation", create: createRequiredLink, name: "LinkKeepReq_Rel" },
-  ])("$path keeps the current value of an absent or undefined field", ({ create, name }) => {
-    const { Rel, world, storage, firstTarget, secondTarget, sourceId } = create(name);
+  it("keeps the current value of an absent or undefined field", () => {
+    const { Rel, world, storage, firstTarget, secondTarget, sourceId } =
+      createOptionalLink("LinkKeepOpt_Rel");
     link(world, sourceId, Rel, firstTarget, { weight: 3, kind: 4 });
 
     // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one

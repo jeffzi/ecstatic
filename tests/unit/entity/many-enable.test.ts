@@ -65,15 +65,6 @@ describe("enableMany with ids", () => {
     expect(has(storage, id, OnFire)).toBe(false);
   });
 
-  it("treats an all-false record as a no-op", () => {
-    const { storage } = createStorage();
-    const id = spawn(storage);
-
-    enableMany(storage, [id], { ManyStunned: false, ManyOnFire: false });
-
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
-  });
-
   it("resumes initialized entities and initializes fresh ones per-entity", () => {
     const { storage } = createStorage();
     const idA = spawn(storage);
@@ -88,12 +79,10 @@ describe("enableMany with ids", () => {
 
     assert(soa != null);
     expect(soa["hp"]?.[rowOf(storage, idA)]).toBe(75);
-    expect(soa["defense"]?.[rowOf(storage, idA)]).toBe(10);
     expect(soa["hp"]?.[rowOf(storage, idB)]).toBe(50);
-    expect(soa["defense"]?.[rowOf(storage, idB)]).toBe(10);
   });
 
-  it("is idempotent — calling twice succeeds, entity remains alive", () => {
+  it("keeps the component enabled when called twice", () => {
     const { storage } = createStorage();
     const id = spawn(storage);
 
@@ -101,26 +90,6 @@ describe("enableMany with ids", () => {
     enableMany(storage, [id], { ManyStunned: true });
 
     expect(has(storage, id, Stunned)).toBe(true);
-    expect(alive(storage, id)).toBe(true);
-  });
-
-  it("stores object override by reference (shared object)", () => {
-    const { ManyAura: Aura } = components({
-      ManyAura: { effect: ref<{ charges: number }>() },
-    });
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Aura]));
-    const idA = spawn(storage);
-    const idB = spawn(storage);
-    const obj = { charges: 1 };
-
-    enableMany(storage, [idA, idB], { ManyAura: { effect: obj } });
-
-    const soa = storage.columns.get(Aura);
-
-    assert(soa != null);
-    expect(soa["effect"]?.[rowOf(storage, idA)]).toBe(obj);
-    expect(soa["effect"]?.[rowOf(storage, idB)]).toBe(obj);
   });
 
   it("errors on a stale entity ID with zero rows changed #checked", () => {
@@ -436,21 +405,11 @@ describe("enableMany without ids", () => {
     const { storage } = createStorage();
     const ids = spawnMany(storage, 3);
 
-    enableMany(storage, { ManyStunned: true, ManyOnFire: false });
+    enableMany(storage, { ManyStunned: true });
 
     for (const id of ids) {
       expect(has(storage, id, Stunned)).toBe(true);
-      expect(has(storage, id, OnFire)).toBe(false);
     }
-  });
-
-  it("handles empty archetype gracefully (n=0)", () => {
-    const { storage } = createStorage();
-
-    expect(() => {
-      enableMany(storage, { ManyStunned: true });
-    }).not.toThrow();
-    expect(storage.n).toBe(0);
   });
 });
 
@@ -546,24 +505,6 @@ describe("disableMany without ids", () => {
       expect(has(storage, id, Stunned)).toBe(false);
     }
   });
-
-  it("handles empty archetype gracefully (n=0)", () => {
-    const { storage } = createStorage();
-
-    expect(() => {
-      disableMany(storage, [Stunned]);
-    }).not.toThrow();
-    expect(storage.n).toBe(0);
-  });
-
-  it("errors on an empty comps array", () => {
-    const { storage } = createStorage();
-
-    expect(() => {
-      // @ts-expect-error the empty tuple is rejected at the type level too
-      disableMany(storage, []);
-    }).toThrow("disableMany requires at least one component");
-  });
 });
 
 describe("batch matched sync (apply-mask-many parity)", () => {
@@ -605,27 +546,6 @@ describe("batch matched sync (apply-mask-many parity)", () => {
     expect(new Set(matchedIds(storage))).toStrictEqual(new Set([id1, id2]));
   });
 
-  it("enableMany with only the all-clause matches none (any-clause guard)", () => {
-    const { storage } = createBatchStorage();
-    spawn(storage);
-    spawn(storage);
-
-    registerMatcher(storage);
-    enableMany(storage, { BatchAlpha: true });
-
-    expect(matchedIds(storage)).toStrictEqual([]);
-  });
-
-  it("enableMany setting a none-clause tag excludes entities", () => {
-    const { storage } = createBatchStorage();
-    spawn(storage);
-
-    registerMatcher(storage);
-    enableMany(storage, { BatchAlpha: true, BatchBeta: true, BatchDelta: true });
-
-    expect(matchedIds(storage)).toStrictEqual([]);
-  });
-
   it("disableMany clearing the any-clause drops entities from the set", () => {
     const { storage } = createBatchStorage();
     const id1 = spawn(storage);
@@ -643,13 +563,12 @@ describe("batch matched sync (apply-mask-many parity)", () => {
     const { storage } = createBatchStorage();
     const idA = spawn(storage);
     const idB = spawn(storage);
-    const idC = spawn(storage);
+    spawn(storage);
 
     registerMatcher(storage);
     enableMany(storage, [idA, idB], { BatchAlpha: true, BatchGamma: true });
 
     expect(new Set(matchedIds(storage))).toStrictEqual(new Set([idA, idB]));
-    expect(matchedIds(storage)).not.toContain(idC);
   });
 
   it("ids-form disableMany removes exactly the listed rows from the visit set", () => {

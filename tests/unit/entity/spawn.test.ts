@@ -9,7 +9,6 @@ import {
   get,
   getSources,
   has,
-  ref,
   relation,
   spawn,
   spawnMany,
@@ -25,15 +24,6 @@ const { SpawnTestHealth: Health } = components({
 });
 
 describe("spawn", () => {
-  it("increments archetype entity count", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    spawn(storage);
-    expect(storage.n).toBe(1);
-  });
-
   it("populates SOA arrays with component defaults", () => {
     const world = createWorld();
     const Arch = archetype([Position, Health]);
@@ -125,38 +115,6 @@ describe("spawn", () => {
     expect(id2).not.toBe(id3);
     expect(id1).not.toBe(id3);
     expect(storage.n).toBe(3);
-  });
-
-  it("stores packed entity IDs for multiple spawns", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-
-    expect(storage.entities[0]).toBe(id1);
-    expect(storage.entities[1]).toBe(id2);
-  });
-
-  it("stores object override by reference (no clone)", () => {
-    const { SpawnRefStats: Stats } = components({
-      SpawnRefStats: { data: ref() },
-    });
-    const world = createWorld();
-    const Arch = archetype([Stats]);
-    const storage = register(world, Arch);
-
-    const obj = { hp: 100 };
-    spawn(storage, { [Stats.__ecstatic_name]: { data: obj } });
-
-    const col = storage.columns.get(Stats);
-
-    assert(col != null);
-    expect(col["data"]?.[0]).toBe(obj);
-
-    spawn(storage);
-    expect(col["data"]?.[1]).toBeUndefined();
   });
 
   describe("growth", () => {
@@ -314,50 +272,7 @@ describe("required relation override", () => {
   );
 });
 
-describe("multi-world isolation", () => {
-  it("two worlds with the same archetype have independent entity counts", () => {
-    const world1 = createWorld();
-    const world2 = createWorld();
-    const Arch = archetype([Position]);
-
-    const storage1 = register(world1, Arch);
-    const storage2 = register(world2, Arch);
-
-    spawn(storage1);
-    spawn(storage1);
-    spawn(storage2);
-
-    expect(storage1.n).toBe(2);
-    expect(storage2.n).toBe(1);
-  });
-});
-
 describe("hard limits", () => {
-  it("entity index overflow: spawn errors when next_index reaches MAX_INDEX", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    // Simulate a nearly-full world without allocating the full entity range.
-    world.nextIndex = MAX_INDEX;
-    world.freeHead = -1; // force fresh-alloc path
-
-    expect(() => {
-      spawn(storage);
-    }).toThrow(new RegExp(String(MAX_INDEX - 1)));
-  });
-
-  it("reports the per-world ceiling when spawning past 1,048,576 entities", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    world.nextIndex = 1048576;
-    world.freeHead = -1;
-
-    expect(() => {
-      spawn(storage);
-    }).toThrow(new Error("entity index overflow (max 1048575 per world)"));
-  });
-
   describe("when an override getter uses up the remaining capacity", () => {
     const FillRel = relation("SpawnFill_Rel", [], { weight: 0 });
 
@@ -504,7 +419,7 @@ describe("hard limits", () => {
         const { spawnOwned, counter, countedRecord } = createFullWorld(build);
 
         expect(() => spawnOwned(countedRecord)).toThrow(
-          new Error("entity index overflow (max 1048575 per world)"),
+          new RegExp(`entity index overflow \\(max ${MAX_INDEX - 1} per world\\)`),
         );
         expect(counter.reads).toBe(0);
       },

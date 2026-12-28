@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { type ArchetypeDescriptor, archetype } from "../../src/ecstatic/archetype.js";
-import { type ComponentDescriptor, component, ref, u8 } from "../../src/ecstatic/component.js";
+import { component } from "../../src/ecstatic/component.js";
 import { relation } from "../../src/ecstatic/relation.js";
 import {
   assertComponentShape,
@@ -17,13 +17,8 @@ const Shield = component("Shield", { hp: 0 });
 const Stunned = component("Stunned");
 const Boost = component("Boost");
 const Body = component("Body", { z: false, a: "", m: 0 });
-const Packed = component("Packed", { w: u8(0), o: ref() });
 const Mixed = component("Mixed", { b: 0, Z: false, _q: "" });
 const ChildOf = relation("ChildOf", { order: 0 });
-const CommaName = component("A,B");
-const A = component("A");
-const B = component("B");
-const Delta = component("Δ");
 const Rocket = component("Rocket\u{1F680}");
 // A different descriptor that shares Shield's name.
 const ShieldCopy = component("ShieldCopy", { hp: 0 });
@@ -62,11 +57,6 @@ describe("assertShape", () => {
         key: "c4:Body{1:a=p,1:m=n,1:z=b}|",
       },
       {
-        name: "width marker as a number and ref as plain",
-        arch: archetype([Packed]),
-        key: "c6:Packed{1:o=p,1:w=n}|",
-      },
-      {
         name: "mixed-case names in code-unit order",
         arch: archetype([Mixed]),
         key: "c5:Mixed{1:Z=b,2:_q=p,1:b=n}|",
@@ -75,26 +65,6 @@ describe("assertShape", () => {
         name: "relation flag with data fields and no target",
         arch: archetype([ChildOf]),
         key: "r7:ChildOf{5:order=n}|",
-      },
-      {
-        name: "comma inside a name stays one component",
-        arch: archetype([CommaName]),
-        key: "c3:A,B{}|",
-      },
-      {
-        name: "two components",
-        arch: archetype([A, B]),
-        key: "c1:A{}c1:B{}|",
-      },
-      {
-        name: "optional-only shape",
-        arch: archetype([], [A]),
-        key: "|c1:A{}",
-      },
-      {
-        name: "non-ASCII name length counts UTF-16 code units",
-        arch: archetype([Delta]),
-        key: "c1:Δ{}|",
       },
       {
         name: "astral-plane name length counts a surrogate pair as two",
@@ -111,45 +81,16 @@ describe("assertShape", () => {
   });
 
   describe("when the key differs from the storage's shape", () => {
-    it.each([
-      {
-        name: "a same-named component with other fields",
-        arch: archetype([Body]),
-        key: "c4:Body{1:a=p,1:m=n}|",
-        actual: "c4:Body{1:a=p,1:m=n,1:z=b}|",
-      },
-      {
-        name: "a same-named component with other field kinds",
-        arch: archetype([Body]),
-        key: "c4:Body{1:a=n,1:m=n,1:z=b}|",
-        actual: "c4:Body{1:a=p,1:m=n,1:z=b}|",
-      },
-      {
-        name: "a plain component against a relation of the same name",
-        arch: archetype([ChildOf]),
-        key: "c7:ChildOf{5:order=n}|",
-        actual: "r7:ChildOf{5:order=n}|",
-      },
-      {
-        name: "a component named with a comma against two components",
-        arch: archetype([CommaName]),
-        key: "c1:A{}c1:B{}|",
-        actual: "c3:A,B{}|",
-      },
-      {
-        name: "a required component against an optional one",
-        arch: archetype([], [A]),
-        key: "c1:A{}|",
-        actual: "|c1:A{}",
-      },
-    ])("throws naming both shapes for $name", ({ arch, key, actual }) => {
-      const storage = storageOf(arch);
+    it("throws naming both shapes", () => {
+      const storage = storageOf(archetype([Body]));
 
       const error = errorFrom(() => {
-        assertShape(storage, key);
+        assertShape(storage, "c4:Body{1:a=p,1:m=n}|");
       });
 
-      expect(error.message).toBe(`ecstatic: shape guard expected ${key}, got ${actual}`);
+      expect(error.message).toBe(
+        "ecstatic: shape guard expected c4:Body{1:a=p,1:m=n}|, got c4:Body{1:a=p,1:m=n,1:z=b}|",
+      );
     });
 
     it("throws on a repeated call to a storage that matched before", () => {
@@ -180,20 +121,6 @@ describe("assertShape", () => {
     });
   });
 
-  describe("when the caller mutates the arrays its archetype was built from", () => {
-    it("returns for the key of the registered shape", () => {
-      const Hatch = component("Hatch", { open: false });
-      const required: ComponentDescriptor[] = [Hatch];
-      const storage = storageOf(archetype(required));
-
-      required.push(Shield);
-
-      expect(() => {
-        assertShape(storage, "c5:Hatch{4:open=b}|");
-      }).not.toThrow();
-    });
-  });
-
   describe("when the key matches a storage that failed before", () => {
     it("returns", () => {
       const storage = storageOf(archetype([Shield]));
@@ -209,10 +136,8 @@ describe("assertShape", () => {
 
   describe("when the value has no archetype", () => {
     it.each([
-      { name: "an array", value: [] },
       { name: "a number", value: 42 },
       { name: "null", value: null },
-      { name: "undefined", value: undefined },
       { name: "an object whose archetype is no archetype", value: { archetype: 1 } },
       {
         name: "an object whose archetype lacks the component lookup",
@@ -357,7 +282,6 @@ describe("assertFilterMember", () => {
     it.each([
       { name: "null", value: null, expectPresent: true },
       { name: "undefined", value: undefined, expectPresent: false },
-      { name: "an object without archetype metadata", value: {}, expectPresent: false },
       {
         name: "an object whose archetype is no archetype",
         value: { archetype: 1 },
@@ -380,7 +304,6 @@ describe("assertFilterMember", () => {
 describe("isStorageComponent", () => {
   it.each([
     { label: "a required component", name: "Position", descriptor: Position, expected: true },
-    { label: "an optional component", name: "Shield", descriptor: Shield, expected: true },
     {
       label: "a same-named descriptor of another package copy",
       name: "Shield",

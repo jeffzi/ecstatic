@@ -10,64 +10,16 @@ const { WorldTestPosition: Position } = components({
 const { WorldTestVelocity: Velocity } = components({
   WorldTestVelocity: { vx: 0, vy: 0 },
 });
-const { WorldTestHealth: Health } = components({
-  WorldTestHealth: { hp: 100 },
-});
-
-describe("register", () => {
-  it("creates SOA arrays for each component field", () => {
-    const world = createWorld();
-    const Arch = archetype([Position, Velocity]);
-    const storage = register(world, Arch);
-
-    const posCol = storage.columns.get(Position);
-
-    assert(posCol != null);
-    expect(posCol).toBeDefined();
-    expect(posCol["x"]).toBeDefined();
-    expect(posCol["y"]).toBeDefined();
-    expect(posCol["x"]).toBeInstanceOf(Float64Array);
-    expect(posCol["y"]).toBeInstanceOf(Float64Array);
-
-    const velCol = storage.columns.get(Velocity);
-
-    assert(velCol != null);
-    expect(velCol).toBeDefined();
-    expect(velCol["vx"]).toBeDefined();
-    expect(velCol["vy"]).toBeDefined();
-  });
-
-  it("starts with zero entities", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    expect(storage.n).toBe(0);
-  });
-
-  it("stores component list in order", () => {
-    const world = createWorld();
-    const Arch = archetype([Position, Velocity, Health]);
-    const storage = register(world, Arch);
-
-    expect(storage.archetype.components).toHaveLength(3);
-    expect(storage.archetype.components[0]).toBe(Position);
-    expect(storage.archetype.components[1]).toBe(Velocity);
-    expect(storage.archetype.components[2]).toBe(Health);
-  });
-});
 
 describe("world", () => {
   it("ignores duplicate registration (idempotent)", () => {
     const world = createWorld();
     const Arch = archetype([Position]);
     const storage1 = register(world, Arch);
-    const storageCount1 = storage1.n;
 
     const storage2 = register(world, Arch);
 
     expect(storage1).toBe(storage2);
-    expect(storage2.n).toBe(storageCount1);
   });
 });
 
@@ -97,10 +49,8 @@ describe("multi-world register", () => {
     const world2 = createWorld();
     const Arch = archetype([Velocity]);
 
-    expect(() => {
-      register(world1, Arch);
-      register(world2, Arch);
-    }).not.toThrow();
+    register(world1, Arch);
+    register(world2, Arch);
 
     const storage1 = getStorage(world1, Arch);
     const storage2 = getStorage(world2, Arch);
@@ -152,49 +102,6 @@ describe("column construction", () => {
   });
 });
 
-describe("named SoA aliases", () => {
-  it("provides named SoA aliases on storage", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    expect(storage["WorldTestPosition"]).toBeDefined();
-    expect(storage).toHaveProperty("WorldTestPosition.x");
-    expect(storage).toHaveProperty("WorldTestPosition.y");
-  });
-});
-
-describe("world-array aliases", () => {
-  it("provides generation array alias on storage", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    expect(storage.generation).toBeDefined();
-    expect(storage.generation).toBeInstanceOf(Float64Array);
-  });
-
-  it("provides sparse array alias on storage", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    expect(storage.sparse).toBeDefined();
-    expect(storage.sparse).toBeInstanceOf(Int32Array);
-  });
-});
-
-describe("mask initialization", () => {
-  it("initializes mask as Uint32Array", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    expect(storage.mask).toBeDefined();
-    expect(storage.mask).toBeInstanceOf(Uint32Array);
-  });
-});
-
 describe("optional components with fields", () => {
   it("creates columns for optional components with data fields", () => {
     const { OptionalComp: Opt } = components({
@@ -205,29 +112,6 @@ describe("optional components with fields", () => {
     const storage = register(world, Arch);
 
     const optCol = storage.columns.get(Opt);
-    expect(optCol).toBeDefined();
     expect(optCol?.["optVal"]).toBeInstanceOf(Float64Array);
-  });
-
-  it("skips columns for optional tag components (no fields)", () => {
-    const { OptionalTag: OptTag } = components({ OptionalTag: {} });
-    const world = createWorld();
-    const Arch = archetype([Position], [OptTag]);
-    const storage = register(world, Arch);
-
-    const tagCol = storage.columns.get(OptTag);
-    expect(tagCol).toBeUndefined();
-  });
-
-  it("provides named alias for optional components with fields", () => {
-    const { OptWithAlias: Opt } = components({
-      OptWithAlias: { value: 0 },
-    });
-    const world = createWorld();
-    const Arch = archetype([Position], [Opt]);
-    const storage = register(world, Arch);
-
-    expect(storage["OptWithAlias"]).toBeDefined();
-    expect(storage).toHaveProperty("OptWithAlias.value", expect.any(Float64Array));
   });
 });

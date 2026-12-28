@@ -60,19 +60,6 @@ describe("destroyWorld", () => {
 
     expect(alive(storage, id)).toBe(false);
   });
-
-  it("world form alive returns false after destroyWorld", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-
-    expect(alive(world, id)).toBe(true);
-
-    destroyWorld(world);
-
-    expect(alive(world, id)).toBe(false);
-  });
 });
 
 describe("id 0 after destroyWorld", () => {

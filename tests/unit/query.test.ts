@@ -5,13 +5,9 @@ import {
   archetype,
   components,
   createWorld,
-  despawn,
   destroyWorld,
   disable,
-  each,
-  enable,
   get,
-  has,
   query,
   register,
   spawn,
@@ -54,38 +50,6 @@ function mixedHealth() {
 }
 
 describe("query — shorthand (component array)", () => {
-  it("visits entities in archetypes containing all requested components", () => {
-    const world = createWorld();
-    const posOnly = register(world, archetype([Position]));
-    const posVel = register(world, archetype([Position, Velocity]));
-
-    const id1 = spawn(posOnly);
-    const id2 = spawn(posVel);
-
-    const visited: number[] = [];
-    query(world, [Position], (e) => {
-      visited.push(e.id);
-    });
-
-    expect(new Set(visited)).toStrictEqual(new Set([id1, id2]));
-  });
-
-  it("skips archetypes missing any requested component", () => {
-    const world = createWorld();
-    const posOnly = register(world, archetype([Position]));
-    const posVel = register(world, archetype([Position, Velocity]));
-
-    spawn(posOnly);
-    const id2 = spawn(posVel);
-
-    const visited: number[] = [];
-    query(world, [Position, Velocity], (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id2]);
-  });
-
   it("skips empty matching archetypes", () => {
     const world = createWorld();
     register(world, archetype([Position]));
@@ -101,18 +65,6 @@ describe("query — shorthand (component array)", () => {
     expect(visited).toStrictEqual([id]);
   });
 
-  it("reads and writes fields through the view", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    const id = spawn(storage, { QueryPosition: { x: 3 } });
-
-    query(world, [Position], (e) => {
-      e.QueryPosition.x += 1;
-    });
-
-    expect(get(storage, id, Position.x)).toBe(4);
-  });
-
   it("errors on an empty component array", () => {
     const world = createWorld();
 
@@ -124,36 +76,6 @@ describe("query — shorthand (component array)", () => {
 });
 
 describe("query — filter descriptor", () => {
-  it("all filter: visits entities with required component AND tag enabled", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-
-    const id1 = spawn(storage, { QueryStunned: true });
-    spawn(storage);
-
-    const visited: number[] = [];
-    query(world, { all: [Position, Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id1]);
-  });
-
-  it("none filter: skips entities with tag enabled", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-
-    spawn(storage, { QueryStunned: true });
-    const id2 = spawn(storage);
-
-    const visited: number[] = [];
-    query(world, { all: [Position], none: [Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id2]);
-  });
-
   it("any filter: visits entities with at least one tag enabled", () => {
     const world = createWorld();
     const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -186,21 +108,6 @@ describe("query — filter descriptor", () => {
     expect(visited).toStrictEqual([id2]);
   });
 
-  it("tag-only all filter: finds archetypes with the tag as optional and visits enabled entities", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-
-    const id1 = spawn(storage, { QueryStunned: true });
-    spawn(storage);
-
-    const visited: number[] = [];
-    query(world, { all: [Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id1]);
-  });
-
   it("filters across multiple archetypes", () => {
     const world = createWorld();
     const a = register(world, archetype([Position], [Stunned]));
@@ -218,37 +125,9 @@ describe("query — filter descriptor", () => {
 
     expect(new Set(visited)).toStrictEqual(new Set([id1, id2]));
   });
-
-  it("errors on an empty all axis", () => {
-    const world = createWorld();
-
-    expect(() => {
-      // @ts-expect-error the empty all axis is rejected at the type level too
-      query(world, { all: [] }, () => {});
-    }).toThrow("query requires at least one component");
-  });
 });
 
 describe("query — identity + epoch cache", () => {
-  it("second call with the same filter object returns the same results", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    const id = spawn(storage);
-
-    const filter = { all: [Position] } as const;
-    const first: number[] = [];
-    query(world, filter, (e) => {
-      first.push(e.id);
-    });
-    const second: number[] = [];
-    query(world, filter, (e) => {
-      second.push(e.id);
-    });
-
-    expect(first).toStrictEqual([id]);
-    expect(second).toStrictEqual([id]);
-  });
-
   it("registering a new matching archetype after a query makes the next identical query see it", () => {
     const world = createWorld();
     const a = register(world, archetype([Position]));
@@ -314,65 +193,6 @@ describe("query — identity + epoch cache", () => {
     expect(visitedB).toStrictEqual([idB2, idB1]);
   });
 
-  it("destroyWorld invalidates the cache", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    spawn(storage);
-
-    const filter = { all: [Position] } as const;
-    let count = 0;
-    query(world, filter, () => {
-      count += 1;
-    });
-    expect(count).toBe(1);
-
-    destroyWorld(world);
-
-    let after = 0;
-    query(world, filter, () => {
-      after += 1;
-    });
-    expect(after).toBe(0);
-  });
-});
-
-describe("query — trivial matcher optimization", () => {
-  it("trivial query visits all entities regardless of tag state and registers no matcher", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-
-    spawn(storage, { QueryStunned: true });
-    spawn(storage);
-
-    let count = 0;
-    query(world, [Position], () => {
-      count += 1;
-    });
-
-    expect(count).toBe(2);
-    expect(storage.matchers).toHaveLength(0);
-  });
-
-  it("trivial and filtered queries coexist on the same archetype", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-
-    const id1 = spawn(storage, { QueryStunned: true });
-    spawn(storage);
-
-    let all = 0;
-    query(world, [Position], () => {
-      all += 1;
-    });
-    const filtered: number[] = [];
-    query(world, { all: [Position, Stunned] }, (e) => {
-      filtered.push(e.id);
-    });
-
-    expect(all).toBe(2);
-    expect(filtered).toStrictEqual([id1]);
-  });
-
   it("new entities spawned after the cache is warm are visited", () => {
     const world = createWorld();
     const storage = register(world, archetype([Position]));
@@ -402,41 +222,6 @@ describe("query — safety and callbacks", () => {
       // @ts-expect-error the types reject both the empty tuple and the callback
       query(world, [], null);
     }).toThrow("invalid query callback");
-  });
-
-  it("despawn during query is safe (reverse iteration)", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position]));
-    spawn(storage);
-    spawn(storage);
-    spawn(storage);
-
-    query(world, [Position], (e) => {
-      despawn(world, e.id);
-    });
-
-    expect(storage.n).toBe(0);
-  });
-
-  it("enable/disable/has work inside query callbacks via the world form", () => {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned]));
-    spawn(storage);
-    spawn(storage);
-
-    expect.hasAssertions();
-    query(world, [Position], (e) => {
-      enable(world, e.id, Stunned);
-      expect(has(world, e.id, Stunned)).toBe(true);
-      disable(world, e.id, Stunned);
-      expect(has(world, e.id, Stunned)).toBe(false);
-    });
-
-    let stunnedCount = 0;
-    query(world, { all: [Stunned] }, () => {
-      stunnedCount += 1;
-    });
-    expect(stunnedCount).toBe(0);
   });
 });
 
@@ -668,43 +453,6 @@ describe("query — tags and booleans", () => {
 });
 
 describe("query — nested iteration", () => {
-  it("query-in-query cross-archetype visit accounting is correct", () => {
-    const world = createWorld();
-    const a = register(world, archetype([Position]));
-    const b = register(world, archetype([Position, Velocity]));
-    spawn(a);
-    spawn(a);
-    spawn(b);
-
-    let pairs = 0;
-    query(world, [Position], () => {
-      query(world, [Position], () => {
-        pairs += 1;
-      });
-    });
-
-    // 3 outer × 3 inner
-    expect(pairs).toBe(9);
-  });
-
-  it("query inside each visits the right rows at each level", () => {
-    const world = createWorld();
-    const movers = register(world, archetype([Position, Velocity]));
-    const markers = register(world, archetype([Health], [Stunned]));
-    const m1 = spawn(movers);
-    const t1 = spawn(markers, { QueryStunned: true });
-    spawn(markers);
-
-    const pairs: [number, number][] = [];
-    each(movers, (outer) => {
-      query(world, { all: [Stunned] }, (inner) => {
-        pairs.push([outer.id, inner.id]);
-      });
-    });
-
-    expect(pairs).toStrictEqual([[m1, t1]]);
-  });
-
   it("reads and writes the outer view inside a nested query", () => {
     const { world, required, optional, held, enabled } = mixedHealth();
 

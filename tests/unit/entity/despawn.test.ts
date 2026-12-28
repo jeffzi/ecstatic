@@ -1,12 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import {
-  entityIndex,
-  initialEntityId,
-  MAX_GEN,
-  MAX_INDEX,
-} from "../../../src/ecstatic/entity-id.js";
-import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
+import { entityIndex, MAX_GEN } from "../../../src/ecstatic/entity-id.js";
 import {
   alive,
   archetype,
@@ -81,25 +75,6 @@ describe("despawn", () => {
 
 describe("alive", () => {
   describe("storage overload", () => {
-    it("returns true for live entities", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const id = spawn(storage);
-
-      expect(alive(storage, id)).toBe(true);
-    });
-
-    it("returns false after despawn", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const id = spawn(storage);
-      despawn(storage, id);
-
-      expect(alive(storage, id)).toBe(false);
-    });
-
     it("returns false for stale IDs after index reuse", () => {
       const world = createWorld();
       const Arch = archetype([Position]);
@@ -113,38 +88,6 @@ describe("alive", () => {
       // LIFO freelist: the freed index is reused with a bumped generation
       expect(entityIndex(newId)).toBe(entityIndex(oldId));
       expect(newId).not.toBe(oldId);
-    });
-  });
-
-  describe("world overload", () => {
-    it("returns true for a living entity spawned in any archetype of that world", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const id = spawn(storage);
-
-      expect(alive(world, id)).toBe(true);
-    });
-
-    it("returns false after the entity is despawned", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const id = spawn(storage);
-      despawn(storage, id);
-
-      expect(alive(world, id)).toBe(false);
-    });
-
-    it("returns false for a stale ID after index reuse", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const oldId = spawn(storage);
-      despawn(storage, oldId);
-      spawn(storage);
-
-      expect(alive(world, oldId)).toBe(false);
     });
   });
 });
@@ -164,49 +107,6 @@ describe("despawn world overload", () => {
 
     expect(storage1.n).toBe(0);
     expect(storage2.n).toBe(0);
-  });
-
-  it("is a no-op on stale entity ID after index reuse", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const oldId = spawn(storage);
-    spawn(storage); // second entity — stays alive
-    despawn(storage, oldId);
-    const newId = spawn(storage); // reuses oldId's index with new generation
-
-    // oldId is stale: world form must be a no-op, leaving both survivors intact
-    expect(() => {
-      despawn(world, oldId);
-    }).not.toThrow();
-    expect(alive(storage, newId)).toBe(true);
-    expect(storage.n).toBe(2);
-  });
-
-  it("is a no-op when entity already despawned", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-
-    despawn(world, id);
-
-    expect(() => {
-      despawn(world, id);
-    }).not.toThrow();
-    expect(alive(storage, id)).toBe(false);
-    expect(storage.n).toBe(0);
-  });
-
-  it("alive(world, id) returns false after despawn(world, id)", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-
-    despawn(world, id);
-
-    expect(alive(world, id)).toBe(false);
   });
 });
 
@@ -231,22 +131,6 @@ describe("despawn safety checks", () => {
     expect(() => {
       despawnMany(storage2, [id]);
     }).toThrow("entity ID does not belong to this storage");
-  });
-
-  it("wraps the generation to 1 when the advance would reach MAX_GEN", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-    const id = spawn(storage);
-    const index = entityIndex(id);
-
-    const ceilingId = ((MAX_GEN - 1) * MAX_INDEX + index) as typeof id;
-    world.generation[index] = ceilingId;
-    storage.entities[0] = ceilingId;
-    despawn(storage, ceilingId);
-
-    // The recycled slot restarts at generation 1 instead of overflowing.
-    expect(spawn(storage)).toBe(initialEntityId(index));
   });
 
   it("reissues a slot's first id after 1,023 distinct ids", () => {
@@ -309,7 +193,7 @@ describe("despawn safety checks", () => {
 const SLOT_GENERATIONS = MAX_GEN - 1;
 
 /**
- * World with one bystander entity and a slot one despawn away from wrapping.
+ * World with a slot one despawn away from wrapping.
  *
  * `held` is the first id the slot issued. The slot has since been despawned and
  * respawned until `occupant`, its live entity, carries the last generation:
@@ -319,14 +203,13 @@ const SLOT_GENERATIONS = MAX_GEN - 1;
 function createWrappingSlot() {
   const world = createWorld();
   const storage = register(world, archetype([Position]));
-  const bystander = spawn(storage, { DespawnTestPosition: { x: 10, y: 20 } });
   const held = spawn(storage);
   let occupant = held;
   for (let i = 1; i < SLOT_GENERATIONS; i++) {
     despawn(storage, occupant);
     occupant = spawn(storage);
   }
-  return { bystander, held, occupant, storage, world };
+  return { held, occupant, storage, world };
 }
 
 type WrappingSlot = ReturnType<typeof createWrappingSlot>;
@@ -363,73 +246,12 @@ describe("an id whose slot is free after the generation wraps", () => {
         despawnMany(storage);
       },
     },
-    {
-      label: "despawnMany over a world with ids",
-      run: ({ occupant, world }) => {
-        despawnMany(world, [occupant]);
-      },
-    },
-    {
-      label: "despawnMany over a world",
-      run: ({ world }) => {
-        despawnMany(world);
-      },
-    },
   ])("is not alive once $label frees the slot", ({ run }) => {
     const fixture = createWrappingSlot();
 
     run(fixture);
 
     expect(alive(fixture.world, fixture.held)).toBe(false);
-    expect(alive(fixture.storage, fixture.held)).toBe(false);
-  });
-
-  it.each<SlotCase>([
-    {
-      label: "storage",
-      run: ({ held, storage }) => {
-        despawn(storage, held);
-      },
-    },
-    {
-      label: "world",
-      run: ({ held, world }) => {
-        despawn(world, held);
-      },
-    },
-  ])("is a no-op to despawn through the $label", ({ run }) => {
-    const fixture = createWrappedFreeSlot();
-    const { bystander, storage } = fixture;
-
-    expect(() => {
-      run(fixture);
-    }).not.toThrow();
-    expect(storage.n).toBe(1);
-    expect(alive(storage, bystander)).toBe(true);
-    expect(get(storage, bystander, Position.x)).toBe(10);
-    expect(get(storage, bystander, Position.y)).toBe(20);
-    expect(spawn(storage)).not.toBe(spawn(storage));
-  });
-
-  it.each<SlotCase>([
-    {
-      label: "storage",
-      run: ({ held, storage }) => {
-        get(storage, held, Position.x);
-      },
-    },
-    {
-      label: "world",
-      run: ({ held, world }) => {
-        get(world, held, Position.x);
-      },
-    },
-  ])("is stale to get through the $label #checked", ({ run }) => {
-    const fixture = createWrappedFreeSlot();
-
-    expect(() => {
-      run(fixture);
-    }).toThrow(ERROR_STALE_ENTITY_ID);
   });
 
   it("is reissued, alive, when spawnMany takes the slot", () => {

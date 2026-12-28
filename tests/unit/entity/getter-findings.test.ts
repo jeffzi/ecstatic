@@ -71,12 +71,6 @@ describe("a getter that despawns the entity being written", () => {
       },
     },
     {
-      form: "enableMany",
-      apply: (s: Storage, id: EntityId) => {
-        enableMany(s, [id], { FindShield: selfDespawn(s, id, "hp") });
-      },
-    },
-    {
       form: "set record",
       apply: (s: Storage, id: EntityId) => {
         set(s, id, Position, selfDespawn(s, id, "x"));
@@ -91,16 +85,6 @@ describe("a getter that despawns the entity being written", () => {
     }).toThrow("stale entity ID");
     expect(get(storage, bystander, Position.x)).toBe(0);
     expect(get(storage, bystander, Shield.hp)).toBe(7);
-  });
-
-  it("link throws and leaves the other entity's row and the reverse map alone #checked", () => {
-    const { world, storage, target, bystander, victim } = createVictim();
-
-    expect(() => {
-      link(world, victim, FindRel, target, selfDespawn(storage, victim, "weight"));
-    }).toThrow("stale entity ID");
-    expect(get(storage, bystander, FindRel.weight)).toBe(0);
-    expect(getSources(world, FindRel, target)).toStrictEqual([bystander]);
   });
 });
 

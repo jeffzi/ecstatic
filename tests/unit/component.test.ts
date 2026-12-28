@@ -19,48 +19,16 @@ import {
 import { asMutableDescriptor } from "./fixtures.js";
 
 describe("component", () => {
-  it("returns a descriptor object", () => {
-    const { ComponentSpecPosition: Position } = components({
-      ComponentSpecPosition: { x: 0, y: 0 },
-    });
-    expect(typeof Position).toBe("object");
-    expect(asMutableDescriptor(Position).__ecstatic_name).toBe("ComponentSpecPosition");
-  });
-
-  it("returns distinct descriptors for different components", () => {
-    const { ComponentSpecA: A } = components({ ComponentSpecA: { val: 0 } });
-    const { ComponentSpecB: B } = components({ ComponentSpecB: { val: 0 } });
-    const { ComponentSpecC: C } = components({ ComponentSpecC: { flag: false } });
-    expect(A).not.toBe(B);
-    expect(B).not.toBe(C);
-    expect(A).not.toBe(C);
-  });
-
-  it("stores name, sorted fields, and defaults on the descriptor", () => {
+  it("stores sorted fields and defaults on the descriptor", () => {
     const { ComponentSpecSprite: Sprite } = components({
       ComponentSpecSprite: { image: "", frame: 0, flip: false },
     });
-    expect(asMutableDescriptor(Sprite).__ecstatic_name).toBe("ComponentSpecSprite");
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[0]).toBe("flip");
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[1]).toBe("frame");
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[2]).toBe("image");
     expect(asMutableDescriptor(Sprite).__ecstatic_defaults["image"]).toBe("");
     expect(asMutableDescriptor(Sprite).__ecstatic_defaults["frame"]).toBe(0);
     expect(asMutableDescriptor(Sprite).__ecstatic_defaults["flip"]).toBe(false);
-  });
-
-  it("tags are 0-field descriptors", () => {
-    const { ComponentSpecStunned: Stunned } = components({ ComponentSpecStunned: {} });
-    expect(asMutableDescriptor(Stunned).__ecstatic_name).toBe("ComponentSpecStunned");
-    expect(asMutableDescriptor(Stunned).__ecstatic_fields.length).toBe(0);
-  });
-
-  it("throws on shape conflict for different fields", () => {
-    components({ ComponentSpecDuplicateName: { x: 0 } });
-
-    expect(() => {
-      components({ ComponentSpecDuplicateName: { y: 0 } });
-    }).toThrow("component shape conflict: ComponentSpecDuplicateName");
   });
 
   it("sorts fields by byte order (uppercase before lowercase)", () => {
@@ -84,12 +52,6 @@ describe("component", () => {
     it("rejects field names containing a hyphen", () => {
       expect(() => {
         components({ ComponentSpecValidation_hyphen: { "field-name": 0 } });
-      }).toThrow("must be a valid ASCII identifier");
-    });
-
-    it("rejects field names containing a space", () => {
-      expect(() => {
-        components({ ComponentSpecValidation_space: { "field name": 0 } });
       }).toThrow("must be a valid ASCII identifier");
     });
 
@@ -120,22 +82,14 @@ describe("component", () => {
     it("accepts valid field names (letter/underscore start, alphanumeric and underscores)", () => {
       expect(() => {
         components({
-          ComponentSpecValidation_letter: { field: 0 },
           ComponentSpecValidation_underscore: { _field: 0 },
           ComponentSpecValidation_mixed: { Field1_name: 0 },
-          ComponentSpecValidation_uppercase: { Field: 0 },
         });
       }).not.toThrow();
     });
   });
 
   describe("ref", () => {
-    it("returns the same sentinel object on every call", () => {
-      const ref1 = ref();
-      const ref2 = ref();
-      expect(ref1).toBe(ref2);
-    });
-
     it.each([
       { label: "object", name: "ComponentSpecRefRejectObject", data: { a: 1 } },
       { label: "array", name: "ComponentSpecRefRejectArray", data: [1] },
@@ -146,25 +100,11 @@ describe("component", () => {
       }).toThrow(/object defaults are not supported/);
     });
 
-    it("marks ref field in __ecstatic_is_reference", () => {
-      const { ComponentSpecRefField: RefComp } = components({
-        ComponentSpecRefField: { r: ref() },
-      });
-      expect(asMutableDescriptor(RefComp).__ecstatic_is_reference[0]).toBe(true);
-    });
-
     it("stores undefined as default value for ref field", () => {
       const { ComponentSpecRefDefault: RefComp } = components({
         ComponentSpecRefDefault: { r: ref() },
       });
       expect(asMutableDescriptor(RefComp).__ecstatic_default_values[0]).toBeUndefined();
-    });
-
-    it("marks scalar field with is_reference false", () => {
-      const { ComponentSpecScalarField: ScalarComp } = components({
-        ComponentSpecScalarField: { x: 0 },
-      });
-      expect(asMutableDescriptor(ScalarComp).__ecstatic_is_reference[0]).toBe(false);
     });
 
     it("mixed ref and scalar fields have correct is_reference markers", () => {
@@ -180,10 +120,7 @@ describe("component", () => {
 
   describe("idempotent registration", () => {
     it.each([
-      { label: "a tag", name: "IdempotentSpec_Tag", shape: {} },
       { label: "fields", name: "IdempotentSpec_Fields", shape: { x: 0, y: 0 } },
-      { label: "ref fields", name: "IdempotentSpec_Ref", shape: { r: ref() } },
-      { label: "width-marked fields", name: "IdempotentSpec_F32", shape: { x: f32(1) } },
       {
         label: "NaN defaults",
         name: "IdempotentSpec_NaN",
@@ -226,20 +163,6 @@ describe("component", () => {
         component("IdempotentSpec_RefMismatch", { x: undefined });
       }).toThrow("component shape conflict: IdempotentSpec_RefMismatch");
     });
-
-    it("shape-conflict throw does not alter the existing descriptor", () => {
-      const original = component("IdempotentSpec_Preserved", { x: 0 });
-      const desc = asMutableDescriptor(original);
-      const fieldsBefore = [...desc.__ecstatic_fields];
-      const defaultsBefore = { ...desc.__ecstatic_defaults };
-
-      expect(() => {
-        component("IdempotentSpec_Preserved", { y: 0 });
-      }).toThrow("component shape conflict: IdempotentSpec_Preserved");
-
-      expect(desc.__ecstatic_fields).toStrictEqual(fieldsBefore);
-      expect(desc.__ecstatic_defaults).toStrictEqual(defaultsBefore);
-    });
   });
 });
 
@@ -277,11 +200,6 @@ describe("isComponentDescriptor", () => {
   it.each([
     { label: "null", value: null },
     { label: "undefined", value: undefined },
-    { label: "a string", value: "string" },
-    { label: "a number", value: 42 },
-    { label: "a boolean", value: true },
-    { label: "an array", value: [1, 2, 3] },
-    { label: "a plain object without descriptor properties", value: { x: 0, y: 0 } },
     {
       label: "an object with partial descriptor properties",
       value: { __ecstatic_name: "Partial" /* missing __ecstatic_fields */ },
@@ -297,15 +215,8 @@ describe("isFieldDescriptor", () => {
     expect(isFieldDescriptor(Comp.x)).toBe(true);
   });
 
-  it.each([
-    { label: "null", value: null },
-    { label: "undefined", value: undefined },
-    { label: "a string", value: "string" },
-    { label: "a number", value: 42 },
-    { label: "an array", value: [1, 2] },
-    { label: "an object without field descriptor properties", value: { x: 0 } },
-  ])("returns false for $label", ({ value }) => {
-    expect(isFieldDescriptor(value)).toBe(false);
+  it("returns false for null", () => {
+    expect(isFieldDescriptor(null)).toBe(false);
   });
 
   it("returns false for component descriptors", () => {

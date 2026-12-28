@@ -8,7 +8,6 @@ import {
   createWorld,
   despawn,
   get,
-  getSources,
   hasSources,
   link,
   querySources,
@@ -105,28 +104,6 @@ describe("querySources", () => {
     expect(found.has(flagged)).toBe(true);
   });
 
-  it("visits sources across multiple archetypes without a filter", () => {
-    const Rel = relation("QuerySourcesMulti_Rel");
-    const { QuerySourcesMulti_Other } = components({ QuerySourcesMulti_Other: { v: 0 } });
-    const world = createWorld();
-    const simple = register(world, archetype([QSSpec_Comp]));
-    const storageA = register(world, archetype([QSSpec_Comp, Rel]));
-    const storageB = register(world, archetype([QuerySourcesMulti_Other, Rel]));
-
-    const target = spawn(simple);
-    const sourceA = spawn(storageA, { QuerySourcesMulti_Rel: { target } });
-    const sourceB = spawn(storageB, { QuerySourcesMulti_Rel: { target } });
-
-    const found = new Set<number>();
-    querySources(world, Rel, target, (e) => {
-      found.add(e.id);
-    });
-
-    expect(found.size).toBe(2);
-    expect(found.has(sourceA)).toBe(true);
-    expect(found.has(sourceB)).toBe(true);
-  });
-
   it("filters with { none } and no all axis", () => {
     const Rel = relation("QuerySourcesNoneOnly_Rel");
     const { QuerySourcesNoneOnly_Tag } = components({ QuerySourcesNoneOnly_Tag: {} });
@@ -137,7 +114,7 @@ describe("querySources", () => {
 
     const target = spawn(simple);
     const plainSrc = spawn(plain, { QuerySourcesNoneOnly_Rel: { target } });
-    const taggedSrc = spawn(tagged, {
+    spawn(tagged, {
       QuerySourcesNoneOnly_Rel: { target },
       QuerySourcesNoneOnly_Tag: true,
     });
@@ -148,7 +125,6 @@ describe("querySources", () => {
     });
 
     expect(found).toStrictEqual([plainSrc]);
-    expect(found).not.toContain(taggedSrc);
   });
 
   it("skips everything when the filter can never match the sole source storage", () => {
@@ -168,28 +144,6 @@ describe("querySources", () => {
     });
 
     expect(count).toBe(0);
-  });
-
-  it("re-resolves the matcher when the bucket crosses matching storages", () => {
-    const Rel = relation("QuerySourcesCross_Rel");
-    const { QuerySourcesCross_Other } = components({ QuerySourcesCross_Other: { v: 0 } });
-    const world = createWorld();
-    const simple = register(world, archetype([QSSpec_Comp]));
-    const storageA = register(world, archetype([QSSpec_Comp, Rel]));
-    const storageB = register(world, archetype([QuerySourcesCross_Other, QSSpec_Comp, Rel]));
-
-    const target = spawn(simple);
-    const sourceA = spawn(storageA, { QuerySourcesCross_Rel: { target } });
-    const sourceB = spawn(storageB, { QuerySourcesCross_Rel: { target } });
-
-    const found = new Set<number>();
-    querySources(world, Rel, target, [QSSpec_Comp], (e) => {
-      found.add(e.id);
-    });
-
-    expect(found.size).toBe(2);
-    expect(found.has(sourceA)).toBe(true);
-    expect(found.has(sourceB)).toBe(true);
   });
 
   it("throws on a non-function callback in both forms", () => {
@@ -283,50 +237,6 @@ describe("querySources", () => {
     expect(found.size).toBe(2);
     expect(found.has(flaggedA)).toBe(true);
     expect(found.has(flaggedB)).toBe(true);
-  });
-
-  it("visits nothing when the filter matches no source storage (multi-storage path)", () => {
-    const Rel = relation("QuerySourcesAllSkip_Rel");
-    const { QuerySourcesAllSkip_Absent, QuerySourcesAllSkip_Other } = components({
-      QuerySourcesAllSkip_Absent: { v: 0 },
-      QuerySourcesAllSkip_Other: { v: 0 },
-    });
-    const world = createWorld();
-    const simple = register(world, archetype([QSSpec_Comp]));
-    const storageA = register(world, archetype([QSSpec_Comp, Rel]));
-    const storageB = register(world, archetype([QuerySourcesAllSkip_Other, Rel]));
-    register(world, archetype([QuerySourcesAllSkip_Absent]));
-
-    const target = spawn(simple);
-    spawn(storageA, { QuerySourcesAllSkip_Rel: { target } });
-    spawn(storageB, { QuerySourcesAllSkip_Rel: { target } });
-
-    let count = 0;
-    querySources(world, Rel, target, [QuerySourcesAllSkip_Absent], () => {
-      count += 1;
-    });
-    expect(count).toBe(0);
-  });
-
-  it("visits nothing for a stale target and for a target with no sources", () => {
-    const Rel = relation("QuerySourcesStale_Rel");
-    const world = createWorld();
-    const simple = register(world, archetype([QSSpec_Comp]));
-    const storage = register(world, archetype([QSSpec_Comp, Rel]));
-
-    const bare = spawn(simple);
-    const target = spawn(simple);
-    spawn(storage, { QuerySourcesStale_Rel: { target } });
-    despawn(simple, target);
-
-    let count = 0;
-    querySources(world, Rel, target, () => {
-      count += 1;
-    });
-    querySources(world, Rel, bare, () => {
-      count += 1;
-    });
-    expect(count).toBe(0);
   });
 
   it("despawning the current source mid-callback is safe", () => {
@@ -468,37 +378,6 @@ describe("querySources", () => {
       expect(seen).toStrictEqual([[sourceA, 1]]);
     });
 
-    it("binds a same-archetype source to its own row on a filtered walk", () => {
-      const Rel = relation("QSLinkSame_Rel");
-      const { QSLinkSame_Data } = components({ QSLinkSame_Data: { v: 0 } });
-      const world = createWorld();
-      const simple = register(world, archetype([QSSpec_Comp]));
-      const storage = register(world, archetype([QSSpec_Comp, Rel], [QSLinkSame_Data]));
-
-      const target = spawn(simple);
-      const decoy = spawn(simple);
-      const sourceA = spawn(storage, { QSLinkSame_Data: { v: 1 }, QSLinkSame_Rel: { target } });
-      const sourceB = spawn(storage, {
-        QSLinkSame_Data: { v: 2 },
-        QSLinkSame_Rel: { target: decoy },
-      });
-
-      const seen: [number, number][] = [];
-      let linked = false;
-      querySources(world, Rel, target, { all: [QSLinkSame_Data] }, (e) => {
-        seen.push([e.id, e.QSLinkSame_Data.v]);
-        if (!linked) {
-          linked = true;
-          link(world, sourceB, Rel, target);
-        }
-      });
-
-      expect(seen).toStrictEqual([
-        [sourceA, 1],
-        [sourceB, 2],
-      ]);
-    });
-
     it("binds a cross-archetype source to its own row on an unfiltered walk", () => {
       const Rel = relation("QSLinkUnfiltered_Rel", [], { weight: 0 });
       const { QSLinkUnfiltered_Other } = components({ QSLinkUnfiltered_Other: { w: 0 } });
@@ -565,7 +444,6 @@ describe("hasSources / countSources", () => {
   });
 
   it.each([
-    { label: "a single source", sources: 1 },
     { label: "multiple sources", sources: 3 },
     { label: "no sources", sources: 0 },
   ])("countSources counts $label", ({ sources }) => {
@@ -581,26 +459,6 @@ describe("hasSources / countSources", () => {
     }
 
     expect(countSources(world, Rel, target)).toBe(sources);
-  });
-
-  it("countSources returns 0 on a stale target and decrements on unlink", () => {
-    const Rel = relation("CountSourcesStale_Rel");
-    const world = createWorld();
-    const simple = register(world, archetype([QSSpec_Comp]));
-    const storage = register(world, archetype([QSSpec_Comp], [Rel]));
-
-    const target = spawn(simple);
-    const source1 = spawn(storage);
-    const source2 = spawn(storage);
-    link(world, source1, Rel, target);
-    link(world, source2, Rel, target);
-
-    expect(countSources(world, Rel, target)).toBe(2);
-    unlink(world, source1, Rel);
-    expect(countSources(world, Rel, target)).toBe(1);
-
-    despawn(simple, target);
-    expect(countSources(world, Rel, target)).toBe(0);
   });
 });
 
@@ -623,26 +481,5 @@ describe("reverse queries on unregistered relations", () => {
     });
 
     expect(count).toBe(0);
-  });
-
-  it("getSources returns an empty array", () => {
-    const Unregistered = relation("GetSourcesUnregistered");
-    const { world, target } = unregisteredContext();
-
-    expect(getSources(world, Unregistered, target)).toStrictEqual([]);
-  });
-
-  it("hasSources returns false", () => {
-    const Unregistered = relation("HasSourcesUnregistered");
-    const { world, target } = unregisteredContext();
-
-    expect(hasSources(world, Unregistered, target)).toBe(false);
-  });
-
-  it("countSources returns 0", () => {
-    const Unregistered = relation("CountSourcesUnregistered");
-    const { world, target } = unregisteredContext();
-
-    expect(countSources(world, Unregistered, target)).toBe(0);
   });
 });

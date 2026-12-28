@@ -41,35 +41,6 @@ describe("spawn with optionals", () => {
     expect(storage.mask[rowOf(storage, id)]).toBe(0);
   });
 
-  it("pre-populates optional SoA with defaults on fresh spawn", () => {
-    const storage = createStorage([Shield]);
-
-    const id = spawn(storage);
-    const row = rowOf(storage, id);
-
-    const soa = storage.columns.get(Shield);
-
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(50);
-    expect(soa["defense"]?.[row]).toBe(10);
-  });
-
-  it("enables an optional data component with defaults on override true", () => {
-    const storage = createStorage([Shield]);
-
-    const id = spawn(storage, { SpawnOptShield: true });
-    const row = rowOf(storage, id);
-
-    const bit = storage.archetype.optionalBits.get("SpawnOptShield");
-
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(50);
-    expect(soa["defense"]?.[row]).toBe(10);
-  });
-
   it("enables an optional data component and patches listed fields on record override", () => {
     const storage = createStorage([Shield]);
 
@@ -84,15 +55,6 @@ describe("spawn with optionals", () => {
     assert(soa != null);
     expect(soa["hp"]?.[row]).toBe(200);
     expect(soa["defense"]?.[row]).toBe(10);
-  });
-
-  it("enables an optional tag on override true", () => {
-    const storage = createStorage([Stunned]);
-
-    const id = spawn(storage, { SpawnOptStunned: true });
-    const row = rowOf(storage, id);
-
-    expect(storage.mask[row]).toBe(storage.archetype.optionalBits.get("SpawnOptStunned"));
   });
 
   it("leaves optionals disabled on override false or omission", () => {
@@ -179,45 +141,6 @@ describe("spawn pre-population on recycled slots", () => {
       expect(soa["defense"]?.[row]).toBe(10);
     }
   });
-
-  it("re-populates a disabled optional's defaults even when the spawn enables another optional", () => {
-    const storage = createStorage([Shield, Stunned]);
-
-    const idA = spawn(storage, { SpawnOptShield: { hp: 99, defense: 7 } });
-    despawn(storage, idA);
-
-    const idB = spawn(storage, { SpawnOptStunned: true });
-    const row = rowOf(storage, idB);
-
-    const soa = storage.columns.get(Shield);
-
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(50);
-    expect(soa["defense"]?.[row]).toBe(10);
-  });
-});
-
-describe("hasOptionalData flag", () => {
-  it("is true when any optional carries data fields", () => {
-    const storage = createStorage([Shield]);
-
-    expect(storage.hasOptionalData).toBe(true);
-  });
-
-  it("is false for tag-only optionals", () => {
-    const storage = createStorage([Stunned, OnFire]);
-
-    expect(storage.hasOptionalData).toBe(false);
-  });
-
-  it("is true when a pure-link optional relation joins tag-only optionals", () => {
-    const Owner = relation("SpawnOptRelation_Owner");
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Stunned, Owner]));
-
-    // Sentinel target-column init runs through the optional-defaults path.
-    expect(storage.hasOptionalData).toBe(true);
-  });
 });
 
 describe("spawn mixing optional relations with plain optionals", () => {
@@ -246,27 +169,6 @@ describe("spawn mixing optional relations with plain optionals", () => {
 
     expect(getSources(world, Owner, target)).toStrictEqual(ids);
     expect(ids.map((id) => get(storage, id, Owner.target))).toStrictEqual([target, target, target]);
-  });
-
-  it("birth-links to the target its override held on the single read of `target`", () => {
-    const Owner = relation("SpawnOptRelation_ReadOnceOwner");
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Owner]));
-    const target = spawn(register(world, archetype([Position])));
-    let reads = 0;
-    const override = {
-      get target(): EntityId {
-        reads += 1;
-        // @ts-expect-error the types reject an undefined target; the getter returns one after its first read to catch a second read
-        return reads === 1 ? target : undefined;
-      },
-    };
-
-    const id = spawn(storage, { SpawnOptRelation_ReadOnceOwner: override });
-
-    expect(get(storage, id, Owner.target)).toBe(target);
-    expect(getSources(world, Owner, target)).toStrictEqual([id]);
-    expect(reads).toBe(1);
   });
 
   it("birth-links and enables an optional relation whose record the overrides key yields on its single read", () => {

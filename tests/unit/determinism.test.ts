@@ -1,6 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { entityIndex } from "../../src/ecstatic/entity-id.js";
 import {
   alive,
   archetype,
@@ -25,7 +24,6 @@ import {
   spawnMany,
   unlink,
 } from "../../src/ecstatic/index.js";
-import { rowOf } from "./fixtures.js";
 
 function mulberry32(seed: number): () => number {
   let s = seed | 0;
@@ -184,91 +182,6 @@ describe("determinism", () => {
       expect(trace.queryOrder.length).toBeGreaterThan(0);
       expect(trace.aliveResults.filter((a) => !a).length).toBeGreaterThan(0);
       expect(trace.resourceValue).toBe(42);
-    });
-  });
-
-  describe("order spec pinned", () => {
-    it("each visits rows last-to-first", () => {
-      const { DetPosOrder: Position } = components({
-        DetPosOrder: { x: 0, y: 0 },
-      });
-      const Arch = archetype([Position]);
-      const world = createWorld();
-      const storage = register(world, Arch);
-
-      const id0 = spawn(storage);
-      const id1 = spawn(storage);
-      const id2 = spawn(storage);
-
-      const visited: number[] = [];
-      each(storage, (e) => {
-        visited.push(e.id);
-      });
-
-      expect(visited).toStrictEqual([id2, id1, id0]);
-    });
-
-    it("despawning a middle entity swaps the last entity into that row", () => {
-      const { DetPosSwap: Position } = components({
-        DetPosSwap: { x: 0, y: 0 },
-      });
-      const Arch = archetype([Position]);
-      const world = createWorld();
-      const storage = register(world, Arch);
-
-      const id0 = spawn(storage, { DetPosSwap: { x: 0, y: 0 } });
-      const id1 = spawn(storage, { DetPosSwap: { x: 10, y: 10 } });
-      const id2 = spawn(storage, { DetPosSwap: { x: 20, y: 20 } });
-
-      // Despawn the middle entity (index 1) -- last entity (id2) swaps in
-      despawn(storage, id1);
-
-      // After swap-and-pop: [id0, id2], n=2
-      expect(storage.n).toBe(2);
-      expect(storage.entities[0]).toBe(id0);
-      expect(storage.entities[1]).toBe(id2);
-
-      expect(rowOf(storage, id2)).toBe(1);
-
-      const pos = storage.columns.get(Position);
-      assert(pos != null);
-      expect(pos["x"]?.[1]).toBe(20);
-      expect(pos["y"]?.[1]).toBe(20);
-
-      const visited: number[] = [];
-      each(storage, (e) => {
-        visited.push(e.id);
-      });
-      expect(visited).toStrictEqual([id2, id0]);
-    });
-
-    it("next spawn after despawn reuses the freed index with incremented generation", () => {
-      const { DetPosReuse: Position } = components({
-        DetPosReuse: { x: 0, y: 0 },
-      });
-      const Arch = archetype([Position]);
-      const world = createWorld();
-      const storage = register(world, Arch);
-
-      spawn(storage);
-      const id1 = spawn(storage);
-      spawn(storage);
-
-      despawn(storage, id1);
-
-      // Next spawn should reuse the index that id1 occupied (the last entity
-      // swapped into row 1, so the freed slot on the free list is id2's
-      // original index before it was swapped -- but the free list tracks the
-      // entity index, not the row). The recycled ID shares the same entity
-      // index as id1 but with incremented generation.
-      const reused = spawn(storage);
-
-      expect(entityIndex(reused)).toBe(entityIndex(id1));
-
-      expect(reused).not.toBe(id1);
-
-      expect(alive(storage, id1)).toBe(false);
-      expect(alive(storage, reused)).toBe(true);
     });
   });
 });

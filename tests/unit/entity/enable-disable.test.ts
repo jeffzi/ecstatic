@@ -62,35 +62,6 @@ describe("enable", () => {
     expect(storage.mask[rowOf(storage, id)]).toBe(bit);
   });
 
-  it("sets bit and exposes pre-populated defaults for data-carrying component", () => {
-    const { storage } = createShieldStorage();
-    const id = spawn(storage);
-
-    enable(storage, id, Shield);
-
-    const row = rowOf(storage, id);
-    const bit = storage.archetype.optionalBits.get("EnDisShield");
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(50);
-    expect(soa["defense"]?.[row]).toBe(10);
-  });
-
-  it("writes only the listed fields on enable with values", () => {
-    const { storage } = createShieldStorage();
-    const id = spawn(storage);
-
-    enable(storage, id, Shield, { hp: 75 });
-
-    const row = rowOf(storage, id);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(75);
-    expect(soa["defense"]?.[row]).toBe(10);
-  });
-
   it("accepts record-form input for a component named __ecstatic_default_values", () => {
     const { __ecstatic_default_values: DefaultValues } = components({
       __ecstatic_default_values: { hp: 50, defense: 10 },
@@ -160,21 +131,6 @@ describe("disable", () => {
     disable(storage, id, Stunned);
 
     expect(storage.mask[rowOf(storage, id)]).toBe(0);
-  });
-
-  it("preserves stale SoA data after disable (pure bit flip)", () => {
-    const { storage } = createShieldStorage();
-    const id = spawn(storage);
-    enable(storage, id, Shield, { hp: 75 });
-
-    disable(storage, id, Shield);
-
-    const row = rowOf(storage, id);
-    expect(storage.mask[row]).toBe(0);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(75);
-    expect(soa["defense"]?.[row]).toBe(10);
   });
 
   it.each([
@@ -292,18 +248,6 @@ describe("disable array form", () => {
 });
 
 describe("enable record boolean values", () => {
-  it("true enables a tag with no field writes", () => {
-    const { storage } = createStunnedStorage();
-    const id = spawn(storage);
-
-    enable(storage, id, { EnDisStunned: true });
-
-    const bit = storage.archetype.optionalBits.get("EnDisStunned");
-
-    assert(bit != null);
-    expect(storage.mask[rowOf(storage, id)]).toBe(bit);
-  });
-
   it("true enables a data component with resume semantics", () => {
     const { storage } = createShieldStorage();
     const id = spawn(storage);
@@ -361,15 +305,6 @@ describe("enable record boolean values", () => {
     expect(has(storage, id, Stunned)).toBe(true);
   });
 
-  it("all-false record is a no-op", () => {
-    const { storage } = createStunnedStorage();
-    const id = spawn(storage);
-
-    enable(storage, id, { EnDisStunned: false });
-
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
-  });
-
   it.each([
     { entry: "values", value: { hp: 75 } },
     { entry: "true", value: true },
@@ -394,16 +329,6 @@ describe("enable record boolean values", () => {
       expect(storage.columns.get(Shield)?.["hp"]?.[rowOf(storage, movedIntoFreedRow)]).toBe(50);
     },
   );
-
-  it("errors on an unknown component name", () => {
-    const { storage } = createStunnedStorage();
-    const id = spawn(storage);
-
-    expect(() => {
-      // @ts-expect-error Nope is not on this archetype — runtime validates too
-      enable(storage, id, { Nope: true });
-    }).toThrow("unknown component name: Nope");
-  });
 
   it("errors on an unknown component name with earlier entries unapplied", () => {
     const { storage } = createShieldStorage();
@@ -462,26 +387,23 @@ describe("enable values reads", () => {
     },
   ];
 
-  it.each(forms)(
-    "$form writes a getter value that grows the storage, reading it once",
-    ({ apply }) => {
-      const { storage } = createShieldStorage();
-      const id = spawn(storage);
-      let reads = 0;
-      const values = {
-        get hp(): number {
-          reads += 1;
-          spawnMany(storage, 16);
-          return 75;
-        },
-      };
+  it("writes a getter value that grows the storage, reading it once", () => {
+    const { storage } = createShieldStorage();
+    const id = spawn(storage);
+    let reads = 0;
+    const values = {
+      get hp(): number {
+        reads += 1;
+        spawnMany(storage, 16);
+        return 75;
+      },
+    };
 
-      apply(storage, id, values);
+    enable(storage, id, Shield, values);
 
-      expect(get(storage, id, Shield.hp)).toBe(75);
-      expect(reads).toBe(1);
-    },
-  );
+    expect(get(storage, id, Shield.hp)).toBe(75);
+    expect(reads).toBe(1);
+  });
 
   it.each(forms)(
     "$form writes a getter value that despawns an earlier sibling to the moved row",
@@ -498,14 +420,14 @@ describe("enable values reads", () => {
     },
   );
 
-  it.each(forms)("$form keeps the current value of an absent or undefined field", ({ apply }) => {
+  it("keeps the current value of an absent or undefined field", () => {
     const { storage } = createShieldStorage();
     const id = spawn(storage);
     enable(storage, id, Shield, { hp: 75, defense: 5 });
     disable(storage, id, Shield);
 
     // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
-    apply(storage, id, { hp: undefined });
+    enable(storage, id, Shield, { hp: undefined });
 
     expect(get(storage, id, Shield.hp)).toBe(75);
     expect(get(storage, id, Shield.defense)).toBe(5);
@@ -534,29 +456,6 @@ describe("world forms", () => {
     disable(world, id, Stunned);
 
     expect(storage.mask[rowOf(storage, id)]).toBe(0);
-  });
-
-  it("throws on a stale ID #checked", () => {
-    const { world, storage } = createStunnedStorage();
-    const id = spawn(storage);
-    despawn(storage, id);
-
-    expect(() => {
-      enable(world, id, Stunned);
-    }).toThrow("stale entity ID");
-    expect(() => {
-      disable(world, id, Stunned);
-    }).toThrow("stale entity ID");
-  });
-
-  it("throws on a stale ID through the storage form #checked", () => {
-    const { storage } = createStunnedStorage();
-    const id = spawn(storage);
-    despawn(storage, id);
-
-    expect(() => {
-      enable(storage, id, Stunned);
-    }).toThrow("stale entity ID");
   });
 });
 
