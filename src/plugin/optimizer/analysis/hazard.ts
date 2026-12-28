@@ -582,8 +582,8 @@ class HazardWalker {
 
   async #argumentSafe(reads: Reads, arg: Expression): Promise<boolean> {
     const type = await this.#typeOf(arg);
-    if (reads.clone) return await cloneSafe(this.#checker, type, new Set());
-    return await dataOnly(this.#checker, type, reads.depth);
+    if (reads.clone) return await cloneSafe(this.#checker, type, arg, new Set());
+    return await dataOnly(this.#checker, type, arg, reads.depth);
   }
 
   /**

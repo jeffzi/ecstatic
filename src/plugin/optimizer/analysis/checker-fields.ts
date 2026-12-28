@@ -35,6 +35,21 @@ export function isSymbolKeyed(symbol: CheckerSymbol): boolean {
   return symbol.name.startsWith(SYMBOL_KEY_PREFIX);
 }
 
+/** What the name of every field that the runtime gives a descriptor starts with. */
+const DESCRIPTOR_FIELD_PREFIX = "__ecstatic_";
+
+/**
+ * Whether `symbol`'s name has the prefix of the fields the runtime gives a component, relation, or
+ * field descriptor. `component()` and `relation()` refuse it in a field's name; `resource()` allows
+ * it.
+ *
+ * @param symbol - Property to test.
+ * @returns Whether its name has the prefix.
+ */
+export function isDescriptorField(symbol: CheckerSymbol): boolean {
+  return symbol.name.startsWith(DESCRIPTOR_FIELD_PREFIX);
+}
+
 /**
  * Whether `symbol` is a get or set accessor.
  *
@@ -67,6 +82,27 @@ export function isAnonymousObjectSymbol(symbol: CheckerSymbol | undefined): bool
     symbol === undefined ||
     (symbol.flags & (SymbolFlags.ObjectLiteral | SymbolFlags.TypeLiteral)) !== 0
   );
+}
+
+/**
+ * Whether `symbol`, a type's symbol, names an object literal expression.
+ *
+ * @param symbol - The type's symbol; undefined for a type no declaration names.
+ * @returns Whether the type is an object literal's.
+ */
+export function isObjectLiteralSymbol(symbol: CheckerSymbol | undefined): boolean {
+  return symbol !== undefined && (symbol.flags & SymbolFlags.ObjectLiteral) !== 0;
+}
+
+/**
+ * Whether a declaration backs `symbol`. None backs a property that a mapped type makes from a
+ * literal key, or that an `in` test gives a type.
+ *
+ * @param symbol - The symbol to test.
+ * @returns Whether it has a declaration.
+ */
+export function hasDeclaration(symbol: CheckerSymbol): boolean {
+  return symbol.declarations.length > 0;
 }
 
 /**

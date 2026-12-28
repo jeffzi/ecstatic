@@ -30,7 +30,16 @@ const stored = () => 1;
 export function scenario(): unknown {
     const storage = register(createWorld(), Hooked);
     spawn(storage, {});
-    const names: Record<string, unknown> = {};
+    const none: unknown = undefined;
+    const names = {
+        "default": none,
+        "renamed default": none,
+        "default bound to a pattern": none,
+        "assignment": none,
+        "assignment to a boolean field used as a value": none,
+        "set": none,
+        "record key": none,
+    };
     each(storage, (e) => {
         const { run = OPERAND, "end": renamed = OPERAND } = e.Hook;
         names["default"] = run.name;

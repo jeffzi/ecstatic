@@ -41,7 +41,7 @@ const READING_CALLBACK = "(e) => { seen.push(e.Position.x); });";
  * @returns The case file's text after the prelude.
  */
 function guardedScenario(statements: string): string {
-  return `import { query } from "../src/ecstatic/index.js";
+  return `import { query, set } from "../src/ecstatic/index.js";
 import { Stunned } from "./schema.js";
 
 export function scenario(): unknown {
@@ -73,6 +73,8 @@ const UNTOUCHED = { seen: [], xs: [1, 2], ys: [0, 0], ons: [true, false] };
 /** Callback bodies that compile, with the loop's planned mode and what the runtime leaves. */
 const PLANNED_BODIES: readonly {
   readonly name: string;
+  /** Statements before the loop, declaring what the body uses. */
+  readonly given?: string;
   readonly body: string;
   readonly mode: Mode;
   readonly expected: unknown;
@@ -131,15 +133,46 @@ const PLANNED_BODIES: readonly {
     mode: "realloc-safe",
     expected: { ...UNTOUCHED, xs: [7, 2] },
   },
+  {
+    name: "a getter behind Readonly that grows the storage",
+    given: `class Gauge { get level(): number { return grow(5); } }
+    const gauge: Readonly<Gauge> = new Gauge();`,
+    body: "e.Position.x = gauge.level;",
+    mode: "realloc-safe",
+    expected: { ...UNTOUCHED, xs: [5, 5] },
+  },
+  {
+    name: "a frozen getter that grows the storage as set reads it",
+    given: "const frozen = Object.freeze({ get x(): number { return grow(5); } });",
+    body: "set(storage, e.id, Position, frozen); e.Position.y = e.Position.x;",
+    mode: "realloc-safe",
+    expected: { ...UNTOUCHED, xs: [5, 5], ys: [5, 5] },
+  },
+  {
+    name: "an any field that grows the storage as set converts it in another storage",
+    given: `const others = register(createWorld(), Mover);
+    const other = spawn(others, { Position: { x: 0, y: 0 }, Velocity: { dx: 0, dy: 0 } });`,
+    body: "set(others, other, Position, { x: seven }); e.Position.y = 1;",
+    mode: "realloc-safe",
+    expected: { ...UNTOUCHED, ys: [1, 1] },
+  },
+  {
+    name: "a getter behind an index signature that grows the storage",
+    given: "const bag: Record<string, number> = { get size(): number { return grow(5); } };",
+    body: `e.Position.x = bag["size"]!;`,
+    mode: "realloc-safe",
+    expected: { ...UNTOUCHED, xs: [5, 5] },
+  },
 ];
 
 const PLANNED_CASES = GUARDED_LOOPS.flatMap(({ op, open }) =>
-  PLANNED_BODIES.map(({ name, body, mode, expected }) => ({
+  PLANNED_BODIES.map(({ name, given = "", body, mode, expected }) => ({
     name,
     op,
     mode,
     expected,
-    source: guardedScenario(`${open}(e) => { ${body} });`),
+    source: guardedScenario(`${given}
+    ${open}(e) => { ${body} });`),
   })),
 );
 

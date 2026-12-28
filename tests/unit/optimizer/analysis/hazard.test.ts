@@ -1,114 +1,15 @@
 import { join } from "node:path";
 
-import {
-  type ArrowFunction,
-  type FunctionExpression,
-  getTouchingPropertyName,
-} from "typescript/ast";
-import {
-  isArrowFunction,
-  isCallExpression,
-  isFunctionExpression,
-  isIdentifier,
-} from "typescript/ast/is";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { hazardPoints } from "../../../../src/plugin/optimizer/analysis/hazard.js";
+import { SPAWN_TIMEOUT_MS } from "../project.js";
 import {
-  hazardPoints,
-  type HazardScope,
-} from "../../../../src/plugin/optimizer/analysis/hazard.js";
-import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
-import { resolveShapes } from "../../../../src/plugin/optimizer/analysis/shape.js";
-import { resolveSymbol } from "../../../../src/plugin/optimizer/compiler.js";
-import type { ProjectView, Session } from "../../../../src/plugin/optimizer/session.js";
-import { isThisParameter } from "../../../../src/plugin/optimizer/syntax.js";
-import {
-  caseFile,
-  caseFiles,
-  closeProject,
-  openProject,
-  projectPath,
-  runtimeProject,
-  SHARED_ARCHETYPE_FILES,
-  SPAWN_TIMEOUT_MS,
-} from "../project.js";
-
-/** Opens every case file: the runtime API, the shared archetypes and components, and the values the cases use. */
-const PRELUDE = `import { archetype, component, createWorld, each, getStorage, register, type Storage, type World } from "../../src/ecstatic/index.js";
-import type { ArchetypeDescriptor } from "../../src/ecstatic/archetype.js";
-import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
-import { Enemy, Hull, Linked, Ship } from "../archetypes.js";
-import { Position } from "../position.js";
-import { Velocity } from "../components.js";
-declare global {
-	interface Disposable {}
-}
-import {
-	alive,
-	countSources,
-	despawn,
-	despawnMany,
-	destroyWorld,
-	disable,
-	disableMany,
-	enable,
-	enableMany,
-	get,
-	getResource,
-	getSources,
-	getTarget,
-	has,
-	hasAny,
-	hasSources,
-	link,
-	resetResource,
-	resource,
-	set,
-	setResource,
-	spawn,
-	spawnMany,
-	unlink,
-} from "../../src/ecstatic/index.js";
-import { ChildOf, Shield, Stunned } from "../components.js";
-
-declare function tag(strings: TemplateStringsArray): string;
-declare function dec(value: unknown, context: unknown): void;
-declare function make(): number;
-declare const wide: Storage;
-declare const maybe: object | undefined;
-declare const loose: any;
-class Stamp {
-	at = 0;
-}
-class Box {
-	get size(): number {
-		return 1;
-	}
-	set size(value: number) {}
-}
-const box = new Box();
-const plain = { size: 1 };
-const visited: number[] = [];
-const table = new Map<string, number>();
-const stamp = new Stamp();
-const Score = resource("Score", { value: 0, nested: { deep: { n: 0 } }, list: [0], table, stamp });
-const world = createWorld();
-let total = 0;
-const enemies = register(createWorld(), Enemy);
-const ships = register(createWorld(), Ship);
-const hulls = register(createWorld(), Hull);
-`;
-
-/** A module whose first `each` call passes an inline callback. */
-interface HazardFreeCase {
-  readonly name: string;
-  readonly source: string;
-}
-
-/** A module whose first `each` callback holds a hazard point at the first occurrence of each mark. */
-interface HazardCase extends HazardFreeCase {
-  readonly marks: readonly string[];
-}
+  type HazardCase,
+  type HazardFreeCase,
+  HazardProject,
+  markOffsets,
+} from "./hazard-project.js";
 
 /** A spawn whose target's shape differs from the iterated one. */
 const SPAWN_ELSEWHERE: HazardFreeCase = {
@@ -608,24 +509,28 @@ each(enemies, () => {
     marks: ["make() } })", "make() } ="],
   },
   {
-    name: "private names, whose reads are not resolved statically",
-    source: `each(enemies, () => {
-	class Counter {
-		static #count = 0;
-		static {
-			Counter.#count += 1;
-		}
+    name: "a private accessor beside a property spelled like it",
+    source: `class Counter {
+	static "#count" = 0;
+	static get #count(): number {
+		return box.size;
 	}
-});`,
+	static {
+		each(enemies, () => {
+			total = Counter.#count;
+		});
+	}
+}`,
     marks: ["Counter.#count"],
   },
   {
-    name: "destructuring a rest or a computed key",
+    name: "a rest binding named like a property, and computed keys, one of them converted",
     source: `each(enemies, () => {
-	const { ...rest } = plain;
-	const { ["size"]: size } = plain;
+	const { ...size } = plain;
+	const { ["size"]: known } = plain;
+	const { [loose]: element } = visited;
 });`,
-    marks: ["...rest", `["size"]: size`],
+    marks: ["...size", `["size"]: known`, "[loose]: element", "loose]: element"],
   },
   {
     name: "reads and op arguments typed any",
@@ -690,82 +595,17 @@ const CASES: readonly HazardFreeCase[] = [
   ...ACCEPTED_SPAWN_CASES,
 ];
 
-const CASE_STEM = "app/case/case";
-
-let root = "";
-let session: Session;
-let view: ProjectView;
-const roots = new PackageRoots();
+let project: HazardProject;
 
 beforeAll(async () => {
-  ({ root, session, view } = await openProject(
-    runtimeProject({
-      ...SHARED_ARCHETYPE_FILES,
-      ...caseFiles(
-        CASE_STEM,
-        CASES.map(({ source }) => source),
-        PRELUDE,
-      ),
-    }),
-  ));
+  project = await HazardProject.open(CASES.map(({ source }) => source));
 }, SPAWN_TIMEOUT_MS);
 
-afterAll(() => closeProject(session));
-
-interface Located {
-  readonly scope: HazardScope;
-  readonly callback: ArrowFunction | FunctionExpression;
-}
-
-/**
- * Locates the inline callback of the first `each` call in a case.
- *
- * @param source - The source of the case to search.
- * @returns The callback, with the scope that call gives it: the shapes its storages resolve to and
- *   the symbol of its view parameter.
- * @throws Error when the case holds no `each` call, the call passes no storages or callback, or the
- *   callback is not inline.
- */
-async function callbackIn(source: string): Promise<Located> {
-  const file = await view.sourceFile(
-    projectPath(
-      root,
-      caseFile(
-        CASE_STEM,
-        CASES.findIndex((c) => c.source === source),
-      ),
-    ),
-  );
-  const call = getTouchingPropertyName(file, file.text.indexOf("each(", PRELUDE.length)).parent;
-  if (!isCallExpression(call)) throw new Error(`${source} holds no each call`);
-  const [storages, callback] = call.arguments;
-  if (storages === undefined || callback === undefined)
-    throw new Error(`${source} passes no storages or callback`);
-  if (!(isArrowFunction(callback) || isFunctionExpression(callback))) {
-    throw new Error(`${source} passes no inline callback`);
-  }
-  const first = callback.parameters.find((param) => !isThisParameter(param));
-  const [{ shapes }, symbol] = await Promise.all([
-    resolveShapes(view.checker, storages, roots),
-    first !== undefined && isIdentifier(first.name)
-      ? resolveSymbol(view.checker, first.name)
-      : undefined,
-  ]);
-  return { callback, scope: { checker: view.checker, roots, shapes, view: symbol } };
-}
-
-/** The offsets in the case file holding `source` of the first occurrence in `source` of each mark. */
-function markOffsets(source: string, marks: readonly string[]): number[] {
-  return marks.map((mark) => {
-    const at = source.indexOf(mark);
-    if (at < 0) throw new Error(`${JSON.stringify(mark)} is not in the case source`);
-    return PRELUDE.length + at;
-  });
-}
+afterAll(() => project.close());
 
 describe("hazardPoints", () => {
   it.each(HAZARD_FREE_CASES)("records no hazard point for $name", async ({ source }) => {
-    const { scope, callback } = await callbackIn(source);
+    const { scope, callback } = await project.callbackIn(source);
 
     const { points } = await hazardPoints(scope, callback);
 
@@ -775,7 +615,7 @@ describe("hazardPoints", () => {
   it.each(HAZARD_CASES)(
     "records each node that can run user code for $name",
     async ({ source, marks }) => {
-      const { scope, callback } = await callbackIn(source);
+      const { scope, callback } = await project.callbackIn(source);
 
       const { points } = await hazardPoints(scope, callback);
 
@@ -786,7 +626,7 @@ describe("hazardPoints", () => {
   it.each(ACCEPTED_SPAWN_CASES)(
     "accepts each spawn into another shape by its target, in source order, for $name",
     async ({ source, targets }) => {
-      const { scope, callback } = await callbackIn(source);
+      const { scope, callback } = await project.callbackIn(source);
 
       const { spawns } = await hazardPoints(scope, callback);
 
@@ -797,12 +637,12 @@ describe("hazardPoints", () => {
   );
 
   it("lists the declaration files a spawn target's shape consulted", async () => {
-    const { scope, callback } = await callbackIn(SPAWN_ELSEWHERE.source);
+    const { scope, callback } = await project.callbackIn(SPAWN_ELSEWHERE.source);
 
     const { declarationFiles } = await hazardPoints(scope, callback);
 
     expect(declarationFiles).toStrictEqual(
-      expect.arrayContaining([join(root, "app", "archetypes.ts")]),
+      expect.arrayContaining([join(project.root, "app", "archetypes.ts")]),
     );
   });
 });
