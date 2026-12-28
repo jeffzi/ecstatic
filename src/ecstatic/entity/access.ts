@@ -336,9 +336,8 @@ export function getTarget<R extends Relation>(
     return undefined;
   }
 
-  // Sentinel 0 = not linked. This must precede the generation compare: a
-  // zero-filled generation slot at index 0 would otherwise report the
-  // sentinel as alive.
+  // Sentinel 0 = not linked. No generation entry matches 0 at index 0, so the
+  // compare below would reject it too; this returns before the table read.
   const targetId = targetColumn[di];
   if (targetId === undefined || targetId === 0) {
     return undefined;

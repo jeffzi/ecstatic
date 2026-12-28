@@ -197,6 +197,21 @@ describe("spawnMany", () => {
     });
   });
 
+  it.each([{ count: -1 }, { count: 1.5 }, { count: Number.NaN }])(
+    "throws on a count of $count and leaves the storage's rows alone",
+    ({ count }) => {
+      const storage = register(createWorld(), archetype([Position]));
+      const resident = spawnMany(storage, 1, { SpawnManyTestPosition: { x: 7 } })[0];
+      assert(resident != null);
+
+      expect(() => {
+        spawnMany(storage, count, { SpawnManyTestPosition: { x: 42 } });
+      }).toThrow(String(count));
+      expect(storage.n).toBe(1);
+      expect(get(storage, resident, Position.x)).toBe(7);
+    },
+  );
+
   it("returns truncated out buffer when count is 0", () => {
     const world = createWorld();
     const Arch = archetype([Position]);
@@ -342,7 +357,6 @@ describe("spawnMany", () => {
         spawnMany(storage, 3);
       }).toThrow("entity index overflow");
 
-      // World must be completely unchanged.
       expect(storage.n).toBe(beforeN);
       expect(world.nextIndex).toBe(beforeNextIndex);
       expect(world.freeHead).toBe(beforeFreeHead);
@@ -393,7 +407,6 @@ describe("spawnMany", () => {
         spawnMany(storage, 3);
       }).toThrow("entity index overflow");
 
-      // World must be completely unchanged.
       expect(storage.n).toBe(beforeN);
       expect(world.nextIndex).toBe(beforeNextIndex);
       expect(world.freeHead).toBe(beforeFreeHead);

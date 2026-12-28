@@ -15,7 +15,8 @@ import {
   errorRequiredRelationTarget,
   errorStaleTarget,
 } from "../errors.js";
-import type { SoAColumns, Storage, WorldState } from "../world.js";
+import type { Storage, WorldState } from "../world.js";
+import { holdBirthValues, holdFieldValues } from "./held.js";
 import { reverseInsert } from "./reverse-map.js";
 import type { SpawnOverrides } from "./spawn.js";
 
@@ -27,33 +28,19 @@ import type { SpawnOverrides } from "./spawn.js";
  * each read reserves a frame above `birthTop`, so a getter that spawns while
  * its caller's overrides are being read takes the slots above the caller's and
  * never overwrites them. Reused across spawns, so the hot path allocates
- * nothing once it has reached its deepest nesting.
+ * nothing once it has reached its deepest nesting. The relations' data-field
+ * values are held on the stack in `held.ts` instead, with the spawn's other
+ * field values.
  */
 const birthTargets: number[] = [];
 let birthTop = 0;
 
 /**
- * Relation data-field values held alongside {@link birthTargets}: one slot per
- * data field of every relation, in `relationDescriptors` order, holding the
- * value to write — the override, or a required relation's default — or
- * {@link KEEP_FIELD}. Same stack discipline, with its own top; a slot is
- * cleared once written so it never keeps a caller's value alive.
- */
-const birthValues: unknown[] = [];
-let valuesTop = 0;
-
-/**
- * Held in a `birthValues` slot whose column keeps what is already there: an
- * optional relation's default, or a ref field with no override. A sentinel
- * rather than `undefined`, which a non-ref field may declare as its default.
- */
-const KEEP_FIELD: unique symbol = Symbol("keep field");
-
-/**
  * Read every relation override in `overrides` once, before a row exists:
- * each relation's override record, its `target`, and its data fields, held
- * for {@link writeBirthRelations} to write. Validates each target in checked
- * mode.
+ * each relation's override record, its `target`, held for
+ * {@link writeBirthRelations} to write, and its data fields, held on the
+ * `held.ts` stack for the caller to write and release. Validates each target
+ * in checked mode.
  *
  * Every relation value the spawn writes is read here exactly once, in both
  * modes: the target validated is the target linked, and a getter cannot pass
@@ -71,16 +58,18 @@ const KEEP_FIELD: unique symbol = Symbol("keep field");
  * `relationDescriptors` lists required relations before optionals, so errors
  * surface in archetype declaration order.
  *
- * Every call must be paired with one {@link writeBirthRelations} on the same
- * storage, with no user code run between the two: the pair pushes and pops one
- * frame on each stack. A throw from here releases the frame before
- * propagating.
+ * Every call must be paired with one {@link writeBirthRelations} or
+ * {@link releaseBirthTargets} on the same storage, with no user code run
+ * between the two: the pair pushes and pops one frame of targets. A throw from
+ * here releases that frame before propagating; the caller releases the held
+ * field values.
  *
  * @param storage - Storage being spawned into; its `relationDescriptors`
  *   drive the reads, and a storage with no relations reserves only the
  *   presence-mask slot.
  * @param overrides - The spawn's per-component override record, or
- *   `undefined` for a default spawn; each relation is read by name.
+ *   `undefined` for a default spawn, which holds no field values; each
+ *   relation is read by name.
  * @throws If a required relation's override is `false`.
  * @throws (checked mode) If a required relation's override has no `target`,
  *   or names the 0 sentinel.
@@ -92,13 +81,10 @@ const KEEP_FIELD: unique symbol = Symbol("keep field");
  */
 export function readBirthTargets(storage: Storage, overrides: SpawnOverrides | undefined): void {
   const base = birthTop;
-  const valuesBase = valuesTop;
   const relN = storage.relationN;
   birthTop = base + relN + 1;
-  valuesTop = valuesBase + relationFieldCount(storage);
   try {
     let presence = 0;
-    let vi = valuesBase;
     for (let ri = 0; ri < relN; ri++) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relationDescriptors.length
       const rel = storage.relationDescriptors[ri]!;
@@ -107,8 +93,9 @@ export function readBirthTargets(storage: Storage, overrides: SpawnOverrides | u
       const bit = storage.relationOptionalBits[ri]!;
       const optional = bit !== 0;
       birthTargets[base + ri] = readBirthTarget(storage.world, rel.__ecstatic_name, optional, raw);
-      holdRelationFields(rel, optional, raw, vi);
-      vi += rel.__ecstatic_fields.length;
+      if (overrides !== undefined) {
+        holdRelationFields(storage, rel, optional, raw);
+      }
       if (raw !== undefined && raw !== false) {
         presence |= bit;
       }
@@ -119,9 +106,17 @@ export function readBirthTargets(storage: Storage, overrides: SpawnOverrides | u
     }
   } catch (error) {
     birthTop = base;
-    valuesTop = valuesBase;
     throw error;
   }
+}
+
+/**
+ * Drop the frame {@link readBirthTargets} reserved, for a spawn rejected before its rows exist.
+ *
+ * @param storage - The storage passed to that `readBirthTargets` call.
+ */
+export function releaseBirthTargets(storage: Storage): void {
+  birthTop -= storage.relationN + 1;
 }
 
 /**
@@ -189,57 +184,31 @@ function overrideRecord(
 }
 
 /**
- * Read one relation's data-field overrides once and hold, per field, the
- * value its column receives at birth.
+ * Read one relation's data-field overrides once and hold the values its
+ * columns receive at birth.
  *
+ * @param storage - Storage being spawned into; its `fieldColumns` name the
+ *   relation's columns.
  * @param rel - The relation whose declared fields are read.
  * @param optional - Whether the relation is optional on the archetype; its
- *   defaults are already in its columns, so a field without an override holds
- *   {@link KEEP_FIELD}, where a required relation's non-ref field holds its
- *   default.
+ *   defaults are already in its columns, so only overridden fields are held,
+ *   where a required relation's non-ref fields also hold their defaults.
  * @param raw - The relation's override, read once from the spawn's overrides;
  *   only a record carries field values.
- * @param valueStart - First `birthValues` slot of the relation, one per field
- *   in declaration order.
  * @throws Whatever a getter on the record's fields throws.
  */
 function holdRelationFields(
+  storage: Storage,
   rel: ComponentDescriptor,
   optional: boolean,
   raw: SpawnOverrides[string] | undefined,
-  valueStart: number,
 ): void {
   const record = overrideRecord(raw);
-  const fields = rel.__ecstatic_fields;
-  for (let fieldIdx = 0; fieldIdx < fields.length; fieldIdx++) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- fieldIdx < fields.length
-    const override = record?.[fields[fieldIdx]!];
-    let held: unknown = override;
-    if (override === undefined) {
-      held =
-        optional || rel.__ecstatic_is_reference[fieldIdx] === true
-          ? KEEP_FIELD
-          : rel.__ecstatic_default_values[fieldIdx];
-    }
-    birthValues[valueStart + fieldIdx] = held;
+  if (!optional) {
+    holdBirthValues(storage, rel, record);
+  } else if (record !== undefined) {
+    holdFieldValues(storage, rel, record);
   }
-}
-
-/**
- * Count the data fields of every relation on a storage — the width of its
- * frame on the `birthValues` stack.
- *
- * @param storage - Storage whose `relationDescriptors` are summed.
- * @returns The total number of declared data fields across its relations.
- */
-function relationFieldCount(storage: Storage): number {
-  let count = 0;
-  const relN = storage.relationN;
-  for (let ri = 0; ri < relN; ri++) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- ri < relN ≤ relationDescriptors.length
-    count += storage.relationDescriptors[ri]!.__ecstatic_fields.length;
-  }
-  return count;
 }
 
 /**
@@ -284,19 +253,19 @@ function assertRelationTarget(
 }
 
 /**
- * Write the relation values {@link readBirthTargets} held for this spawn into
+ * Write the relation targets {@link readBirthTargets} held for this spawn into
  * a run of freshly spawned rows, birth-link the optional relations, and
- * release the frame.
+ * release the frame. The relations' data fields are written with the spawn's
+ * other held values, not here.
  *
  * Writes every required relation's target column (0 under NDEBUG when no
- * target was given) and data fields — the override value, else the default
- * for a non-ref field — and every linked optional relation's target column,
- * reverse-map entries, and overridden data fields. Targets were validated
- * when they were read, so this write path never throws — see
- * {@link readBirthTargets} before adding a check here. A held 0 on an optional
- * relation (unlinked, or under NDEBUG an unvalidated 0 target) writes no
- * target, leaving the sentinel `writeOptionalDefaults` put in place. Runs no
- * user code: every value it writes was read before allocation.
+ * target was given), and every linked optional relation's target column and
+ * reverse-map entries. Targets were validated when they were read, so this
+ * write path never throws — see {@link readBirthTargets} before adding a check
+ * here. A held 0 on an optional relation (unlinked, or under NDEBUG an
+ * unvalidated 0 target) writes no target, leaving the sentinel
+ * `writeOptionalDefaults` put in place. Runs no user code: every value it
+ * writes was read before allocation.
  *
  * @param storage - Storage the rows were spawned into; every row in the run
  *   must already hold its entity id, and `writeOptionalDefaults` must already
@@ -309,11 +278,8 @@ function assertRelationTarget(
 export function writeBirthRelations(storage: Storage, denseStart: number, count: number): number {
   const relN = storage.relationN;
   const base = birthTop - relN - 1;
-  const valuesBase = valuesTop - relationFieldCount(storage);
   const denseEnd = denseStart + count;
   birthTop = base;
-  valuesTop = valuesBase;
-  let vi = valuesBase;
   for (let ri = 0; ri < relN; ri++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- readBirthTargets filled every slot of the frame
     const target = birthTargets[base + ri]!;
@@ -334,42 +300,9 @@ export function writeBirthRelations(storage: Storage, denseStart: number, count:
         reverseInsert(rel, targetIdx, storage, entityIndex(storage.entities[di]!));
       }
     }
-    const fields = rel.__ecstatic_fields;
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- rel is on the archetype, so columns has it
-    const soa = storage.columns.get(rel)!;
-    for (let fieldIdx = 0; fieldIdx < fields.length; fieldIdx++) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- the SoA has a column per declared field
-      writeHeldField(soa[fields[fieldIdx]!]!, vi + fieldIdx, denseStart, count);
-    }
-    vi += fields.length;
   }
   // oxlint-disable-next-line typescript/no-non-null-assertion -- readBirthTargets wrote the frame's presence slot
   return birthTargets[base + relN]!;
-}
-
-/**
- * Write one held data-field value into a run of rows, unless it is
- * {@link KEEP_FIELD}, and clear its `birthValues` slot.
- *
- * @param col - The field's column.
- * @param slot - The `birthValues` slot holding the value.
- * @param denseStart - Dense index of the first new row.
- * @param count - Number of consecutive new rows from `denseStart`.
- */
-function writeHeldField(
-  col: SoAColumns[string],
-  slot: number,
-  denseStart: number,
-  count: number,
-): void {
-  const value = birthValues[slot];
-  birthValues[slot] = undefined;
-  if (value === KEEP_FIELD) {
-    return;
-  }
-  for (let di = denseStart; di < denseStart + count; di++) {
-    col[di] = value;
-  }
 }
 
 /**

@@ -155,7 +155,6 @@ describe("spawn", () => {
     assert(col != null);
     expect(col["data"]?.[0]).toBe(obj);
 
-    // Spawn without override reads undefined for ref field
     spawn(storage);
     expect(col["data"]?.[1]).toBeUndefined();
   });
@@ -228,6 +227,43 @@ describe("override getters", () => {
 
     expect(get(storage, id, Position.x)).toBe(42);
     expect(has(storage, id, Stunned)).toBe(true);
+  });
+});
+
+describe("nested spawn in a relation value getter", () => {
+  it("gives each entity its own component and relation values", () => {
+    const First = relation("SpawnNested_First", [], { weight: 0 });
+    const Second = relation("SpawnNested_Second", [], { weight: 0 });
+    const world = createWorld();
+    const storage = register(world, archetype([Position, First, Second]));
+    const target = spawn(register(world, archetype([Position])));
+    const inner: EntityId[] = [];
+
+    const outer = spawn(storage, {
+      SpawnTestPosition: { x: 1 },
+      SpawnNested_First: {
+        target,
+        get weight(): number {
+          inner.push(
+            spawn(storage, {
+              SpawnTestPosition: { x: 10 },
+              SpawnNested_First: { target, weight: 20 },
+              SpawnNested_Second: { target, weight: 30 },
+            }),
+          );
+          return 2;
+        },
+      },
+      SpawnNested_Second: { target, weight: 3 },
+    });
+
+    const valuesOf = (id: EntityId): (number | undefined)[] => [
+      get(storage, id, Position.x),
+      get(storage, id, First.weight),
+      get(storage, id, Second.weight),
+    ];
+    expect(valuesOf(outer)).toStrictEqual([1, 2, 3]);
+    expect(inner.map((id) => valuesOf(id))).toStrictEqual([[10, 20, 30]]);
   });
 });
 
@@ -320,6 +356,79 @@ describe("hard limits", () => {
     expect(() => {
       spawn(storage);
     }).toThrow(new Error("entity index overflow (max 1048575 per world)"));
+  });
+
+  describe("when an override getter uses up the remaining capacity", () => {
+    const FillRel = relation("SpawnFill_Rel", [], { weight: 0 });
+
+    /** Builds a world with `free` unused slots, a storage holding one resident, and a `fill` that takes a slot. */
+    function createNearlyFullWorld(free: number) {
+      const world = createWorld();
+      const storage = register(world, archetype([Position], [Health, FillRel]));
+      const resident = spawn(storage, { SpawnTestPosition: { x: 7 } });
+      const filler = register(world, archetype([]));
+      // Skips the slots in between instead of filling the full entity range.
+      world.nextIndex = MAX_INDEX - free;
+      const fill = (): number => {
+        spawn(filler);
+        return 42;
+      };
+      return { storage, resident, fill };
+    }
+
+    type NearlyFullWorld = ReturnType<typeof createNearlyFullWorld>;
+
+    const overrideCases = [
+      {
+        kind: "required component",
+        build: ({ fill }: NearlyFullWorld) => ({
+          SpawnTestPosition: {
+            get x(): number {
+              return fill();
+            },
+          },
+        }),
+      },
+      {
+        kind: "optional component",
+        build: ({ fill }: NearlyFullWorld) => ({
+          SpawnTestHealth: {
+            get hp(): number {
+              return fill();
+            },
+          },
+        }),
+      },
+      {
+        kind: "relation",
+        build: ({ fill, resident }: NearlyFullWorld) => ({
+          SpawnFill_Rel: {
+            target: resident,
+            get weight(): number {
+              return fill();
+            },
+          },
+        }),
+      },
+    ];
+
+    it.each(overrideCases)("$kind: spawn throws and adds no row", ({ build }) => {
+      const fixture = createNearlyFullWorld(1);
+      const { storage, resident } = fixture;
+
+      expect(() => spawn(storage, build(fixture))).toThrow("entity index overflow");
+      expect(storage.n).toBe(1);
+      expect(get(storage, resident, Position.x)).toBe(7);
+    });
+
+    it.each(overrideCases)("$kind: spawnMany throws and adds no row", ({ build }) => {
+      const fixture = createNearlyFullWorld(2);
+      const { storage, resident } = fixture;
+
+      expect(() => spawnMany(storage, 2, build(fixture))).toThrow("entity index overflow");
+      expect(storage.n).toBe(1);
+      expect(get(storage, resident, Position.x)).toBe(7);
+    });
   });
 
   describe("when the spawn carries a relation override", () => {

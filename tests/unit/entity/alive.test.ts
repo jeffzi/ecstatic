@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { alive, archetype, components, type EntityId, spawn } from "../../../src/ecstatic/index.js";
+import { MAX_GEN } from "../../../src/ecstatic/entity-id.js";
+import {
+  alive,
+  archetype,
+  components,
+  despawn,
+  type EntityId,
+  get,
+  has,
+  spawn,
+} from "../../../src/ecstatic/index.js";
 import { createWorld, register } from "../../../src/ecstatic/world.js";
 
 const { AliveTestPosition: Position } = components({
@@ -46,9 +56,86 @@ describe("alive", () => {
     const Arch = archetype([Position]);
     const storage = register(world, Arch);
 
-    // A never-allocated ID should have generation 0 which won't match
+    // Slot 999999 is past the generation table, so the lookup finds no entry to match.
     // Cast fabricates an invalid branded ID on purpose
     const neverAllocatedId = 999999 as EntityId;
     expect(alive(storage, neverAllocatedId)).toBe(false);
+  });
+});
+
+describe("the ids a free slot has held", () => {
+  /** Despawn count that takes a slot through every generation, then a few more. */
+  const DESPAWNS = MAX_GEN + 4;
+
+  it("are all dead after each despawn, past the generation wrap", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const held = new Set<EntityId>();
+    const aliveWhileFree: { despawns: number; id: EntityId }[] = [];
+
+    for (let despawns = 1; despawns <= DESPAWNS; despawns++) {
+      const occupant = spawn(storage);
+      held.add(occupant);
+      despawn(storage, occupant);
+      for (const id of held) {
+        if (alive(world, id)) aliveWhileFree.push({ despawns, id });
+      }
+    }
+
+    expect(aliveWhileFree).toStrictEqual([]);
+  });
+
+  it("are a no-op to despawn past the generation wrap", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const bystander = spawn(storage, { AliveTestPosition: { x: 7 } });
+    const held: EntityId[] = [];
+    for (let despawns = 1; despawns <= DESPAWNS; despawns++) {
+      const occupant = spawn(storage);
+      held.push(occupant);
+      despawn(storage, occupant);
+    }
+
+    expect(() => {
+      for (const id of held) despawn(storage, id);
+    }).not.toThrow();
+    expect(storage.n).toBe(1);
+    expect(get(storage, bystander, Position.x)).toBe(7);
+  });
+});
+
+describe("id 0 before the first spawn", () => {
+  // No slot ever issues id 0: the cast fabricates the value of an unset id.
+  const ZERO = 0 as EntityId;
+
+  it("is not alive", () => {
+    const world = createWorld();
+    register(world, archetype([Position]));
+
+    expect(alive(world, ZERO)).toBe(false);
+  });
+
+  it("is a no-op to despawn", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+
+    expect(() => {
+      despawn(storage, ZERO);
+    }).not.toThrow();
+    expect(storage.n).toBe(0);
+  });
+
+  it("is stale to has and get #checked", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position], [Health]));
+
+    expect(() => has(storage, ZERO, Health)).toThrow("stale entity ID");
+    expect(() => get(storage, ZERO, Position.x)).toThrow("stale entity ID");
+  });
+
+  it("leaves the first entity's id at generation 1 of slot 0", () => {
+    const storage = register(createWorld(), archetype([Position]));
+
+    expect(spawn(storage)).toBe(1048576);
   });
 });

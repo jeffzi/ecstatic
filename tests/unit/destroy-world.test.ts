@@ -4,8 +4,12 @@ import {
   alive,
   archetype,
   components,
+  despawn,
   destroyWorld,
+  type EntityId,
+  get,
   getStorage,
+  has,
   spawn,
 } from "../../src/ecstatic/index.js";
 import { createWorld, register } from "../../src/ecstatic/world.js";
@@ -68,6 +72,40 @@ describe("destroyWorld", () => {
     destroyWorld(world);
 
     expect(alive(world, id)).toBe(false);
+  });
+});
+
+describe("id 0 after destroyWorld", () => {
+  // No slot ever issues id 0: the cast fabricates the value of an unset id.
+  const ZERO = 0 as EntityId;
+
+  /** A destroyed world whose slot 0 held an entity. */
+  function createDestroyedWorld() {
+    const world = createWorld();
+    spawn(register(world, archetype([Position])));
+    destroyWorld(world);
+    return world;
+  }
+
+  it("is not alive", () => {
+    const world = createDestroyedWorld();
+
+    expect(alive(world, ZERO)).toBe(false);
+  });
+
+  it("is a no-op to despawn", () => {
+    const world = createDestroyedWorld();
+
+    expect(() => {
+      despawn(world, ZERO);
+    }).not.toThrow();
+  });
+
+  it("is stale to has and get #checked", () => {
+    const world = createDestroyedWorld();
+
+    expect(() => has(world, ZERO, Position)).toThrow("stale entity ID");
+    expect(() => get(world, ZERO, Position.x)).toThrow("stale entity ID");
   });
 });
 

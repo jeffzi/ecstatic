@@ -8,7 +8,7 @@
 
 import type { ArchetypeDescriptor, ArchetypeRef, ComponentDescriptor } from "./archetype.js";
 import { resolveArchetype } from "./archetype.js";
-import { NO_FREE_SLOT } from "./entity-id.js";
+import { NEVER_SPAWNED, NO_FREE_SLOT } from "./entity-id.js";
 import { despawnMany } from "./entity/despawn.js";
 import type { RelationReverseMap } from "./entity/reverse-map.js";
 import { ERROR_WORLD_DESTROYED } from "./errors.js";
@@ -38,7 +38,8 @@ export interface WorldState {
 
   /**
    * Entity ID table for staleness checks: the occupant's full packed ID per index, or, while the
-   * slot is on the freelist, the slot's next ID — negated when that generation wrapped back to 1
+   * slot is on the freelist, the slot's next ID negated. Slots never spawned into hold 0, except
+   * slot 0, which holds {@link NEVER_SPAWNED}.
    */
   generation: Float64Array;
 
@@ -215,6 +216,17 @@ interface MutableStorage extends Omit<Storage, "world"> {
 }
 
 /**
+ * Build the generation table of a world without entities.
+ *
+ * @returns A fresh table of `INITIAL_WORLD_CAPACITY` slots that no id matches, id 0 included.
+ */
+function createGenerationTable(): Float64Array {
+  const generation = new Float64Array(INITIAL_WORLD_CAPACITY);
+  generation[0] = NEVER_SPAWNED;
+  return generation;
+}
+
+/**
  * Create a new world with initial capacity.
  *
  * @returns A fresh world with `INITIAL_WORLD_CAPACITY` entity slots pre-allocated, no archetype
@@ -224,7 +236,7 @@ export function createWorld(): World {
   const state: WorldState = {
     storages: new Map(),
     entityArch: Array.from({ length: INITIAL_WORLD_CAPACITY }),
-    generation: new Float64Array(INITIAL_WORLD_CAPACITY),
+    generation: createGenerationTable(),
     sparse: new Int32Array(INITIAL_WORLD_CAPACITY),
     freeHead: NO_FREE_SLOT,
     nextIndex: 0,
@@ -660,7 +672,7 @@ export function destroyWorld(world: World): void {
 
   state.storages.clear();
   state.entityArch = Array.from({ length: INITIAL_WORLD_CAPACITY });
-  state.generation = new Float64Array(INITIAL_WORLD_CAPACITY);
+  state.generation = createGenerationTable();
   state.sparse = new Int32Array(INITIAL_WORLD_CAPACITY);
   state.freeHead = NO_FREE_SLOT;
   state.nextIndex = 0;
