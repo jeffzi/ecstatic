@@ -17,7 +17,13 @@ import {
   type Session,
   SessionEndedError,
 } from "../../../src/plugin/optimizer/session.js";
-import { EmitProject, everyRun, RUN_TIMEOUT_MS, type RunCase } from "./emit/emit-project.js";
+import {
+  CASE_PRELUDE,
+  EmitProject,
+  everyRun,
+  RUN_TIMEOUT_MS,
+  type RunCase,
+} from "./emit/emit-project.js";
 import { locate } from "./locate.js";
 import {
   ASYNC_CALL,
@@ -275,6 +281,83 @@ const KEPT_CALL_CASES: readonly RunCase[] = [
   },
 ];
 
+/**
+ * Opens a scenario that records the rows of a guarded storage through a compiled `each`, then holds
+ * a world with two storages of one row each, whose Bag and Token fields types leave the shape
+ * unresolved.
+ */
+const LOOSE_SCENARIO = `import { archetype, component, query } from "../src/ecstatic/index.js";
+
+const Bag = component("Bag", { gold: 0 } as Record<string, number>);
+const Token = component("Token", { value: 0 as number | string });
+const Carrier = archetype([Position, Bag]);
+const Holder = archetype([Position, Token]);
+
+export function scenario(): unknown {
+    const { storage } = guarded();
+    const seen: unknown[] = [];
+    ${EACH_SEEN}
+    const world = createWorld();
+    const carriers = register(world, Carrier);
+    spawn(carriers, { Position: { x: 3, y: 0 }, Bag: { gold: 30 } });
+    const holders = register(world, Holder);
+    spawn(holders, { Position: { x: 4, y: 0 }, Token: { value: 40 } });
+`;
+
+interface LooseCase extends RunCase {
+  /** The op and reason of each `each` and `query` call that keeps its runtime form. */
+  readonly bails: readonly Pick<Bail, "op" | "reason">[];
+}
+
+/** Scenarios over storages with a component whose fields type leaves the shape unresolved. */
+const LOOSE_CASES: readonly LooseCase[] = [
+  {
+    name: "an each walks a component typed by an index signature",
+    source: `${LOOSE_SCENARIO}    each(carriers, (e) => { seen.push(e.Position.x); });
+    return seen;
+}
+`,
+    expected: [2, 1, 3],
+    bails: [{ op: "each", reason: "SHAPE_UNRESOLVED" }],
+  },
+  {
+    name: "an each walks a component with a field of two kinds",
+    source: `${LOOSE_SCENARIO}    each(holders, (e) => { seen.push(e.Token.value); });
+    return seen;
+}
+`,
+    expected: [2, 1, 40],
+    bails: [{ op: "each", reason: "SHAPE_UNRESOLVED" }],
+  },
+  {
+    name: "a query names a component typed by an index signature",
+    source: `${LOOSE_SCENARIO}    query(world, [Position, Bag], (q) => { seen.push(q.Position.x); });
+    return seen;
+}
+`,
+    expected: [2, 1, 3],
+    bails: [{ op: "query", reason: "SHAPE_UNRESOLVED" }],
+  },
+  {
+    name: "a query names a component with a field of two kinds",
+    source: `${LOOSE_SCENARIO}    query(world, [Token], (q) => { seen.push(q.Token.value); });
+    return seen;
+}
+`,
+    expected: [2, 1, 40],
+    bails: [{ op: "query", reason: "SHAPE_UNRESOLVED" }],
+  },
+  {
+    name: "a query leaves its archetypes' components of unpinned kinds unnamed",
+    source: `${LOOSE_SCENARIO}    query(world, [Position], (q) => { seen.push(q.Position.x); });
+    return seen.toSorted();
+}
+`,
+    expected: [1, 2, 3, 4],
+    bails: [],
+  },
+];
+
 const TWO_ROOTS_FILE = "app/two-roots.ts";
 const BROKEN_FILE = "app/broken.ts";
 const NESTED_FILE = "app/nested.ts";
@@ -364,6 +447,17 @@ function positionIn(text: string, index: number): { line: number; column: number
   const before = text.slice(0, index);
   const line = before.split("\n").length - 1;
   return { line, column: index - (before.lastIndexOf("\n") + 1) };
+}
+
+/** The op and reason of each `each` and `query` bail of `source`, a case file of `project`. */
+async function loopBails(project: EmitProject, source: string) {
+  const { rel } = await project.planned(CASE_PRELUDE + source);
+  const current = await project.session.update();
+  const rewriter = createRewriter(project.session);
+  const { bails } = await rewriter.rewrite(current, projectPath(project.root, rel));
+  return bails
+    .filter(({ op }) => op === "each" || op === "query")
+    .map(({ op, reason }) => ({ op, reason }));
 }
 
 /** Emits each inlining as the rewriter does, except that emitting the one at `target` throws. */
@@ -516,7 +610,7 @@ describe("createRewriter", () => {
 
       afterAll(() => project.session.close());
 
-      it.each(KEPT_CALL_CASES)(
+      it.each<RunCase>([...KEPT_CALL_CASES, ...LOOSE_CASES])(
         "runs as the runtime calls do, with checks on and stripped, when $name",
         async ({ source, expected }) => {
           const results = await project.runEverySetting(source, ["hoisted"]);
@@ -524,6 +618,15 @@ describe("createRewriter", () => {
           expect(results).toStrictEqual(everyRun(expected, ["hoisted"]));
         },
         RUN_TIMEOUT_MS,
+      );
+
+      it.each(LOOSE_CASES)(
+        "reports each loop call it keeps, with its reason, when $name",
+        async ({ source, bails }) => {
+          const reported = await loopBails(project, source);
+
+          expect(reported).toStrictEqual(bails);
+        },
       );
     });
 

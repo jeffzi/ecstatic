@@ -649,6 +649,18 @@ export async function propertiesOfType(
 }
 
 /**
+ * The value types of the index signatures of `type`.
+ *
+ * @param checker - Checker that produced `type`.
+ * @param type - Type to inspect.
+ * @returns The value type of each index signature; empty when `type` declares none.
+ * @throws When the compiler process has exited.
+ */
+export async function indexValueTypes(checker: Checker, type: Type): Promise<readonly Type[]> {
+  return (await checker.getIndexInfosOfType(type)).map(({ valueType }) => valueType);
+}
+
+/**
  * The type of the value `symbol` declares.
  *
  * @param checker - Checker that produced `symbol`.
@@ -742,6 +754,18 @@ export async function typeAtLocation(checker: Checker, node: Node): Promise<Type
  */
 export async function apparentType(checker: Checker, type: Type): Promise<Type> {
   return await checker.getApparentType(type);
+}
+
+/**
+ * The constraint every instantiation of an open type satisfies, such as a type parameter's.
+ *
+ * @param checker - Checker that produced `type`.
+ * @param type - Type to resolve.
+ * @returns The constraint with its own type parameters resolved, or undefined when there is none.
+ * @throws When the compiler process has exited.
+ */
+export async function baseConstraint(checker: Checker, type: Type): Promise<Type | undefined> {
+  return await checker.getBaseConstraintOfType(type);
 }
 
 /**

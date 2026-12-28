@@ -85,6 +85,16 @@ function eachOver(storageType: string): string {
   return `declare const s: ${storageType};\neach(s, () => {});\n`;
 }
 
+/** A case source that calls `each` over a storage whose one component has fields typed `fields`. */
+function eachOverFields(fields: string): string {
+  return `import type { Component } from "../../src/ecstatic/index.js";
+declare const Loose: Component<"Loose", ${fields}>;
+const Loosened = archetype([Loose]);
+declare const s: Storage<typeof Loosened>;
+each(s, () => {});
+`;
+}
+
 /** A field named `name` of the number kind. */
 function numberField(name: string): Field {
   return { name, kind: "number" };
@@ -345,6 +355,69 @@ each(s, () => {});
 `,
   },
   {
+    name: "unions of literals of one kind",
+    want: [
+      {
+        required: [
+          { name: "Loose", fields: [numberField("step"), plainField("state")], relation: false },
+        ],
+        optional: [],
+      },
+    ],
+    source: eachOverFields('{ step: 1 | 2; state: "on" | "off" }'),
+  },
+  {
+    name: "constrained type parameters, branded strings, and unions with undefined behind an alias",
+    want: [
+      {
+        required: [
+          {
+            name: "Loose",
+            fields: [numberField("size"), plainField("key"), plainField("held")],
+            relation: false,
+          },
+        ],
+        optional: [],
+      },
+    ],
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+type Maybe = number | undefined;
+export function move<T extends number>(
+	Loose: Component<"Loose", { size: T; key: string & { readonly brand: "key" }; held: Maybe }>,
+): void {
+	each(register(createWorld(), archetype([Loose])), () => {});
+}
+`,
+  },
+  {
+    name: "ref fields as plain whatever their type argument",
+    want: [
+      {
+        required: [
+          {
+            name: "Handle",
+            fields: ["either", "loose", "opaque", "none", "open"].map(plainField),
+            relation: false,
+          },
+        ],
+        optional: [],
+      },
+    ],
+    source: `import { ref } from "../../src/ecstatic/index.js";
+export function run<T>(): void {
+	const Handle = component("Handle", {
+		either: ref<number | string>(),
+		loose: ref<any>(),
+		opaque: ref(),
+		none: ref<never>(),
+		open: ref<T>(),
+	});
+	const Handles = archetype([Handle]);
+	each(register(createWorld(), Handles), () => {});
+}
+`,
+  },
+  {
     name: "an array literal, one shape per element in order",
     want: [ENEMY, SHIP],
     source: `const world = createWorld();
@@ -487,6 +560,39 @@ each(s, () => {});
   },
 ];
 
+/** Storages of a component whose fields type leaves the shape unresolved. */
+const UNPINNED_FIELD_CASES: readonly ShapeCase[] = [
+  { name: "fields typed by an index signature", source: eachOverFields("Record<string, number>") },
+  {
+    name: "a declared field beside an index signature",
+    source: eachOverFields("{ hp: number; [key: string]: number }"),
+  },
+  { name: "fields typed any", source: eachOverFields("any") },
+  {
+    name: "a field typed as a number or a string",
+    source: eachOverFields("{ value: number | string }"),
+  },
+  {
+    name: "a field typed as a number or a boolean",
+    source: eachOverFields("{ value: number | boolean }"),
+  },
+  { name: "a field typed any", source: eachOverFields("{ value: any }") },
+  { name: "a field typed unknown", source: eachOverFields("{ value: unknown }") },
+  { name: "a field typed never", source: eachOverFields("{ value: never }") },
+  {
+    name: "an optional field, which a storage can lack",
+    source: eachOverFields("{ hp: number; armor?: number }"),
+  },
+  {
+    name: "a field typed as an open type parameter",
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+export function move<T>(Loose: Component<"Loose", { value: T }>): void {
+	each(register(createWorld(), archetype([Loose])), () => {});
+}
+`,
+  },
+];
+
 const DYNAMIC_STORAGES_CASES: readonly ShapeCase[] = [
   {
     name: "a storages argument that is not an array literal",
@@ -509,7 +615,7 @@ each([...list], () => {});
 ];
 
 const UNRESOLVED_CASES: readonly UnresolvedCase[] = [
-  ...[...UNRESOLVED_STORAGE_CASES, ...UNPINNED_TUPLE_CASES].map(
+  ...[...UNRESOLVED_STORAGE_CASES, ...UNPINNED_TUPLE_CASES, ...UNPINNED_FIELD_CASES].map(
     ({ name, source }): UnresolvedCase => ({ name, source, reason: "SHAPE_UNRESOLVED" }),
   ),
   ...DYNAMIC_STORAGES_CASES.map(({ name, source }): UnresolvedCase => ({
@@ -639,6 +745,7 @@ const Mixed = component("Mixed", {
   flag: ref<boolean>(),
   name: ref<string>(),
   link: ref<EntityId>(),
+  either: ref<number | string>(),
 });
 const Mixes = archetype([Mixed]);
 declare const s: Storage<typeof Mixes>;
@@ -660,6 +767,7 @@ export declare const Mixed: Component<"Mixed", {
   flag: boolean | undefined;
   name: string | undefined;
   link: EntityId | undefined;
+  either: number | string | undefined;
 }>;
 `;
 
@@ -692,6 +800,7 @@ const defaults: {
   flag: RefMarker<boolean>;
   name: RefMarker<string>;
   link: RefMarker<EntityId>;
+  either: RefMarker<number | string>;
 } = {
   count: 0,
   on: true,
@@ -701,6 +810,7 @@ const defaults: {
   flag: ref(),
   name: ref(),
   link: ref(),
+  either: ref(),
 };
 const Mixed = component("Mixed", defaults);
 const Mixes = archetype([Mixed]);
@@ -721,6 +831,7 @@ const REF_FIELDS_SHAPE: ArchShape = {
         plainField("flag"),
         plainField("name"),
         plainField("link"),
+        plainField("either"),
       ],
       relation: false,
     },

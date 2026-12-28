@@ -46,6 +46,16 @@ export function isAccessorSymbol(symbol: CheckerSymbol | undefined): boolean {
 }
 
 /**
+ * Whether `symbol` is an optional property, which a value of the type can lack.
+ *
+ * @param symbol - Property to test.
+ * @returns Whether `symbol` is optional.
+ */
+export function isOptionalSymbol(symbol: CheckerSymbol): boolean {
+  return (symbol.flags & SymbolFlags.Optional) !== 0;
+}
+
+/**
  * Whether `symbol`, a type's symbol, names an object literal, a type literal, or no declaration at
  * all: an object type with no class or interface behind it.
  *
@@ -117,6 +127,47 @@ export function isNumberType(type: Type): boolean {
  */
 export function isPrimitiveOrNever(type: Type): boolean {
   return (type.flags & (TypeFlags.Primitive | TypeFlags.Never)) !== 0;
+}
+
+/**
+ * Whether `type` is `number`, `bigint`, or a literal of one, the types a typed array holds.
+ *
+ * @param type - Type to test.
+ * @returns Whether it is numeric.
+ */
+export function isNumericType(type: Type): boolean {
+  return (type.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) !== 0;
+}
+
+/**
+ * Whether `type` is `never`.
+ *
+ * @param type - Type to test.
+ * @returns Whether no value has `type`.
+ */
+export function isNever(type: Type): boolean {
+  return (type.flags & TypeFlags.Never) !== 0;
+}
+
+/**
+ * Whether `type` is an object type. An index signature can still give it undeclared members.
+ *
+ * @param type - Type to test; a union, an intersection, or a type parameter tests as none.
+ * @returns Whether `type` is an object type.
+ */
+export function isObjectType(type: Type): boolean {
+  return (type.flags & TypeFlags.Object) !== 0;
+}
+
+/**
+ * Whether what `type` stands for depends on a type parameter, as a type parameter itself and a
+ * conditional type over one do.
+ *
+ * @param type - Type to test; a template literal type, always a string, tests as closed.
+ * @returns Whether `type` is open.
+ */
+export function isOpenType(type: Type): boolean {
+  return (type.flags & (TypeFlags.InstantiableNonPrimitive | TypeFlags.Index)) !== 0;
 }
 
 /**
