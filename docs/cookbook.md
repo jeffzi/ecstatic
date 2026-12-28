@@ -595,8 +595,9 @@ for (const id of ids) {
 ```
 
 **Operating on all entities (no-ids form).** `enableMany(storage, overrides)` and
-`disableMany(storage, comps)` iterate the dense array directly without entity ID resolution. The
-single-entity loop must resolve each entity.
+`disableMany(storage, comps)` iterate the dense array directly without entity ID resolution. Only
+field values in `overrides` make `enableMany` resolve each entity, because their getters can despawn
+one. The single-entity loop must always resolve each entity.
 
 ```typescript
 // Good: iterates dense array directly, no entity resolution

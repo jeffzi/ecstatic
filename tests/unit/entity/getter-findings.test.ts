@@ -36,11 +36,13 @@ const FindRelB = relation("FindRelB", [], { weight: 0 });
 function createVictim() {
   const world = createWorld();
   const storage = register(world, archetype([Position, FindRel], [Shield]));
-  const target = spawn(register(world, archetype([Position])));
-  const first = spawn(storage, { FindRel: { target } });
+  const targets = register(world, archetype([Position]));
+  // Takes slot 0: once free, slot 0 is what the victim's sparse entry names after its despawn.
+  const slotZero = spawn(targets);
+  const target = spawn(targets);
   const bystander = spawn(storage, { FindRel: { target } });
   const victim = spawn(storage, { FindRel: { target } });
-  despawn(storage, first);
+  despawn(targets, slotZero);
   return { world, storage, target, bystander, victim };
 }
 

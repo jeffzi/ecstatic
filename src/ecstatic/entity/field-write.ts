@@ -15,6 +15,7 @@ import type { EntityId } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
 import { ERROR_STALE_ENTITY_ID } from "../errors.js";
 import type { FieldColumn, Storage } from "../world.js";
+import { alive } from "./common.js";
 
 /**
  * Write a component's field values into an entity's row, each declared field read exactly once.
@@ -74,25 +75,33 @@ export function writeFieldOverrides(
 }
 
 /**
- * Write one row's field values, each declared field read exactly once, into the row index
- * given rather than an entity's row.
+ * Write a component's field values like {@link writeColumnValues}, but stop without an error once a
+ * getter has despawned the entity, in production builds too.
  *
- * @param columns - The component's field columns.
- * @param values - Fields to patch; absent or `undefined` fields keep their slot.
- * @param di - Dense row written.
+ * @param storage - Storage the entity lives in.
+ * @param id - The entity written; its row is resolved again after every read.
+ * @param columns - The component's field columns, from `storage.fieldColumns`.
+ * @param values - Fields to patch, each declared field read at most once; absent or `undefined`
+ *   fields keep their slot.
  * @throws Whatever a getter on `values` throws; the fields before it are already written
  */
-export function writeRowValues(
+export function writeColumnValuesWhileAlive(
+  storage: Storage,
+  id: EntityId,
   columns: readonly FieldColumn[],
   values: Record<string, unknown>,
-  di: number,
 ): void {
+  const index = entityIndex(id);
   for (let i = 0; i < columns.length; i++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
     const column = columns[i]!;
     const value = values[column.field];
+    if (!alive(storage, id)) {
+      return;
+    }
     if (value !== undefined) {
-      writeSlot(column.array, di, value);
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- the entity is alive, so its sparse slot is populated
+      writeSlot(column.array, storage.sparse[index]!, value);
     }
   }
 }

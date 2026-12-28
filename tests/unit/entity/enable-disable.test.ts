@@ -370,6 +370,31 @@ describe("enable record boolean values", () => {
     expect(storage.mask[rowOf(storage, id)]).toBe(0);
   });
 
+  it.each([
+    { entry: "values", value: { hp: 75 } },
+    { entry: "true", value: true },
+  ])(
+    "errors when reading a record entry of $entry despawns the entity, leaving the others unchanged #checked",
+    ({ value }) => {
+      const { world, storage } = createShieldStorage();
+      const id = spawn(storage);
+      const movedIntoFreedRow = spawn(storage);
+      const record = {
+        get EnDisShield(): { hp: number } | boolean {
+          despawn(world, id);
+          return value;
+        },
+      };
+
+      expect(() => {
+        enable(storage, id, record);
+      }).toThrow("stale entity ID");
+
+      expect(has(storage, movedIntoFreedRow, Shield)).toBe(false);
+      expect(storage.columns.get(Shield)?.["hp"]?.[rowOf(storage, movedIntoFreedRow)]).toBe(50);
+    },
+  );
+
   it("errors on an unknown component name", () => {
     const { storage } = createStunnedStorage();
     const id = spawn(storage);
