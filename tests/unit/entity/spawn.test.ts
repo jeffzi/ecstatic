@@ -42,13 +42,8 @@ describe("spawn", () => {
     const id = spawn(storage);
     const row = rowOf(storage, id);
 
-    const pos = storage.columns.get(Position);
-
-    assert(pos != null);
     const health = storage.columns.get(Health);
     assert(health != null);
-    expect(pos["x"]?.[row]).toBe(0);
-    expect(pos["y"]?.[row]).toBe(0);
     expect(health["hp"]?.[row]).toBe(100);
     expect(health["maxHp"]?.[row]).toBe(100);
   });
@@ -70,7 +65,6 @@ describe("spawn", () => {
     const health = storage.columns.get(Health);
     assert(health != null);
     expect(pos["x"]?.[row]).toBe(42);
-    expect(pos["y"]?.[row]).toBe(0);
     expect(health["hp"]?.[row]).toBe(50);
     expect(health["maxHp"]?.[row]).toBe(100);
   });

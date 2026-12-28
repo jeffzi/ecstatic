@@ -215,6 +215,10 @@ describe("assertShape", () => {
       { name: "null", value: null },
       { name: "undefined", value: undefined },
       { name: "an object whose archetype is no archetype", value: { archetype: 1 } },
+      {
+        name: "an object whose archetype lacks the component lookup",
+        value: { archetype: { components: [Position], optionals: [] } },
+      },
     ])("throws naming the expected shape and the missing archetype for $name", ({ value }) => {
       const error = errorFrom(() => {
         assertShape(value, "c1:A{}|");

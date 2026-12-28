@@ -81,13 +81,16 @@ describe("has", () => {
     }).toThrow("stale entity ID");
   });
 
-  it("errors on non-optional component", () => {
+  it.each([
+    { form: "single", comp: Position },
+    { form: "array", comp: [Position] },
+  ])("errors on a non-optional component in the $form form", ({ comp }) => {
     const { storage } = createStunnedStorage();
     const id = spawn(storage);
 
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
-      has(storage, id, [Position]);
+      has(storage, id, comp);
     }).toThrow("component HasPosition is not optional on this archetype");
   });
 

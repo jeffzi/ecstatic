@@ -707,6 +707,8 @@ describe("getTarget", () => {
     const targetId = spawn(simpleStorage);
     const entityId = spawn(storage, { GetTargetSpec_StaleSource: { target: targetId } });
     despawn(storage, entityId);
+    // The new occupant of the slot is linked too, so a missing check would report its target.
+    spawn(storage, { GetTargetSpec_StaleSource: { target: targetId } });
 
     expect(getTarget(world, entityId, Link)).toBeUndefined();
   });

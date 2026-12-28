@@ -7,6 +7,7 @@ import {
   components,
   despawn,
   type EntityId,
+  get,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
 import { createWorld, register } from "../../../src/ecstatic/world.js";
@@ -36,19 +37,15 @@ describe("spawnMany", () => {
     },
   );
 
-  it("initializes required component SOA fields with defaults for each spawned entity", () => {
+  it("initializes required component fields with their defaults for each spawned entity", () => {
     const world = createWorld();
-    const Arch = archetype([Position, Shield]);
-    const storage = register(world, Arch);
+    const storage = register(world, archetype([Shield]));
 
-    spawnMany(storage, 2);
+    const ids = spawnMany(storage, 2);
 
-    // Position is required — defaults must be written at spawn time
-    const posSoa = storage.columns.get(Position);
-    assert(posSoa != null);
-    for (let i = 0; i < 2; i++) {
-      expect(posSoa["x"]?.[i]).toBe(0);
-      expect(posSoa["y"]?.[i]).toBe(0);
+    for (const id of ids) {
+      expect(get(storage, id, Shield.hp)).toBe(50);
+      expect(get(storage, id, Shield.defense)).toBe(10);
     }
   });
 
@@ -213,17 +210,15 @@ describe("spawnMany", () => {
     expect(result).toHaveLength(0);
   });
 
-  it("grows storage arrays when spawning beyond initial capacity", () => {
+  it("keeps the values of every row when spawning beyond the initial capacity", () => {
     const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
+    const storage = register(world, archetype([Position]));
 
-    const ids = spawnMany(storage, 10);
+    const ids = spawnMany(storage, 20, { SpawnManyTestPosition: { x: 42 } });
 
-    expect(ids).toHaveLength(10);
-    for (const id of ids) {
-      expect(alive(storage, id)).toBe(true);
-    }
+    expect(ids.map((id) => get(storage, id, Position.x))).toStrictEqual(
+      Array.from({ length: 20 }, () => 42),
+    );
   });
 
   describe("3-arg out form", () => {
@@ -309,10 +304,7 @@ describe("spawnMany", () => {
 
       spawnMany(storage, 2, { [Position.__ecstatic_name]: { x: 99 } }, buf);
 
-      expect(buf).toHaveLength(2);
-      for (const id of buf) {
-        expect(alive(storage, id)).toBe(true);
-      }
+      expect(buf.map((id) => get(storage, id, Position.x))).toStrictEqual([99, 99]);
     });
 
     it("3-arg overrides record still applies overrides", () => {

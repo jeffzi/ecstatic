@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { entityIndex } from "../../src/ecstatic/entity-id.js";
 import {
   archetype,
   components,
@@ -504,17 +505,20 @@ describe("hasSources / countSources", () => {
     expect(hasSources(world, Rel, target)).toBe(false);
   });
 
-  it("hasSources returns false on a stale target", () => {
+  it("hasSources returns false on a stale target whose slot now holds another target", () => {
     const Rel = relation("HasSourcesStale_Rel");
     const world = createWorld();
     const simple = register(world, archetype([QSSpec_Comp]));
     const storage = register(world, archetype([QSSpec_Comp, Rel]));
+    const staleTarget = spawn(simple);
+    despawn(simple, staleTarget);
+    const occupant = spawn(simple);
+    spawn(storage, { HasSourcesStale_Rel: { target: occupant } });
 
-    const target = spawn(simple);
-    spawn(storage, { HasSourcesStale_Rel: { target } });
-    despawn(simple, target);
+    const linked = hasSources(world, Rel, staleTarget);
 
-    expect(hasSources(world, Rel, target)).toBe(false);
+    expect(entityIndex(occupant)).toBe(entityIndex(staleTarget));
+    expect(linked).toBe(false);
   });
 
   it.each([

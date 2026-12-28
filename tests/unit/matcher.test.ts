@@ -7,6 +7,7 @@ import {
   despawn,
   despawnMany,
   each,
+  type EachFilter,
   enable,
   register,
   spawn,
@@ -36,14 +37,29 @@ describe("matcher registration", () => {
     expect(storage.matchers).toHaveLength(1);
   });
 
-  it("registers distinct matchers for distinct triples", () => {
+  it("gives filters that differ in one axis their own matcher", () => {
     const { storage } = createStorage();
-    spawn(storage);
+    const stunned = spawn(storage, { MatcherStunned: true });
+    const both = spawn(storage, { MatcherStunned: true, MatcherOnFire: true });
+    const onFire = spawn(storage, { MatcherOnFire: true });
+    /** Ids a filtered pass visits, in order. */
+    const visitedBy = (filter: EachFilter): number[] => {
+      const visited: number[] = [];
+      each(storage, filter, (e) => {
+        visited.push(e.id);
+      });
+      return visited;
+    };
 
-    each(storage, { all: [Stunned] }, () => {});
-    each(storage, { none: [Stunned] }, () => {});
+    const allOnly = visitedBy({ all: [Stunned] });
+    const allAndAny = visitedBy({ all: [Stunned], any: [OnFire] });
+    const allAndNone = visitedBy({ all: [Stunned], none: [OnFire] });
+    const anyOnly = visitedBy({ any: [OnFire] });
 
-    expect(storage.matchers).toHaveLength(2);
+    expect(allOnly).toStrictEqual([both, stunned]);
+    expect(allAndAny).toStrictEqual([both]);
+    expect(allAndNone).toStrictEqual([stunned]);
+    expect(anyOnly).toStrictEqual([onFire, both]);
   });
 
   it("a trivial filter iterates unfiltered and registers no matcher", () => {

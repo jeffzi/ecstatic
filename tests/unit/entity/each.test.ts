@@ -413,7 +413,7 @@ describe("each — multi-storage", () => {
       visited.push(e.id);
     });
 
-    expect(new Set(visited)).toStrictEqual(new Set([a1, b1]));
+    expect(visited).toStrictEqual([a1, b1]);
   });
 
   it("skips a storage that can never match the filter", () => {

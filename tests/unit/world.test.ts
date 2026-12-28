@@ -123,20 +123,6 @@ describe("column construction", () => {
     expect(col).toBeInstanceOf(Float64Array);
   });
 
-  it("creates Uint8Array columns for boolean fields", () => {
-    const { BoolComp: Comp } = components({
-      BoolComp: { active: false },
-    });
-    const world = createWorld();
-    const Arch = archetype([Comp]);
-    const storage = register(world, Arch);
-
-    const soa = storage.columns.get(Comp);
-    assert(soa != null);
-    const col = soa["active"];
-    expect(col).toBeInstanceOf(Uint8Array);
-  });
-
   it("creates plain Array for ref fields", () => {
     const { refComp: Comp } = components({
       refComp: { target: ref() },

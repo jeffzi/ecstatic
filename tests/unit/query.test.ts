@@ -297,7 +297,8 @@ describe("query — identity + epoch cache", () => {
     const a = register(worldA, archetype([Position]));
     const b = register(worldB, archetype([Position]));
     const idA = spawn(a);
-    const idB = spawn(b);
+    const idB1 = spawn(b);
+    const idB2 = spawn(b);
 
     const filter = { all: [Position] } as const;
     const visitedA: number[] = [];
@@ -310,7 +311,7 @@ describe("query — identity + epoch cache", () => {
     });
 
     expect(visitedA).toStrictEqual([idA]);
-    expect(visitedB).toStrictEqual([idB]);
+    expect(visitedB).toStrictEqual([idB2, idB1]);
   });
 
   it("destroyWorld invalidates the cache", () => {

@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 
+import { entityIndex } from "../../../src/ecstatic/entity-id.js";
 import {
   alive,
   archetype,
   components,
   despawn,
   despawnMany,
+  each,
+  type EntityId,
+  get,
+  has,
   spawn,
+  spawnMany,
+  type Storage,
 } from "../../../src/ecstatic/index.js";
 import { createWorld, register } from "../../../src/ecstatic/world.js";
 
@@ -17,6 +24,8 @@ const { DespawnManyTestPosition: Position } = components({
 const { DespawnManyTestVelocity: Velocity } = components({
   DespawnManyTestVelocity: { vx: 0, vy: 0 },
 });
+
+const { DespawnManyTestTag: Tag } = components({ DespawnManyTestTag: {} });
 
 describe("despawnMany storage form", () => {
   describe("without ids", () => {
@@ -48,25 +57,30 @@ describe("despawnMany storage form", () => {
       expect(alive(storage, id2)).toBe(false);
     });
 
-    it("allows freed indices to be reused by subsequent spawns with bumped generation", () => {
+    it.each([
+      {
+        form: "without ids",
+        despawnAll: (storage: Storage) => {
+          despawnMany(storage);
+        },
+      },
+      {
+        form: "with every id",
+        despawnAll: (storage: Storage, ids: EntityId[]) => {
+          despawnMany(storage, ids);
+        },
+      },
+    ])("reuses the freed slots in later spawns when called $form", ({ despawnAll }) => {
       const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
+      const storage = register(world, archetype([Position]));
+      const ids = spawnMany(storage, 3);
+      despawnAll(storage, ids);
 
-      const id1 = spawn(storage);
-      const id2 = spawn(storage);
+      const newIds = spawnMany(storage, 3);
 
-      despawnMany(storage);
-      expect(storage.n).toBe(0);
-
-      const newId1 = spawn(storage);
-      const newId2 = spawn(storage);
-
-      expect(storage.n).toBe(2);
-      expect(alive(storage, newId1)).toBe(true);
-      expect(alive(storage, newId2)).toBe(true);
-      expect(alive(storage, id1)).toBe(false);
-      expect(alive(storage, id2)).toBe(false);
+      expect(new Set(newIds.map((id) => entityIndex(id)))).toStrictEqual(
+        new Set(ids.map((id) => entityIndex(id))),
+      );
     });
 
     it("is a no-op on empty storage", () => {
@@ -83,41 +97,31 @@ describe("despawnMany storage form", () => {
   });
 
   describe("with ids", () => {
-    it("despawns only the listed entities, leaves others alive", () => {
+    it("keeps each survivor's values, presence bits and id when rows move", () => {
       const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-
-      const id1 = spawn(storage);
-      const id2 = spawn(storage);
-      const id3 = spawn(storage);
-
-      despawnMany(storage, [id1, id3]);
-
-      expect(alive(storage, id1)).toBe(false);
-      expect(alive(storage, id2)).toBe(true);
-      expect(alive(storage, id3)).toBe(false);
-    });
-
-    it("maintains swap-pop correctness: surviving entities remain alive", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-
-      const id1 = spawn(storage);
-      const id2 = spawn(storage);
-      const id3 = spawn(storage);
-      const id4 = spawn(storage);
-      const id5 = spawn(storage);
+      const storage = register(world, archetype([Position], [Tag]));
+      const id1 = spawn(storage, { DespawnManyTestPosition: { x: 1 } });
+      const id2 = spawn(storage, { DespawnManyTestPosition: { x: 2 } });
+      const id3 = spawn(storage, { DespawnManyTestPosition: { x: 3 } });
+      const id4 = spawn(storage, { DespawnManyTestPosition: { x: 4 } });
+      const id5 = spawn(storage, { DespawnManyTestPosition: { x: 5 }, DespawnManyTestTag: true });
 
       despawnMany(storage, [id2, id4]);
 
-      expect(alive(storage, id1)).toBe(true);
-      expect(alive(storage, id2)).toBe(false);
-      expect(alive(storage, id3)).toBe(true);
-      expect(alive(storage, id4)).toBe(false);
-      expect(alive(storage, id5)).toBe(true);
-      expect(storage.n).toBe(3);
+      // Without new occupants, a stale row index would still find the old tail's data.
+      const newcomers = spawnMany(storage, 2, { DespawnManyTestPosition: { x: 9 } });
+      expect([id1, id3, id5].map((id) => get(storage, id, Position.x))).toStrictEqual([1, 3, 5]);
+      expect([id1, id3, id5].map((id) => has(storage, id, Tag))).toStrictEqual([
+        false,
+        false,
+        true,
+      ]);
+      expect([id2, id4].map((id) => alive(storage, id))).toStrictEqual([false, false]);
+      const visited = new Set<number>();
+      each(storage, (e) => {
+        visited.add(e.id);
+      });
+      expect(visited).toStrictEqual(new Set([id1, id3, id5, ...newcomers]));
     });
 
     it("errors on duplicate id in the list, leaving world intact", () => {
@@ -250,7 +254,11 @@ describe("despawnMany world form", () => {
 
       expect(alive(world, id1)).toBe(false);
       expect(alive(world, id2)).toBe(false);
-      expect(alive(world, id3)).toBe(true);
+      const visited: number[] = [];
+      each(storage, (e) => {
+        visited.push(e.id);
+      });
+      expect(visited).toStrictEqual([id3]);
     });
 
     it("skips stale IDs without error", () => {
@@ -262,10 +270,12 @@ describe("despawnMany world form", () => {
       const id2 = spawn(storage);
 
       despawn(storage, id1);
+      const occupant = spawn(storage);
 
       despawnMany(world, [id1, id2]);
 
-      expect(alive(world, id1)).toBe(false);
+      expect(entityIndex(occupant)).toBe(entityIndex(id1));
+      expect(alive(world, occupant)).toBe(true);
       expect(alive(world, id2)).toBe(false);
     });
   });

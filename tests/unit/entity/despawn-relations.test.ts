@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { entityIndex } from "../../../src/ecstatic/entity-id.js";
 import {
   archetype,
   components,
@@ -7,6 +8,7 @@ import {
   createWorld,
   despawn,
   despawnMany,
+  type EntityId,
   getSources,
   getTarget,
   hasSources,
@@ -15,6 +17,7 @@ import {
   register,
   relation,
   spawn,
+  type Storage,
   unlink,
 } from "../../../src/ecstatic/index.js";
 
@@ -39,23 +42,6 @@ describe("despawn reverse-map cleanup", () => {
     despawn(storage, source1);
 
     expect(getSources(world, Rel, target)).toStrictEqual([source2]);
-  });
-
-  it("target despawn clears all its reverse-map entries", () => {
-    const Rel = relation("DespawnRevClean_Target");
-    const world = createWorld();
-    const simple = register(world, archetype([DRSpec_Comp]));
-    const storage = register(world, archetype([DRSpec_Comp, Rel]));
-
-    const target = spawn(simple);
-    spawn(storage, { DespawnRevClean_Target: { target } });
-    spawn(storage, { DespawnRevClean_Target: { target } });
-
-    expect(getSources(world, Rel, target).length).toBe(2);
-
-    despawn(simple, target);
-
-    expect(getSources(world, Rel, target)).toStrictEqual([]);
   });
 
   it("source despawn after unlink leaves no reverse-map entry", () => {
@@ -155,19 +141,36 @@ describe("despawnMany reverse-map cleanup", () => {
     expect(getSources(world, Rel, target)).toStrictEqual([source2]);
   });
 
-  it("ids form removes the reverse bucket for a despawned target", () => {
-    const Rel = relation("DMRevCleanTarget_Rel");
+  it.each([
+    {
+      form: "without ids",
+      name: "DMRevCleanTargetAll_Rel",
+      despawnTarget: (storage: Storage) => {
+        despawnMany(storage);
+      },
+    },
+    {
+      form: "with ids",
+      name: "DMRevCleanTargetIds_Rel",
+      despawnTarget: (storage: Storage, target: EntityId) => {
+        despawnMany(storage, [target]);
+      },
+    },
+  ])("removes the reverse bucket of a despawned target when called $form", (row) => {
+    const Rel = relation(row.name);
     const world = createWorld();
     const simple = register(world, archetype([DRSpec_Comp2]));
-    const storage = register(world, archetype([DRSpec_Comp, Rel]));
-
+    const storage = register(world, archetype([DRSpec_Comp], [Rel]));
     const target = spawn(simple);
-    spawn(storage, { DMRevCleanTarget_Rel: { target } });
-    spawn(storage, { DMRevCleanTarget_Rel: { target } });
+    link(world, spawn(storage), Rel, target);
+    link(world, spawn(storage), Rel, target);
 
-    despawnMany(simple, [target]);
+    row.despawnTarget(simple, target);
 
-    expect(getSources(world, Rel, target)).toStrictEqual([]);
+    // Only the slot's next occupant can still reach a bucket left behind.
+    const occupant = spawn(simple);
+    expect(entityIndex(occupant)).toBe(entityIndex(target));
+    expect(getSources(world, Rel, occupant)).toStrictEqual([]);
   });
 
   it("no-ids form removes linked optional relations from the reverse map", () => {

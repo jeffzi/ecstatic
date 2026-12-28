@@ -9,6 +9,7 @@ import {
   type EntityId,
   get,
   getSources,
+  has,
   relation,
   spawn,
   spawnMany,
@@ -173,6 +174,7 @@ describe("spawn pre-population on recycled slots", () => {
     assert(soa != null);
     for (const id of ids) {
       const row = rowOf(storage, id);
+      expect(has(storage, id, Shield)).toBe(false);
       expect(soa["hp"]?.[row]).toBe(50);
       expect(soa["defense"]?.[row]).toBe(10);
     }

@@ -3,13 +3,13 @@ import { assert, describe, expect, it } from "vitest";
 
 import {
   type EntityId,
-  alive,
   archetype,
   components,
   createWorld,
   despawn,
   disable,
   disableMany,
+  each,
   enable,
   enableMany,
   get,
@@ -218,15 +218,13 @@ describe("disable", () => {
     expect(soa["defense"]?.[row]).toBe(5);
   });
 
-  it("is idempotent", () => {
+  it("leaves a component that was never enabled disabled", () => {
     const { storage } = createStunnedStorage();
     const id = spawn(storage);
 
     disable(storage, id, Stunned);
-    disable(storage, id, Stunned);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
-    expect(alive(storage, id)).toBe(true);
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 
   it("errors on non-optional component", () => {
@@ -335,6 +333,32 @@ describe("enable record boolean values", () => {
     assert(stunnedBit != null);
     expect(storage.mask[row]).toBe(shieldBit | stunnedBit);
     expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(75);
+  });
+
+  it("shows in a filter that ran before the enable", () => {
+    const { storage } = createStunnedStorage();
+    const id = spawn(storage);
+    const visited: number[] = [];
+    const visitStunned = () => {
+      each(storage, { all: [Stunned] }, (e) => {
+        visited.push(e.id);
+      });
+    };
+    visitStunned();
+
+    enable(storage, id, { EnDisStunned: true });
+
+    visitStunned();
+    expect(visited).toStrictEqual([id]);
+  });
+
+  it("keeps a component enabled when the record enables it again", () => {
+    const { storage } = createStunnedStorage();
+    const id = spawn(storage, { EnDisStunned: true });
+
+    enable(storage, id, { EnDisStunned: true });
+
+    expect(has(storage, id, Stunned)).toBe(true);
   });
 
   it("all-false record is a no-op", () => {

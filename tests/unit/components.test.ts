@@ -96,7 +96,7 @@ describe("components", () => {
       });
     }).toThrow(/component fields must be an object/);
 
-    const valid = component(validName, { x: 0, y: 0 });
+    const valid = component(validName, { z: 0 });
     expect(asMutableDescriptor(valid).__ecstatic_name).toBe(validName);
 
     const invalid = component(invalidName, { vx: 0, vy: 0 });
@@ -121,13 +121,13 @@ describe("components", () => {
 
     expect(() => {
       components({
-        ComponentsSpecAtomicConflict_Old: { y: 0 },
         [newName]: { z: 0 },
+        ComponentsSpecAtomicConflict_Old: { y: 0 },
       });
     }).toThrow("component shape conflict: ComponentsSpecAtomicConflict_Old");
 
     expect(() => {
-      component(newName, { z: 0 });
+      component(newName, { w: 0 });
     }).not.toThrow();
   });
 });

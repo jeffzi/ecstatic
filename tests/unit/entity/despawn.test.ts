@@ -13,6 +13,7 @@ import {
   components,
   despawn,
   despawnMany,
+  each,
   get,
   ref,
   spawn,
@@ -39,51 +40,24 @@ describe("despawn", () => {
     expect(storage.n).toBe(0);
   });
 
-  it("swaps SOA data with last entity", () => {
+  it("keeps the values and ids of the entities around a despawned row", () => {
     const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
+    const storage = register(world, archetype([Position]));
+    const id1 = spawn(storage, { DespawnTestPosition: { x: 10 } });
+    const id2 = spawn(storage, { DespawnTestPosition: { x: 30 } });
+    const id3 = spawn(storage, { DespawnTestPosition: { x: 50 } });
 
-    spawn(storage, {
-      DespawnTestPosition: { x: 10, y: 20 },
-    });
-    const id2 = spawn(storage, {
-      DespawnTestPosition: { x: 30, y: 40 },
-    });
-    spawn(storage, {
-      DespawnTestPosition: { x: 50, y: 60 },
-    });
-
-    // Remove middle entity — last entity (50,60) should swap into its index
     despawn(storage, id2);
 
-    const pos = storage.columns.get(Position);
-
-    assert(pos != null);
-    // Dense row 0: original entity (10,20)
-    expect(pos["x"]?.[0]).toBe(10);
-    expect(pos["y"]?.[0]).toBe(20);
-    // Dense row 1: swapped-in entity (50,60)
-    expect(pos["x"]?.[1]).toBe(50);
-    expect(pos["y"]?.[1]).toBe(60);
-    expect(storage.n).toBe(2);
-  });
-
-  it("swaps ids array entry on despawn", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    const storage = register(world, Arch);
-
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-    const id3 = spawn(storage);
-
-    // Remove middle entity — last entity's id should swap into its index
-    despawn(storage, id2);
-
-    expect(storage.entities[0]).toBe(id1);
-    expect(storage.entities[1]).toBe(id3);
-    expect(storage.n).toBe(2);
+    // Without a new occupant, a stale row index would still find the moved row's old data.
+    const id4 = spawn(storage, { DespawnTestPosition: { x: 70 } });
+    expect(get(storage, id1, Position.x)).toBe(10);
+    expect(get(storage, id3, Position.x)).toBe(50);
+    const visited: number[] = [];
+    each(storage, (e) => {
+      visited.push(e.id);
+    });
+    expect(visited).toStrictEqual([id4, id3, id1]);
   });
 
   it("is a no-op on stale entity ID", () => {
@@ -245,6 +219,17 @@ describe("despawn safety checks", () => {
 
     expect(() => {
       despawn(storage2, id);
+    }).toThrow("entity ID does not belong to this storage");
+  });
+
+  it("errors under DEBUG when despawnMany lists a live ID of another storage #checked", () => {
+    const world = createWorld();
+    const storage1 = register(world, archetype([Position]));
+    const storage2 = register(world, archetype([Velocity]));
+    const id = spawn(storage1);
+
+    expect(() => {
+      despawnMany(storage2, [id]);
     }).toThrow("entity ID does not belong to this storage");
   });
 

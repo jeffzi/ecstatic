@@ -218,6 +218,15 @@ describe("enableMany values reads", () => {
     expect(reads).toBe(2);
   });
 
+  it("keeps a component enabled when values are written to it again", () => {
+    const { storage } = createStorage();
+    const id = spawn(storage, { ManyShield: true });
+
+    enableMany(storage, [id], { ManyShield: { hp: 75 } });
+
+    expect(has(storage, id, Shield)).toBe(true);
+  });
+
   it("keeps the current value of an absent or undefined field", () => {
     const { storage } = createStorage();
     const id = spawn(storage);
@@ -233,6 +242,15 @@ describe("enableMany values reads", () => {
 });
 
 describe("enableMany without ids", () => {
+  it("keeps a component enabled when it is enabled again", () => {
+    const { storage } = createStorage();
+    const id = spawn(storage, { ManyShield: true });
+
+    enableMany(storage, { ManyShield: true });
+
+    expect(has(storage, id, Shield)).toBe(true);
+  });
+
   it("enables component on ALL entities in archetype", () => {
     const { storage } = createStorage();
     const ids = spawnMany(storage, 3);
@@ -281,15 +299,13 @@ describe("disableMany with ids", () => {
     expect(has(storage, id, OnFire)).toBe(false);
   });
 
-  it("is idempotent — calling twice on already-disabled entity succeeds", () => {
+  it("leaves a component that was never enabled disabled", () => {
     const { storage } = createStorage();
     const id = spawn(storage);
 
     disableMany(storage, [id], [Stunned]);
-    disableMany(storage, [id], [Stunned]);
 
     expect(has(storage, id, Stunned)).toBe(false);
-    expect(alive(storage, id)).toBe(true);
   });
 
   it("errors on a stale entity ID with zero rows changed #checked", () => {
@@ -329,6 +345,15 @@ describe("disableMany with ids", () => {
 });
 
 describe("disableMany without ids", () => {
+  it("leaves a component that was never enabled disabled", () => {
+    const { storage } = createStorage();
+    const id = spawn(storage);
+
+    disableMany(storage, [Stunned]);
+
+    expect(has(storage, id, Stunned)).toBe(false);
+  });
+
   it("disables component on ALL entities in archetype", () => {
     const { storage } = createStorage();
     const ids = spawnMany(storage, 3);

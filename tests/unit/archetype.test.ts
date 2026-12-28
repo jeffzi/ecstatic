@@ -66,6 +66,18 @@ describe("archetype", () => {
       const arch2 = archetype([A, C]);
       expect(arch1).not.toBe(arch2);
     });
+
+    it("creates distinct descriptors for a component listed as required and as optional", () => {
+      const { ArchTestRole_A: A, ArchTestRole_B: B } = components({
+        ArchTestRole_A: { x: 0 },
+        ArchTestRole_B: { y: 0 },
+      });
+
+      const optionalB = archetype([A], [B]);
+      const requiredB = archetype([A, B]);
+
+      expect(optionalB).not.toBe(requiredB);
+    });
   });
 
   describe("component lookup", () => {
@@ -302,23 +314,35 @@ describe("archetype", () => {
   });
 
   describe("optional bit limit", () => {
-    it("errors when more than 32 optional components", () => {
-      const { ArchTestMax_Req: Req } = components({
-        ArchTestMax_Req: { x: 0 },
-      });
+    /** Declares `count` distinct components, named by `prefix` and their position. */
+    function declareComponents(prefix: string, count: number): ComponentDescriptor[] {
+      return Array.from({ length: count }, (_, i) => component(`${prefix}_${i}`, { val: i }));
+    }
 
-      const optionals: ComponentDescriptor[] = [];
-      for (let i = 0; i < 33; i++) {
-        const { [i]: Comp } = components({
-          [i]: { val: i },
-        });
-        assert(Comp != null);
-        optionals.push(Comp);
-      }
+    it("errors when more than 32 optional components", () => {
+      const Req = component("ArchTestMax_Req", { x: 0 });
+      const optionals = declareComponents("ArchTestMax_Opt", 33);
 
       expect(() => {
         archetype([Req], optionals);
       }).toThrow(/archetype supports at most 32 optional components/);
+    });
+
+    it("accepts exactly 32 optional components", () => {
+      const optionals = declareComponents("ArchTestLimit_Opt", 32);
+
+      const arch = archetype([], optionals);
+
+      expect(arch.optionals).toHaveLength(32);
+    });
+  });
+
+  describe("entry check", () => {
+    it("rejects an entry that is not a component descriptor", () => {
+      expect(() => {
+        // @ts-expect-error a plain object is no component descriptor
+        archetype([{ x: 0 }]);
+      }).toThrow("expected ComponentDescriptor");
     });
   });
 

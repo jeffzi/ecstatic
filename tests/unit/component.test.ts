@@ -180,12 +180,6 @@ describe("component", () => {
         second: { x: 1 },
       },
       {
-        label: "ref-ness differs",
-        name: "IdempotentSpec_RefMismatch",
-        first: { x: ref() },
-        second: { x: 0 },
-      },
-      {
         label: "width markers differ",
         name: "IdempotentSpec_WidthMismatch",
         first: { x: f32(1) },
@@ -196,6 +190,15 @@ describe("component", () => {
       expect(() => {
         component(name, second);
       }).toThrow(`component shape conflict: ${name}`);
+    });
+
+    it("throws on shape conflict when only ref-ness differs", () => {
+      component("IdempotentSpec_RefMismatch", { x: ref() });
+
+      expect(() => {
+        // @ts-expect-error an undefined default matches everything about a ref field but the ref flag
+        component("IdempotentSpec_RefMismatch", { x: undefined });
+      }).toThrow("component shape conflict: IdempotentSpec_RefMismatch");
     });
 
     it("shape-conflict throw does not alter the existing descriptor", () => {
@@ -299,34 +302,28 @@ describe("component", () => {
   });
 });
 
-describe("width markers", () => {
-  it.each([
-    { label: "f32", widthFn: f32, value: 1.5 },
-    { label: "f64", widthFn: f64, value: 42 },
-    { label: "i32", widthFn: i32, value: 100 },
-    { label: "i16", widthFn: i16, value: 50 },
-    { label: "i8", widthFn: i8, value: 10 },
-    { label: "u32", widthFn: u32, value: 200 },
-    { label: "u16", widthFn: u16, value: 60 },
-    { label: "u8", widthFn: u8, value: 20 },
-  ])("$label() wraps a numeric default", ({ label, widthFn, value }) => {
-    const name = `Width${label.toUpperCase()}`;
-    const { [name]: Comp } = components({
-      [name]: { value: widthFn(value) },
-    });
-    expect(asMutableDescriptor(Comp).__ecstatic_defaults["value"]).toBe(value);
+describe("column widths", () => {
+  it("unwraps the marker to its numeric default", () => {
+    const Comp = component("WidthDefault", { value: f32(1.5) });
+
+    expect(asMutableDescriptor(Comp).__ecstatic_defaults["value"]).toBe(1.5);
   });
 
   it.each([
-    { label: "f32", widthFn: f32, value: 1.5, ctor: Float32Array },
-    { label: "i32", widthFn: i32, value: 100, ctor: Int32Array },
-    { label: "u8", widthFn: u8, value: 5, ctor: Uint8Array },
-  ])("stores column constructor for $label", ({ label, widthFn, value, ctor }) => {
-    const name = `Width${label.toUpperCase()}Ctor`;
-    const { [name]: Comp } = components({
-      [name]: { x: widthFn(value) },
-    });
-    expect(asMutableDescriptor(Comp).__ecstatic_column_ctor?.[0]).toBe(ctor);
+    { label: "f32", fieldDefault: f32(1), ctor: Float32Array },
+    { label: "f64", fieldDefault: f64(1), ctor: Float64Array },
+    { label: "i32", fieldDefault: i32(1), ctor: Int32Array },
+    { label: "i16", fieldDefault: i16(1), ctor: Int16Array },
+    { label: "i8", fieldDefault: i8(1), ctor: Int8Array },
+    { label: "u32", fieldDefault: u32(1), ctor: Uint32Array },
+    { label: "u16", fieldDefault: u16(1), ctor: Uint16Array },
+    { label: "u8", fieldDefault: u8(1), ctor: Uint8Array },
+    { label: "unmarked_number", fieldDefault: 1, ctor: Float64Array },
+    { label: "unmarked_boolean", fieldDefault: false, ctor: Uint8Array },
+  ])("stores the column constructor of a $label default", ({ label, fieldDefault, ctor }) => {
+    const Comp = component(`WidthCtor_${label}`, { x: fieldDefault });
+
+    expect(asMutableDescriptor(Comp).__ecstatic_column_ctor).toStrictEqual([ctor]);
   });
 });
 

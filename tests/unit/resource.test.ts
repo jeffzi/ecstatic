@@ -287,13 +287,12 @@ describe("resource", () => {
 
     it("leaves the original registration intact", () => {
       const original = resource("ConflictIntact", { value: 42 });
-      const metaBefore = getResourceMeta(original);
 
       expect(() => resource("ConflictIntact", { other: 99 })).toThrow(
         "resource shape conflict: ConflictIntact",
       );
 
-      expect(getResourceMeta(original)).toStrictEqual(metaBefore);
+      expect(getResource(createWorld(), original)).toStrictEqual({ value: 42 });
     });
   });
 });
