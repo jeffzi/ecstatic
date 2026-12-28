@@ -31,6 +31,7 @@ import {
   unionMembers,
   valueSymbolAt,
 } from "../compiler.js";
+import { UNRESOLVED_MODULE } from "../facts.js";
 import { skipWrappers } from "../syntax.js";
 import { isModule, symbolName } from "./checker-fields.js";
 import type { PackageRoots } from "./roots.js";
@@ -47,7 +48,9 @@ import {
   guardSource,
   isExport,
   isFunctionWithReturn,
+  isModuleSpecifier,
   isReceiver,
+  importedName,
   moduleSpecifier,
   namesakes,
   namesUnder,
@@ -63,6 +66,9 @@ export interface Sources {
 }
 
 const NO_SOURCES: Sources = { files: [], parts: [] };
+
+/** What a module specifier that names no module depends on. */
+const UNRESOLVED: Sources = { files: [UNRESOLVED_MODULE], parts: [] };
 
 type FindSources = () => Sources | Promise<Sources>;
 
@@ -107,6 +113,13 @@ interface Reading {
   readonly resolved: CheckerSymbol | undefined;
   /** The declarations of `resolved`. */
   readonly declarations: readonly Node[];
+}
+
+/** What a module is asked to export. */
+interface Exported {
+  readonly name: string;
+  /** The symbol exported under the name; undefined when the module exports none. */
+  readonly symbol: CheckerSymbol | undefined;
 }
 
 /** The graph of each checker, which belongs to one snapshot, with the package roots it was read by. */
@@ -182,6 +195,7 @@ class SourceGraph {
   async #nameSources(name: Node): Promise<Sources> {
     const [reading, member] = await Promise.all([this.#resolve(name), this.#memberSources(name)]);
     const { symbol, resolved, declarations } = reading;
+    if (resolved === undefined && isModuleSpecifier(name)) return UNRESOLVED;
     const parts = [...this.#aliasParts(symbol), ...this.#flowParts(name, reading)];
     if (isModule(resolved) && !isReceiver(name)) parts.push(this.#exported(resolved));
     return joined([this.#declaredBy(declarations, nodeFileName(name)), member, partsOnly(parts)]);
@@ -387,7 +401,6 @@ class SourceGraph {
       aliasTarget(this.#checker, alias),
       declarationsOf(alias),
     ]);
-    if (target === undefined) return NO_SOURCES;
     if (declarations.some((declaration) => this.#isDependency(nodeFileName(declaration)))) {
       return NO_SOURCES;
     }
@@ -399,7 +412,8 @@ class SourceGraph {
         const specifier = moduleSpecifier(declaration);
         if (specifier === undefined) return NO_SOURCES;
         const { resolved } = await this.#resolve(specifier);
-        return await this.#moduleSources(resolved, target);
+        const name = target === undefined ? importedName(declaration) : symbolName(target);
+        return await this.#moduleSources(resolved, { name, symbol: target });
       }),
     );
     return joined([...steps, partsOnly(this.#aliasParts(target))]);
@@ -420,26 +434,30 @@ class SourceGraph {
     const { resolved: module } = await this.#resolve(receiver);
     if (!isModule(module)) return NO_SOURCES;
     const member = await moduleExport(this.#checker, module, name.text);
-    if (member === undefined) return NO_SOURCES;
-    return joined([await this.#moduleSources(module, member), partsOnly(this.#aliasParts(member))]);
+    return joined([
+      await this.#moduleSources(module, { name: name.text, symbol: member }),
+      partsOnly(this.#aliasParts(member)),
+    ]);
   }
 
   /**
    * The file of a module and those of the modules its `export *` declarations bring a symbol in from.
-   * The files of an ecstatic runtime are left out, and a dependency's are not followed.
+   * For a symbol the module does not export, every file an edit can add the export to. The files of
+   * an ecstatic runtime are left out, and a dependency's are not followed.
    *
-   * @param module - The module; undefined when its specifier resolves to none.
-   * @param target - The symbol the module exports, or the module itself.
+   * @param module - The module; undefined when its specifier names none.
+   * @param target - What the module exports, or the module itself.
    * @param entered - The modules already entered for `target`, which a cycle of `export *` stops at.
    * @returns The files.
    * @throws When a declaring file is no longer available, or the compiler process has exited.
    */
   async #moduleSources(
     module: CheckerSymbol | undefined,
-    target: CheckerSymbol,
+    target: Exported,
     entered = new Set<CheckerSymbol>(),
   ): Promise<Sources> {
-    if (module === undefined || entered.has(module)) return NO_SOURCES;
+    if (module === undefined) return UNRESOLVED;
+    if (entered.has(module)) return NO_SOURCES;
     entered.add(module);
     const found = (await declarationsOf(module)).map(async (declaration) => {
       const file = nodeFileName(declaration);
@@ -448,10 +466,10 @@ class SourceGraph {
       if (this.#isDependency(file)) return own;
       const sources = starSpecifiers(declaration).map(async (specifier) => {
         const { resolved: source } = await this.#resolve(specifier);
-        if (source === undefined) return NO_SOURCES;
+        if (source === undefined) return UNRESOLVED;
         // An export the module declares itself takes precedence over one of the same name here.
-        const exported = await moduleExport(this.#checker, source, symbolName(target));
-        return exported === target
+        const exported = await moduleExport(this.#checker, source, target.name);
+        return exported === target.symbol
           ? await this.#moduleSources(source, target, entered)
           : NO_SOURCES;
       });
@@ -480,17 +498,14 @@ class SourceGraph {
         const sources = await Promise.all(
           starSpecifiers(declaration).map(async (specifier) => this.#resolve(specifier)),
         );
-        const modules = sources.flatMap(({ resolved }) =>
-          resolved === undefined ? [] : [resolved],
+        const starred = sources.map(({ resolved }) =>
+          resolved === undefined ? UNRESOLVED : partsOnly([this.#exported(resolved)]),
         );
         const statements = declaration.statements.filter(isExport);
-        return {
-          files: [file],
-          parts: [
-            ...modules.map((source) => this.#exported(source)),
-            ...statements.map((statement) => this.read(statement)),
-          ],
-        };
+        return joined([
+          { files: [file], parts: statements.map((statement) => this.read(statement)) },
+          ...starred,
+        ]);
       });
       return joined(await Promise.all(found));
     });

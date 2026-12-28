@@ -4,10 +4,12 @@
  */
 
 import type { Expression, Node } from "typescript/ast";
+import { isIdentifier, isPropertyAccessExpression } from "typescript/ast/is";
 
-import { type Checker, type Type, typeAtLocation } from "../compiler.js";
-import type { InlineCallback } from "../syntax.js";
-import type { PackageRoots } from "./roots.js";
+import { type Checker, resolveSymbol, type Type, typeAtLocation } from "../compiler.js";
+import { type InlineCallback, skipWrappers } from "../syntax.js";
+import { isModule } from "./checker-fields.js";
+import { calleeName, type PackageRoots } from "./roots.js";
 import { type Part, sourceGraph, type Sources } from "./source-graph.js";
 
 /**
@@ -85,6 +87,30 @@ export async function calleeFiles(
   const parts = [sourceGraph(checker, roots).read(callee)];
   await follow(walk, { files: [], parts }, { appOnly: true });
   return [...files];
+}
+
+/**
+ * The app files an edit of which can make a callee name an ecstatic op, for a callee that names
+ * nothing yet: an import, or a member of a namespace import, that no module exports.
+ *
+ * @param checker - Checker of the program holding `callee`.
+ * @param callee - The callee of a call that is no call into an ecstatic runtime.
+ * @param roots - The package roots, which locate the ecstatic runtime.
+ * @returns The files; none when the callee names something, or is read off no import.
+ * @throws When a declaring file is no longer available, or the compiler process has exited.
+ */
+export async function unnamedCalleeFiles(
+  checker: Checker,
+  callee: Expression,
+  roots: PackageRoots,
+): Promise<string[]> {
+  const name = calleeName(callee);
+  if (name === undefined || (await resolveSymbol(checker, name)) !== undefined) return [];
+  const imported = isPropertyAccessExpression(callee) ? skipWrappers(callee.expression) : callee;
+  if (!isIdentifier(imported)) return [];
+  const resolved = await resolveSymbol(checker, imported);
+  if (resolved !== undefined && !isModule(resolved)) return [];
+  return await calleeFiles(checker, callee, roots);
 }
 
 /** A walk of what one read, or several that share it, depends on. */

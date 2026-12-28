@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { getTouchingPropertyName, type Node, type SourceFile } from "typescript/ast";
+import { RetainedSourceFile, Snapshot } from "typescript/async";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { symbolName } from "../../../src/plugin/optimizer/analysis/checker-fields.js";
@@ -44,8 +45,8 @@ const PROJECT = {
   "app/served.ts": "export const served = { x: 1 };\n",
   "app/first.ts": "export const first = { x: 1 };\n",
   "app/second.ts": "export const second = { x: 1 };\n",
+  "app/held.ts": "export const held = { x: 0 };\n",
   "app/disk.ts": "export const disk = { x: 1 };\n",
-  "app/removed.ts": "export const removed = { x: 1 };\n",
   "app/emitted.ts": "export const answer: number = 1;\n",
   "node_modules/ecstatic/package.json":
     '{"name": "ecstatic", "type": "module", "types": "dist/index.d.ts"}',
@@ -106,6 +107,38 @@ function collectUnhandledRejections(): unknown[] {
     process.off("unhandledRejection", record);
   });
   return reasons;
+}
+
+/**
+ * Records the snapshot of every update until the current test finishes.
+ *
+ * @returns Reads whether the compiler API has disposed each snapshot so far, in update order.
+ */
+function recordDisposals(): () => boolean[] {
+  const update = vi.spyOn(Snapshot.prototype, "update");
+  onTestFinished(() => {
+    update.mockRestore();
+  });
+  return () =>
+    update.mock.settledResults.flatMap((result) =>
+      result.type === "fulfilled" ? [result.value.isDisposed()] : [],
+    );
+}
+
+/**
+ * Records every parse released until the current test finishes.
+ *
+ * @returns Reads the text of each parse released so far, in order.
+ */
+function recordReleasedParses(): () => string[] {
+  const dispose = vi.spyOn(RetainedSourceFile.prototype, "dispose");
+  onTestFinished(() => {
+    dispose.mockRestore();
+  });
+  return () =>
+    dispose.mock.contexts.flatMap((context) =>
+      context instanceof RetainedSourceFile ? [context.sourceFile.text] : [],
+    );
 }
 
 interface OwnSession {
@@ -199,24 +232,54 @@ describe("Session.update", () => {
   });
 
   it("gives concurrent updates each their own text and every earlier update", async () => {
-    const [firstView, secondView] = await Promise.all([
-      session.update({ [file("app/first.ts")]: "export const first = { x: 1, y: 2 };\n" }),
-      session.update({ [file("app/second.ts")]: "export const second = { x: 1, y: 2 };\n" }),
+    const bothTypes = (view: ProjectView) =>
+      view.use(async () => ({
+        first: await propertyNames(view, "app/first.ts", "first"),
+        second: await propertyNames(view, "app/second.ts", "second"),
+      }));
+
+    const [first, second] = await Promise.all([
+      session
+        .update({ [file("app/first.ts")]: "export const first = { x: 1, y: 2 };\n" })
+        .then(bothTypes),
+      session
+        .update({ [file("app/second.ts")]: "export const second = { x: 1, y: 2 };\n" })
+        .then(bothTypes),
     ]);
 
-    expect(await propertyNames(firstView, "app/first.ts", "first")).toStrictEqual(["x", "y"]);
-    expect(await propertyNames(firstView, "app/second.ts", "second")).toStrictEqual(["x"]);
-    expect(await propertyNames(secondView, "app/first.ts", "first")).toStrictEqual(["x", "y"]);
-    expect(await propertyNames(secondView, "app/second.ts", "second")).toStrictEqual(["x", "y"]);
+    expect(first).toStrictEqual({ first: ["x", "y"], second: ["x"] });
+    expect(second).toStrictEqual({ first: ["x", "y"], second: ["x", "y"] });
   });
 
-  it("treats a file it removes as missing, even one it served", async () => {
-    const removed = file("app/removed.ts");
-    await session.update({ [removed]: "export const removed = { y: 2 };\n" });
+  it("releases every superseded snapshot that no use holds", async () => {
+    const disposals = recordDisposals();
 
-    const view = await session.update({}, [removed]);
+    await session.update();
+    await session.update();
+    await session.update();
 
-    await expect(view.sourceFile(removed)).rejects.toThrow(removed);
+    expect(disposals()).toStrictEqual([true, true, false]);
+  });
+});
+
+describe("Session.withText", () => {
+  it.each([
+    { outcome: "resolves", status: "fulfilled", task: () => Promise.resolve() },
+    {
+      outcome: "rejects",
+      status: "rejected",
+      task: () => Promise.reject(new Error("banana split")),
+    },
+  ])("releases the snapshot of the text once its task $outcome", async ({ status, task }) => {
+    const disposals = recordDisposals();
+    const text = "export const served = { w: 4 };\n";
+
+    const [compile] = await Promise.allSettled([
+      session.withText(file("app/served.ts"), text, task),
+    ]);
+
+    expect(compile.status).toBe(status);
+    expect(disposals()).toStrictEqual([true]);
   });
 });
 
@@ -250,6 +313,155 @@ describe("Session.parse", () => {
 
     await expect(parsing).rejects.toThrow(unreadable);
   });
+
+  it("releases the parse an edit replaces once the use running at the time ends", async () => {
+    const edited = file("app/parsed.ts");
+    const before = "export const parsed = 1;\n";
+    const after = "export const parsed = 2;\n";
+    writeFileSync(edited, before);
+    const released = recordReleasedParses();
+    const view = await session.update();
+
+    const [latest, releasedDuring] = await view.use(async () => {
+      await session.parse(edited);
+      writeFileSync(edited, after);
+      const { text } = await session.parse(edited);
+      return [text, released()] as const;
+    });
+
+    expect(latest).toBe(after);
+    expect(releasedDuring).toStrictEqual([]);
+    await vi.waitFor(() => {
+      expect(released()).toStrictEqual([before]);
+    });
+  });
+
+  it.each([
+    { name: "the use replacing it", first: 0, last: 1 },
+    { name: "a use overlapping it", first: 1, last: 0 },
+  ] as const)(
+    "keeps a parse replaced as a use starts until the last use ends, when $name ends first",
+    async ({ first, last }) => {
+      const edited = file(`app/replaced${first}.ts`);
+      const before = "export const parsed = 1;\n";
+      writeFileSync(edited, before);
+      const released = recordReleasedParses();
+      const view = await session.update();
+      await session.parse(edited);
+      writeFileSync(edited, "export const parsed = 2;\n");
+      const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+      const overlapping = view.use(async () => {
+        await gates[1].promise;
+      });
+      const replacing = view.use(async () => {
+        await session.parse(edited);
+        await gates[0].promise;
+      });
+      const uses = [replacing, overlapping] as const;
+
+      gates[first].resolve();
+      await uses[first];
+      await session.update();
+      const releasedBetween = released();
+      gates[last].resolve();
+      await uses[last];
+
+      expect(releasedBetween).toStrictEqual([]);
+      await vi.waitFor(() => {
+        expect(released()).toStrictEqual([before]);
+      });
+    },
+  );
+});
+
+describe("ProjectView.use", () => {
+  it("keeps a superseded view answering from its own text while the task runs", async () => {
+    const view = await session.update({
+      [file("app/held.ts")]: "export const held = { x: 1 };\n",
+    });
+
+    const names = await view.use(async () => {
+      await session.update({ [file("app/held.ts")]: "export const held = { y: 2 };\n" });
+      await session.update();
+      return propertyNames(view, "app/held.ts", "held");
+    });
+
+    expect(names).toStrictEqual(["x"]);
+  });
+
+  it("releases a superseded snapshot only once the last overlapping use ends", async () => {
+    const disposals = recordDisposals();
+    const view = await session.update();
+    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+    const uses = gates.map(({ promise }) => view.use(() => promise));
+    await session.update();
+
+    gates[0].resolve();
+    await uses[0];
+    const afterFirst = disposals();
+    gates[1].resolve();
+    await uses[1];
+
+    expect(afterFirst).toStrictEqual([false, false]);
+    expect(disposals()).toStrictEqual([true, false]);
+  });
+
+  it("releases a superseded snapshot when the task rejects, and rejects with its error", async () => {
+    const disposals = recordDisposals();
+    const view = await session.update();
+    const failure = new Error("banana split");
+
+    const using = view.use(async () => {
+      await session.update();
+      throw failure;
+    });
+
+    await expect(using).rejects.toBe(failure);
+    expect(disposals()).toStrictEqual([true, false]);
+  });
+
+  it.each([
+    {
+      name: "a use",
+      query: (view: ProjectView) => view.use(() => Promise.resolve()),
+    },
+    {
+      name: "a source file query",
+      query: (view: ProjectView) => view.sourceFile(file("app/loaded.ts")),
+    },
+    {
+      name: "a checker query",
+      query: async (view: ProjectView, name: Node) => view.checker.getSymbolAtLocation(name),
+    },
+  ])("rejects $name of a released view naming the later update", async ({ query }) => {
+    const view = await session.update();
+    const name = declaredName(await view.sourceFile(file("app/loaded.ts")), "loaded");
+    await session.update();
+
+    const querying = query(view, name);
+
+    await expect(querying).rejects.toThrow(/later update/u);
+  });
+
+  it(
+    "settles cleanly when the session closes while the task holds a superseded view",
+    async () => {
+      const { session: own } = await openOwnSession();
+      const unhandled = collectUnhandledRejections();
+      const view = await own.update();
+
+      const using = view.use(async () => {
+        await own.update();
+        await own.close();
+        return "done";
+      });
+
+      await expect(using).resolves.toBe("done");
+      await delay(UNHANDLED_REJECTION_WINDOW_MS);
+      expect(unhandled).toStrictEqual([]);
+    },
+    SPAWN_TIMEOUT_MS,
+  );
 });
 
 describe("ProjectView.emit", () => {

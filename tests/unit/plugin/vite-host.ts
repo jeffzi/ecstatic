@@ -1,5 +1,15 @@
-/** Drives a Vite plugin's build hooks by hand, as a Vite build calls them. */
-import { normalizePath, resolveConfig, type Plugin } from "vite";
+/**
+ * Drives a Vite plugin's build hooks by hand, as a Vite build calls them, or in a real dev server.
+ */
+import {
+  createServer,
+  normalizePath,
+  resolveConfig,
+  type Plugin,
+  type PluginOption,
+  type ServerOptions,
+  type ViteDevServer,
+} from "vite";
 
 import { projectPath } from "../optimizer/project.js";
 
@@ -103,4 +113,28 @@ export async function transformCollecting(
   const seen = host.logs.length;
   const result = await host.transform(code, id);
   return { result, logs: host.logs.slice(seen) };
+}
+
+/**
+ * Starts a dev server without a port over the runtime project at `root`.
+ *
+ * @param root - The Vite root, whose modules import `ecstatic/internal` from its runtime sources.
+ * @param plugins - The server's plugins.
+ * @param serverOptions - Server options over the defaults.
+ * @returns The started server.
+ */
+export async function startServer(
+  root: string,
+  plugins: PluginOption[],
+  serverOptions: ServerOptions = {},
+): Promise<ViteDevServer> {
+  return await createServer({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    appType: "custom",
+    resolve: { alias: { "ecstatic/internal": projectPath(root, "src/ecstatic/internal.ts") } },
+    server: { middlewareMode: true, ws: false, ...serverOptions },
+    plugins,
+  });
 }

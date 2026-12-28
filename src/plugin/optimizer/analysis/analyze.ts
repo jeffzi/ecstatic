@@ -16,7 +16,7 @@ import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
-import { calleeFiles } from "./consulted.js";
+import { calleeFiles, unnamedCalleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
 import { readQueryTarget } from "./query-target.js";
 import { statementContext } from "./roles.js";
@@ -30,6 +30,11 @@ export interface FileAnalysis {
    * one's `nested`.
    */
   readonly sites: readonly Site[];
+  /**
+   * The files whose edit can turn a call that names nothing yet into a site, in no order and with
+   * duplicates, listed as {@link Site.declarationFiles} lists a site's.
+   */
+  readonly unnamed: readonly string[];
   readonly table: NodeTable;
 }
 
@@ -45,7 +50,7 @@ export interface FileAnalysis {
  * @param checker - Checker of the program holding `file`.
  * @param file - The file to analyze.
  * @param roots - The package root cache, shared across the files of a run.
- * @returns The sites and the table their node IDs index.
+ * @returns The sites, the table their node IDs index, and the files that can add a site.
  * @throws When a consulted declaration's source file is no longer available.
  */
 export async function analyze(
@@ -54,13 +59,18 @@ export async function analyze(
   roots: PackageRoots,
 ): Promise<FileAnalysis> {
   const table = new NodeTable();
-  if (roots.runtimeRoot(sourceFileName(file)) !== undefined) return { sites: [], table };
+  if (roots.runtimeRoot(sourceFileName(file)) !== undefined)
+    return { sites: [], unnamed: [], table };
   const calls = callsIn(file);
   const found = new Map<Node, RecognizedCall>();
+  const unnamed: string[] = [];
   await Promise.all(
     calls.map(async (call) => {
       const site = await recognize(checker, roots, call);
-      if (site === undefined) return;
+      if (site === undefined) {
+        unnamed.push(...(await unnamedCalleeFiles(checker, call.expression, roots)));
+        return;
+      }
       found.set(call, { ...site, call, files: await calleeFiles(checker, call.expression, roots) });
     }),
   );
@@ -68,7 +78,7 @@ export async function analyze(
   collect(file, found, table, drafts);
   const scope: CallbackScope = { checker, roots, table, file };
   const prepared = await Promise.all(drafts.map(async (draft) => prepareTree(scope, draft)));
-  return { sites: prepared.map(finish), table };
+  return { sites: prepared.map(finish), unnamed, table };
 }
 
 /** A call into an ecstatic runtime, with its node. */

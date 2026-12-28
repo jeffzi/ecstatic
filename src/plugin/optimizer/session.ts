@@ -1,7 +1,10 @@
 /**
- * A project session: one compiler process with one project loaded, serving module text from the
- * caller in place of the disk's.
+ * A project session: one compiler process with one project loaded. Its state follows the disk and the
+ * text its caller serves in place of the disk's; text that belongs to one module's compile alone goes
+ * into a private snapshot, released with that compile.
  */
+
+import { readFileSync } from "node:fs";
 
 import type { Node, SourceFile } from "typescript/ast";
 
@@ -12,12 +15,16 @@ import {
   configuredProject,
   emitJavaScript,
   loadProject,
-  parseFile,
+  parseRetained,
   parseText,
   printTree,
+  type Project,
   programErrors,
   programFileNames,
   projectSourceFile,
+  projectText,
+  release,
+  type RetainedSourceFile,
   type Snapshot,
   startCompiler,
   updateSnapshot,
@@ -39,8 +46,25 @@ const DEFAULT_CLOSE_TIMEOUT_MS = 5000;
 /** Thrown by a request to a session that is closed or whose compiler process exited. */
 export class SessionEndedError extends Error {}
 
-/** The project as one update of a session left it. */
+/**
+ * The project as one update of a session left it, or as {@link Session.withText} gives it to a task.
+ *
+ * The compiler frees the view's program once a later update has replaced it, or the task it was made
+ * for has settled, and no request or {@link ProjectView.use} of the view is running; every request
+ * through the view rejects from then on. Work that makes more than one request, or keeps nodes, symbols, or types between requests,
+ * runs inside {@link ProjectView.use}, started as soon as the update resolves.
+ */
 export interface ProjectView {
+  /**
+   * Runs `task` with the view kept usable until it settles, whatever later updates do. Uses may
+   * overlap and nest.
+   *
+   * @param task - The work that queries the view.
+   * @returns What `task` resolves to.
+   * @throws When the session is closed, or a later update already replaced the view and nothing
+   *   else was using it; otherwise whatever `task` throws.
+   */
+  use<T>(task: () => Promise<T>): Promise<T>;
   /**
    * The program's type checker. A query through it rejects as the view's other requests do when the
    * session is closed or its compiler process exited.
@@ -93,28 +117,48 @@ export interface Session {
   /** Absolute path of the project's tsconfig. */
   readonly tsconfig: string;
   /**
-   * Serves `files` in place of the disk's text, and treats `removed` as missing, on top of every
-   * earlier update. Concurrent updates apply in call order.
+   * Serves `files` in place of the disk's text, on top of every earlier update. Concurrent updates
+   * apply in call order.
    *
    * @param files - Text to serve, keyed by absolute file name.
-   * @param removed - Absolute names of files to treat as missing from here on, served or not,
-   *   until a later update serves them again.
    * @returns The project with this update and every earlier one applied.
    * @throws When the session is closed or its compiler process exited.
    */
-  update(
-    files?: Readonly<Record<string, string>>,
-    removed?: readonly string[],
-  ): Promise<ProjectView>;
+  update(files?: Readonly<Record<string, string>>): Promise<ProjectView>;
   /**
-   * Records files changed on disk, re-read at the next {@link Session.update}. A file the session
-   * serves keeps its served text.
+   * Runs `task` on the session's state with the text of one file replaced. The replacement is
+   * private to the task: no later update, and no other task, builds on it.
+   *
+   * @param file - Absolute name of the file.
+   * @param text - The file's text for the task.
+   * @param task - The work, given the project with every reported change and the text applied. The
+   *   view is held until the task settles.
+   * @returns What `task` resolves to.
+   * @throws When the session is closed or its compiler process exited; otherwise whatever `task`
+   *   throws.
+   */
+  withText<T>(file: string, text: string, task: (view: ProjectView) => Promise<T>): Promise<T>;
+  /**
+   * Reads a file from the disk again when the session holds other text of it than `text`, in case
+   * the file changed with no {@link Session.notifyChanged} naming it.
+   *
+   * @param file - Absolute name of the file.
+   * @param text - Text of the file from elsewhere, compared only to skip the read.
+   * @returns Whether the read gave the session other text of the file than it held, once every
+   *   reported change was applied.
+   * @throws When the session is closed or its compiler process exited.
+   */
+  refresh(file: string, text: string): Promise<boolean>;
+  /**
+   * Records files changed on disk, re-read before the session next answers from its state. A file
+   * the session serves keeps its served text, and one that cannot be read counts as missing.
    *
    * @param files - Absolute names of the files changed on disk.
    */
   notifyChanged(files: readonly string[]): void;
   /**
-   * Parses a file outside the project's program.
+   * Parses a file outside the project's program. The parse is kept, and answers every later call
+   * until the file's text on disk changes.
    *
    * @param file - Absolute file name.
    * @returns The parsed source file.
@@ -180,10 +224,111 @@ export async function openSession(
   }
 }
 
+/**
+ * Releases `held` in the compiler process without waiting for the answer.
+ *
+ * @param held - The snapshot or parse nothing uses any more, or the request for it.
+ */
+function startRelease(held: Snapshot | Promise<RetainedSourceFile>): void {
+  // The release fails only when the process ended, which freed everything it held.
+  void Promise.resolve(held)
+    .then(release)
+    .catch(() => {});
+}
+
+/** One snapshot, released once its maker drops it and its last use ends. */
+class CountedSnapshot {
+  readonly snapshot: Snapshot;
+  /** The running uses, plus the maker's own hold until it drops it. */
+  #holds = 1;
+
+  constructor(snapshot: Snapshot) {
+    this.snapshot = snapshot;
+  }
+
+  /**
+   * Holds the snapshot while `task` runs.
+   *
+   * @param task - The work that needs the snapshot.
+   * @returns What `task` resolves to.
+   * @throws When the snapshot is already released; otherwise whatever `task` throws.
+   */
+  async use<T>(task: () => Promise<T>): Promise<T> {
+    if (this.#holds === 0) {
+      throw new Error(
+        "a later update replaced this project view, or the task it was made for ended, and no use was holding it",
+      );
+    }
+    this.#holds++;
+    try {
+      return await task();
+    } finally {
+      this.drop();
+    }
+  }
+
+  /** Drops one hold; the last one dropped releases the snapshot. */
+  drop(): void {
+    this.#holds--;
+    if (this.#holds === 0) startRelease(this.snapshot);
+  }
+}
+
+/** Sends one compiler request that needs a view's snapshot. */
+type Ask = <T>(request: () => Promise<T>) => Promise<T>;
+
+/**
+ * `checker` with every method call sent through `ask`.
+ *
+ * @param checker - The checker of one snapshot.
+ * @param ask - Sends each call.
+ * @returns The guarded checker.
+ */
+function guarded(checker: Checker, ask: Ask): Checker {
+  return new Proxy(checker, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key);
+      if (typeof member !== "function") return member;
+      // Every checker method answers with a promise, so a refusal is one too.
+      return async (...args: unknown[]): Promise<unknown> =>
+        await ask(async () => {
+          const result: unknown = await Reflect.apply(member, target, args);
+          return result;
+        });
+    },
+  });
+}
+
+/**
+ * Reads a file to parse. It blocks, so that `parse` keeps the new parse before it first yields, and
+ * concurrent calls for an unchanged file share it.
+ *
+ * @param file - Absolute file name.
+ * @returns The file's text.
+ * @throws When the file cannot be read, naming it.
+ */
+function readSource(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    throw new Error(`cannot parse ${file}: ${String(error)}`, { cause: error });
+  }
+}
+
+/** The kept parse of a file outside the program. */
+interface KeptParse {
+  readonly text: string;
+  readonly retained: Promise<RetainedSourceFile>;
+}
+
 class ProjectSession implements Session {
   readonly tsconfig: string;
   /** The latest update; each update builds on the one before it. */
-  #latest: Promise<Snapshot>;
+  #latest: Promise<CountedSnapshot>;
+  /** The latest parse of each file {@link Session.parse} read, keyed by the name it was given. */
+  readonly #parses = new Map<string, KeptParse>();
+  /** The ends of the running {@link ProjectView.use} calls. */
+  readonly #uses = new Set<Promise<void>>();
   readonly #changed: string[] = [];
   #closing: Promise<void> | undefined;
   readonly #compiler: Compiler;
@@ -192,23 +337,43 @@ class ProjectSession implements Session {
   constructor(tsconfig: string, compiler: Compiler, snapshot: Snapshot, closeTimeoutMs: number) {
     this.tsconfig = tsconfig;
     this.#compiler = compiler;
-    this.#latest = Promise.resolve(snapshot);
+    this.#latest = Promise.resolve(new CountedSnapshot(snapshot));
     this.#closeTimeoutMs = closeTimeoutMs;
   }
 
-  async update(
-    files: Readonly<Record<string, string>> = {},
-    removed: readonly string[] = [],
-  ): Promise<ProjectView> {
+  async update(files: Readonly<Record<string, string>> = {}): Promise<ProjectView> {
+    return await this.#query(async () => this.#view(await this.#advance(files)));
+  }
+
+  async withText<T>(
+    file: string,
+    text: string,
+    task: (view: ProjectView) => Promise<T>,
+  ): Promise<T> {
     return await this.#query(async () => {
-      const changed = this.#changed.splice(0);
-      // A failed update stays the latest, so every later update reports the same failure rather
-      // than building on a snapshot that missed these changes.
-      const updated = this.#latest.then(
-        async (snapshot) => await updateSnapshot(snapshot, files, changed, removed),
-      );
-      this.#latest = updated;
-      return this.#view(await updated);
+      const base = await this.#current();
+      return await base.use(async () => {
+        const held = await projectText(this.#project(base), file);
+        const replaced =
+          held === text ? base.snapshot : await updateSnapshot(base.snapshot, { [file]: text }, []);
+        // The compiler may answer with the snapshot it was given, which is not private.
+        if (replaced === base.snapshot) return await task(this.#view(base));
+        const own = new CountedSnapshot(replaced);
+        try {
+          return await task(this.#view(own));
+        } finally {
+          own.drop();
+        }
+      });
+    });
+  }
+
+  async refresh(file: string, text: string): Promise<boolean> {
+    return await this.#query(async () => {
+      const before = await this.#heldText(file);
+      if (before === text) return false;
+      this.notifyChanged([file]);
+      return (await this.#heldText(file)) !== before;
     });
   }
 
@@ -217,7 +382,15 @@ class ProjectSession implements Session {
   }
 
   async parse(file: string): Promise<SourceFile> {
-    return await this.#query(async () => await parseFile(this.#compiler.api, file));
+    return await this.#query(async () => {
+      const text = readSource(file);
+      const kept = this.#parses.get(file);
+      if (kept?.text === text) return (await kept.retained).sourceFile;
+      const retained = parseRetained(this.#compiler.api, file, text);
+      this.#parses.set(file, { text, retained });
+      if (kept !== undefined) void this.#releaseAfterUses(kept.retained);
+      return (await retained).sourceFile;
+    });
   }
 
   async parseText(fileName: string, text: string): Promise<SourceFile> {
@@ -232,43 +405,90 @@ class ProjectSession implements Session {
     await (this.#closing ??= closeCompiler(this.#compiler, this.#closeTimeoutMs));
   }
 
-  #view(snapshot: Snapshot): ProjectView {
-    const project = configuredProject(snapshot, this.tsconfig);
+  /**
+   * Releases a replaced parse once every use running now has ended, since any of them may still
+   * print nodes copied from it.
+   *
+   * @param retained - The replaced parse.
+   */
+  async #releaseAfterUses(retained: Promise<RetainedSourceFile>): Promise<void> {
+    await Promise.all(this.#uses);
+    startRelease(retained);
+  }
+
+  /**
+   * Moves the session's state forward.
+   *
+   * @param files - Text to serve from here on, keyed by absolute file name.
+   * @returns The state with `files`, every reported change and every earlier update applied.
+   * @throws When the compiler process exited.
+   */
+  async #advance(files: Readonly<Record<string, string>>): Promise<CountedSnapshot> {
+    const changed = this.#changed.splice(0);
+    // A failed update stays the latest, so every later update reports the same failure rather
+    // than building on a snapshot that missed these changes.
+    this.#latest = this.#latest.then(async (base) => {
+      const snapshot = await updateSnapshot(base.snapshot, files, changed);
+      // The compiler may answer with the snapshot it was given, which is then still the latest.
+      if (snapshot === base.snapshot) return base;
+      base.drop();
+      return new CountedSnapshot(snapshot);
+    });
+    return await this.#latest;
+  }
+
+  /**
+   * The session's state with every reported change applied.
+   *
+   * @returns The latest snapshot, to use before the caller awaits anything else.
+   * @throws When the compiler process exited.
+   */
+  async #current(): Promise<CountedSnapshot> {
+    return await (this.#changed.length === 0 ? this.#latest : this.#advance({}));
+  }
+
+  /**
+   * The text the session's state holds for a file, with every reported change applied.
+   *
+   * @param file - Absolute file name.
+   * @returns The text, or undefined when the file is not part of the program.
+   * @throws When the compiler process exited.
+   */
+  async #heldText(file: string): Promise<string | undefined> {
+    const current = await this.#current();
+    return await current.use(async () => await projectText(this.#project(current), file));
+  }
+
+  #project(counted: CountedSnapshot): Project {
+    return configuredProject(counted.snapshot, this.tsconfig);
+  }
+
+  #view(counted: CountedSnapshot): ProjectView {
+    const project = this.#project(counted);
+    const ask: Ask = async (request) => await this.#query(async () => await counted.use(request));
     return {
-      checker: this.#guarded(project.checker),
-      sourceFile: async (file) =>
-        await this.#query(async () => await projectSourceFile(project, file)),
-      emit: async (file) => await this.#query(async () => await emitJavaScript(project, file)),
-      sourceFileNames: async () => await this.#query(async () => await programFileNames(project)),
-      errors: async () => await this.#query(async () => await programErrors(project)),
+      use: async (task) => {
+        this.#assertOpen();
+        const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+        // The task may replace a parse before its first await, so its use counts before it starts.
+        this.#uses.add(ended);
+        try {
+          return await counted.use(task);
+        } finally {
+          this.#uses.delete(ended);
+          end();
+        }
+      },
+      checker: guarded(project.checker, ask),
+      sourceFile: async (file) => await ask(async () => await projectSourceFile(project, file)),
+      emit: async (file) => await ask(async () => await emitJavaScript(project, file)),
+      sourceFileNames: async () => await ask(async () => await programFileNames(project)),
+      errors: async () => await ask(async () => await programErrors(project)),
       endedError: (error) =>
         error instanceof SessionEndedError
           ? error
           : (this.#closedError() ?? this.#exitedError(error)),
     };
-  }
-
-  /**
-   * `checker` with every method call refused once this session is closed, and every rejection
-   * named after this session once its compiler process exited.
-   *
-   * @param checker - The checker of one of this session's snapshots.
-   * @returns The guarded checker.
-   */
-  #guarded(checker: Checker): Checker {
-    return new Proxy(checker, {
-      get: (target, key) => {
-        const member: unknown = Reflect.get(target, key);
-        if (typeof member !== "function") return member;
-        return (...args: unknown[]): unknown => {
-          // Every checker method answers with a promise, so a closed session's refusal is one too.
-          const closed = this.#closedError();
-          if (closed !== undefined) return Promise.reject(closed);
-          const result: unknown = Reflect.apply(member, target, args);
-          return result instanceof Promise ? this.#named(result) : result;
-        };
-      },
-    });
   }
 
   /**
@@ -302,6 +522,7 @@ class ProjectSession implements Session {
     try {
       return await pending;
     } catch (error) {
+      if (error instanceof SessionEndedError) throw error;
       throw this.#exitedError(error) ?? error;
     }
   }

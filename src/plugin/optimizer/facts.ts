@@ -159,7 +159,8 @@ export interface Site {
   readonly shapes: readonly ArchShape[];
   /**
    * The files whose edit can change how the site is rewritten, sorted and without duplicates: those
-   * declaring what analysis consulted, and the modules re-exporting it. The build reports them as
+   * declaring what analysis consulted, and the modules re-exporting it, with
+   * {@link UNRESOLVED_MODULE} when an import on the way names no module. The build reports them as
    * dependencies. Add to it with {@link addDeclarationFile}.
    */
   readonly declarationFiles: string[];
@@ -250,6 +251,12 @@ export interface QueryTarget {
    */
   readonly components: readonly QueryComponent[] | undefined;
 }
+
+/**
+ * Stands among declaration files for each module specifier that names no module: its file is
+ * missing, or holds no import or export yet. The compiler does not tell which file it looked for.
+ */
+export const UNRESOLVED_MODULE = "";
 
 /**
  * Adds a declaration file to a site, keeping its list sorted and free of duplicates.

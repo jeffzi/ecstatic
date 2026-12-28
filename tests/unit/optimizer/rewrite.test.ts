@@ -38,10 +38,12 @@ import {
   STATUES_CALL,
 } from "./main-project.js";
 import { ROW_LOOP } from "./printed.js";
+import { processesStartedSince, runningProcesses } from "./processes.js";
 import {
   caseFile,
   caseFiles,
   closeProject,
+  killCompiler,
   openProject,
   projectPath,
   runtimeCopy,
@@ -364,6 +366,57 @@ const NESTED_FILE = "app/nested.ts";
 const BAILING_FILE = "app/bailing.ts";
 const QUERY_FILE = "app/query.ts";
 
+/** Names a file that the project lacks. */
+const ABSENT_STAR_FILE = "app/absent-star.ts";
+const ABSENT_NAMED_FILE = "app/absent-named.ts";
+
+/** Re-exports the main file. */
+const LOOPING_FILE = "app/looping.ts";
+
+/** Texts of a module that name a file the project lacks where a later edit can change its rewrite. */
+const ABSENT_CASES = [
+  { name: "imports each", source: 'import { each } from "./absent.js";\neach();\n' },
+  {
+    name: "imports each through a star re-export",
+    source: 'import { each } from "./absent-star.js";\neach();\n',
+  },
+  {
+    name: "imports each through a named re-export",
+    source: 'import { each } from "./absent-named.js";\neach();\n',
+  },
+  {
+    name: "calls each on a namespace import",
+    source: 'import * as ecs from "./absent.js";\necs.each();\n',
+  },
+  {
+    name: "calls each on a namespace import of a star re-export",
+    source: 'import * as ecs from "./absent-star.js";\necs.each();\n',
+  },
+  {
+    name: "imports the archetype of a storage",
+    source: `import { each, type Storage } from "../src/ecstatic/index.js";
+import type { Flag } from "./absent.js";
+declare const flags: Storage<typeof Flag>;
+each(flags, () => {});
+`,
+  },
+  {
+    name: "reads the archetype of a storage off an import type",
+    source: `import { each, type Storage } from "../src/ecstatic/index.js";
+declare const flags: Storage<typeof import("./absent.js").Flag>;
+each(flags, () => {});
+`,
+  },
+  {
+    name: "destructures the archetype of a storage from an import of a star re-export",
+    source: `import { each, type Storage } from "../src/ecstatic/index.js";
+const { Flag } = await import("./absent-star.js");
+declare const flags: Storage<typeof Flag>;
+each(flags, () => {});
+`,
+  },
+] as const;
+
 /** What the throwing seams throw. */
 const THROWN = "banana split";
 
@@ -381,6 +434,9 @@ function projectFiles(): Record<string, string> {
     [BROKEN_FILE]: BROKEN_SOURCE,
     [NESTED_FILE]: NESTED_SOURCE,
     [BAILING_FILE]: BAILING_SOURCE,
+    [ABSENT_STAR_FILE]: 'export * from "./absent.js";\n',
+    [LOOPING_FILE]: 'export * from "./main.js";\n',
+    [ABSENT_NAMED_FILE]: 'export { each } from "./absent.js";\n',
     [QUERY_FILE]: QUERY_PRELUDE + QUERY_CALL,
     ...caseFiles(
       HOLDER_STEM,
@@ -408,6 +464,12 @@ function path(rel: string): string {
 /** Rewrites the project file at `rel` with a rewriter over `seams`. */
 function rewriteFile(rel: string, seams?: RewriteSeams): Promise<RewrittenModule> {
   return createRewriter(session, seams).rewrite(view, path(rel));
+}
+
+/** Rewrites the main file of the project as if it held `text`. */
+function rewriteText(text: string): Promise<RewrittenModule> {
+  const file = path(MAIN_FILE);
+  return session.withText(file, text, (held) => createRewriter(session).rewrite(held, file));
 }
 
 /** The text of the output of `rewritten`, empty when the module is left unchanged. */
@@ -706,6 +768,53 @@ describe("createRewriter", () => {
       ]);
     });
 
+    it.each(ABSENT_CASES)(
+      "reports its consulted files incomplete when the module $name from a missing file",
+      async ({ source }) => {
+        const rewritten = await rewriteText(source);
+
+        expect(rewritten.incomplete).toBe(true);
+        expect(rewritten.consulted).not.toContain("");
+      },
+    );
+
+    it("lists the module that lacks the op a call imports from it", async () => {
+      const source = 'import { each } from "./components.js";\neach();\n';
+
+      const rewritten = await rewriteText(source);
+
+      expect(rewritten.consulted).toStrictEqual([path(COMPONENTS_FILE)]);
+    });
+
+    it("leaves its own file out of those that lack the op a call imports", async () => {
+      const source = 'import { each } from "./looping.js";\nexport {};\neach();\n';
+
+      const rewritten = await rewriteText(source);
+
+      expect(rewritten.consulted).toStrictEqual([path(LOOPING_FILE)]);
+    });
+
+    it.each([
+      {
+        name: "a member an imported object lacks",
+        source: 'import { Position } from "./components.js";\nPosition.each();\n',
+      },
+      {
+        name: "a member a namespace import has",
+        source: 'import * as parts from "./components.js";\nparts.Position();\n',
+      },
+    ])("lists no file for a call of $name", async ({ source }) => {
+      const rewritten = await rewriteText(source);
+
+      expect(rewritten.consulted).toStrictEqual([]);
+    });
+
+    it("reports its consulted files complete when every import names a file", async () => {
+      const rewritten = await rewriteFile(MAIN_FILE);
+
+      expect(rewritten.incomplete).toBe(false);
+    });
+
     describe("when analyzing the file throws", () => {
       const seams: RewriteSeams = {
         analyze: async (checker, source, roots) => {
@@ -726,6 +835,7 @@ describe("createRewriter", () => {
             detail: THROWN,
           },
           consulted: [],
+          incomplete: true,
         });
       });
     });
@@ -747,6 +857,85 @@ describe("createRewriter", () => {
         await expect(rewriting).rejects.toBeInstanceOf(SessionEndedError);
         await expect(rewriting).rejects.toThrow(/closed/u);
         await expect(rewriting).rejects.toThrow(own.session.tsconfig);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rejects naming the session when its compiler process dies as the debug module loads",
+      async () => {
+        const before = await runningProcesses();
+        const own = await openProject(mainProject());
+        onTestFinished(() => own.session.close());
+        const [pid] = await processesStartedSince(before);
+        if (pid === undefined) throw new Error("the session started no compiler process");
+        const rewriter = createRewriter(own.session, {
+          analyze: async (checker, source, roots) => {
+            const analysis = await analyze(checker, source, roots);
+            await killCompiler(own.session, pid);
+            return analysis;
+          },
+        });
+
+        const rewriting = rewriter.rewrite(own.view, projectPath(own.root, MAIN_FILE));
+
+        await expect(rewriting).rejects.toBeInstanceOf(SessionEndedError);
+        await expect(rewriting).rejects.toThrow(/exited/u);
+        await expect(rewriting).rejects.toThrow(own.session.tsconfig);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rewrites from a view that later updates supersede meanwhile, then releases it",
+      async () => {
+        const own = await openProject(mainProject());
+        onTestFinished(() => own.session.close());
+        const main = projectPath(own.root, MAIN_FILE);
+        const rewriter = createRewriter(own.session, {
+          analyze: async (checker, source, roots) => {
+            await own.session.update({ [main]: "export {};\n" });
+            await own.session.update();
+            return analyze(checker, source, roots);
+          },
+        });
+
+        const rewritten = await rewriter.rewrite(own.view, main);
+
+        expect(occurrences(outputText(rewritten), ROW_LOOP)).toBe(2);
+        await expect(own.view.sourceFile(main)).rejects.toThrow(/later update/u);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "copies DEBUG from the runtime of each project's own root",
+      async () => {
+        const settings = ["71 > 13", "13 > 71"];
+        const projects = await Promise.all(
+          settings.map((setting) =>
+            openProject(
+              mainProject({ [DEBUG_FILE]: `export const DEBUG: boolean = ${setting};\n` }),
+            ),
+          ),
+        );
+        onTestFinished(async () => {
+          await Promise.all(projects.map((project) => project.session.close()));
+        });
+
+        const rewritten = await Promise.all(
+          projects.map((project) =>
+            createRewriter(project.session).rewrite(
+              project.view,
+              projectPath(project.root, MAIN_FILE),
+            ),
+          ),
+        );
+
+        expect(rewritten.map((module) => keptCalls(outputText(module), settings))).toStrictEqual([
+          ["71 > 13"],
+          ["13 > 71"],
+        ]);
       },
       SPAWN_TIMEOUT_MS,
     );

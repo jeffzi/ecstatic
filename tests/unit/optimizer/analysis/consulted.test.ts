@@ -515,6 +515,41 @@ each(s, ({ Position: { x } }) => {
   },
 ];
 
+/** A main file iterating a storage typed by `type`, which `imports` name and no module exports. */
+function lackingSource(imports: string, type: string): string {
+  return `import { each, type Storage } from "${RUNTIME}";
+${imports}
+declare const s: Storage<${type}>;
+each(s, () => {});
+`;
+}
+
+/** Calls naming an export that no module declares yet, which an edit of a listed file can add. */
+const LACKING_CASES: readonly ListedCase[] = [
+  {
+    name: "an import",
+    source: lackingSource('import type { Boat } from "./ecs.js";', "Boat"),
+    expected: [ECS],
+  },
+  {
+    name: "an import through named and star re-exports",
+    source: lackingSource('import type { Boat } from "./barrel.js";', "Boat"),
+    texts: {
+      [BARREL]: 'export type { Ferry as Boat } from "./inner.js";\n',
+      "app/inner.ts": 'export * from "./ferries.js";\n',
+      // Exports the name imported, not the one the barrel asks for.
+      "app/ferries.ts": "export type Boat = unknown;\n",
+    },
+    expected: [BARREL, "app/ferries.ts", "app/inner.ts"],
+  },
+  {
+    name: "a name read off a namespace import of a star re-export",
+    source: lackingSource('import type * as app from "./barrel.js";', "app.Boat"),
+    texts: { [BARREL]: 'export * from "./ecs.js";\n' },
+    expected: [BARREL, ECS],
+  },
+];
+
 let project: OpenProject;
 
 beforeAll(async () => {
@@ -549,6 +584,15 @@ declare const others: Storage<typeof Enemy>;`,
 
   it.each(OPERAND_CASES)(
     "list every app module between the call and the declaration of $name",
+    async (testCase) => {
+      const files = await listedAppFiles(project, testCase);
+
+      expect(files).toStrictEqual(testCase.expected);
+    },
+  );
+
+  it.each(LACKING_CASES)(
+    "list every app module that can come to export $name",
     async (testCase) => {
       const files = await listedAppFiles(project, testCase);
 
