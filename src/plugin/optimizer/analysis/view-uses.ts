@@ -510,17 +510,12 @@ export class ViewClassifier {
     const outer = outermostErased(access);
     const up = outer.parent;
     const how = { alias, field: field.name };
+    const write = fieldWrite(up, outer);
     if (isPatternTarget(outer) || isDeleteExpression(up)) {
       this.escape(access, "target");
-    } else if (isAssignmentTo(up, outer)) {
-      if (field.boolean && arithmeticOperator(up.operatorToken.kind) !== undefined) {
-        this.escape(access, "boolean-arithmetic");
-      } else {
-        this.#use(up, "field-assign", slot, how);
-      }
-    } else if (isUpdateOf(up, outer)) {
-      if (field.boolean) this.escape(access, "boolean-arithmetic");
-      else this.#use(up, "field-update", slot, how);
+    } else if (write !== undefined) {
+      if (field.boolean && write.arithmetic) this.escape(access, "boolean-arithmetic");
+      else this.#use(up, write.kind, slot, how);
     } else if (isCallee(access)) {
       this.escape(access, "field-call");
     } else {
@@ -569,6 +564,28 @@ export class ViewClassifier {
     const { view, symbols } = this.#context;
     return view !== undefined && isIdentifier(node) && symbols.get(node) === view;
   }
+}
+
+/** How a node writes the field it holds. */
+interface FieldWrite {
+  readonly kind: "field-assign" | "field-update";
+  /** Whether it stores the result of arithmetic on the field: `+=` and its kin, `++`, or `--`. */
+  readonly arithmetic: boolean;
+}
+
+/**
+ * How a node writes one of its operands.
+ *
+ * @param node - The node to test.
+ * @param operand - The operand.
+ * @returns The write, or undefined when `node` neither assigns nor updates `operand`.
+ */
+function fieldWrite(node: Node, operand: Node): FieldWrite | undefined {
+  if (isAssignmentTo(node, operand)) {
+    const arithmetic = arithmeticOperator(node.operatorToken.kind) !== undefined;
+    return { kind: "field-assign", arithmetic };
+  }
+  return isUpdateOf(node, operand) ? { kind: "field-update", arithmetic: true } : undefined;
 }
 
 /**

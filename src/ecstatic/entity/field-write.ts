@@ -22,7 +22,7 @@ import { alive } from "./common.js";
  * The row is resolved again after every read.
  *
  * @param storage - Storage the entity lives in.
- * @param id - The entity written; under DEBUG it is checked alive after every read.
+ * @param id - The entity written; the write stops once a getter on `values` has despawned it.
  * @param columns - The component's field columns, from `storage.fieldColumns`.
  * @param values - Fields to patch, stored by reference (no clone); a field absent from the
  *   record or set to `undefined` keeps its current slot value.
@@ -36,18 +36,8 @@ export function writeColumnValues(
   columns: readonly FieldColumn[],
   values: Record<string, unknown>,
 ): void {
-  const index = entityIndex(id);
-  for (let i = 0; i < columns.length; i++) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
-    const column = columns[i]!;
-    const value = values[column.field];
-    if (DEBUG && storage.generation[index] !== id) {
-      throw new Error(ERROR_STALE_ENTITY_ID);
-    }
-    if (value !== undefined) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- the entity is alive, so its sparse slot is populated
-      writeSlot(column.array, storage.sparse[index]!, value);
-    }
+  if (!writeColumnValuesWhileAlive(storage, id, columns, values) && DEBUG) {
+    throw new Error(ERROR_STALE_ENTITY_ID);
   }
 }
 
@@ -83,6 +73,7 @@ export function writeFieldOverrides(
  * @param columns - The component's field columns, from `storage.fieldColumns`.
  * @param values - Fields to patch, each declared field read at most once; absent or `undefined`
  *   fields keep their slot.
+ * @returns `false` when a getter despawned the entity, `true` otherwise.
  * @throws Whatever a getter on `values` throws; the fields before it are already written
  */
 export function writeColumnValuesWhileAlive(
@@ -90,20 +81,21 @@ export function writeColumnValuesWhileAlive(
   id: EntityId,
   columns: readonly FieldColumn[],
   values: Record<string, unknown>,
-): void {
+): boolean {
   const index = entityIndex(id);
   for (let i = 0; i < columns.length; i++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
     const column = columns[i]!;
     const value = values[column.field];
     if (!alive(storage, id)) {
-      return;
+      return false;
     }
     if (value !== undefined) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- the entity is alive, so its sparse slot is populated
       writeSlot(column.array, storage.sparse[index]!, value);
     }
   }
+  return true;
 }
 
 function writeSlot(col: { [i: number]: unknown }, row: number, value: unknown): void {
