@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
+import { ERROR_DISABLE_MANY_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
 import {
   type EntityId,
   alive,
@@ -18,13 +19,14 @@ import {
   spawn,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { rowOf } from "../fixtures.js";
+import { Alpha, Beta, createParityStorage } from "../fixtures.js";
 
 const { ManyPosition: Position } = components({ ManyPosition: { x: 0, y: 0 } });
 const { ManyShield: Shield } = components({ ManyShield: { hp: 50, defense: 10 } });
 const { ManyStunned: Stunned } = components({ ManyStunned: {} });
 const { ManyOnFire: OnFire } = components({ ManyOnFire: {} });
 
+/** A world and its storage of positions with an optional shield and two optional tags. */
 function createStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Shield, Stunned, OnFire]));
@@ -52,7 +54,7 @@ describe("enableMany with ids", () => {
     enableMany(storage, [id], { ManyStunned: true, ManyShield: { hp: 75 } });
 
     expect(has(storage, id, [Stunned, Shield])).toBe(true);
-    expect(storage.columns.get(Shield)?.["hp"]?.[rowOf(storage, id)]).toBe(75);
+    expect(get(storage, id, Shield.hp)).toBe(75);
   });
 
   it("filters false entries at resolve time", () => {
@@ -75,11 +77,8 @@ describe("enableMany with ids", () => {
 
     enableMany(storage, [idA, idB], { ManyShield: true });
 
-    const soa = storage.columns.get(Shield);
-
-    assert(soa != null);
-    expect(soa["hp"]?.[rowOf(storage, idA)]).toBe(75);
-    expect(soa["hp"]?.[rowOf(storage, idB)]).toBe(50);
+    expect(get(storage, idA, Shield.hp)).toBe(75);
+    expect(get(storage, idB, Shield.hp)).toBe(50);
   });
 
   it("keeps the component enabled when called twice", () => {
@@ -100,7 +99,7 @@ describe("enableMany with ids", () => {
 
     expect(() => {
       enableMany(storage, [idA, idB], { ManyStunned: true });
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
     expect(has(storage, idA, Stunned)).toBe(false);
   });
 
@@ -112,10 +111,12 @@ describe("enableMany with ids", () => {
 
     expect(() => {
       enableMany(storage, [live, stale], { ManyShield: { hp: 75 } });
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
 
-    expect(storage.columns.get(Shield)?.["hp"]?.[rowOf(storage, live)]).toBe(50);
     expect(has(storage, live, Shield)).toBe(false);
+    // Enabling without values shows what the disabled component holds.
+    enable(storage, live, Shield);
+    expect(get(storage, live, Shield.hp)).toBe(50);
   });
 
   it("errors on an unknown component name with zero rows changed", () => {
@@ -125,8 +126,8 @@ describe("enableMany with ids", () => {
     expect(() => {
       // @ts-expect-error Nope is not on this archetype — runtime validates too
       enableMany(storage, [id], { ManyStunned: true, Nope: true });
-    }).toThrow("unknown component name: Nope");
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    }).toThrow("Nope");
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 
   it("errors on a non-optional component in overrides with zero rows changed", () => {
@@ -136,8 +137,8 @@ describe("enableMany with ids", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       enableMany(storage, [id], { ManyStunned: true, ManyPosition: true });
-    }).toThrow("component ManyPosition is not optional on this archetype");
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    }).toThrow("ManyPosition");
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 });
 
@@ -202,6 +203,33 @@ describe("enableMany values reads", () => {
     expect(reads).toBe(2);
   });
 
+  it("enables no row when reading a value for a later one throws", () => {
+    const { storage } = createStorage();
+    const ids = [spawn(storage), spawn(storage)];
+    const visited: number[] = [];
+    const visitShielded = () => {
+      each(storage, { all: [Shield] }, (e) => {
+        visited.push(e.id);
+      });
+    };
+    visitShielded();
+    let reads = 0;
+    const values = {
+      get hp(): number {
+        reads += 1;
+        if (reads === 2) throw new Error("banana");
+        return 75;
+      },
+    };
+
+    expect(() => {
+      enableMany(storage, ids, { ManyShield: values });
+    }).toThrow("banana");
+    visitShielded();
+    expect(ids.map((id) => has(storage, id, Shield))).toStrictEqual([false, false]);
+    expect(visited).toStrictEqual([]);
+  });
+
   it("keeps a component enabled when values are written to it again", () => {
     const { storage } = createStorage();
     const id = spawn(storage, { ManyShield: true });
@@ -230,6 +258,7 @@ describe("enableMany when reading a value changes the storage", () => {
     ManyWard: { hp: 50, effect: ref<{ charges: number }>() },
   });
 
+  /** A storage of positions with an optional ward. */
   function createWardStorage() {
     const world = createWorld();
     return register(world, archetype([Position], [Ward]));
@@ -279,7 +308,7 @@ describe("enableMany when reading a value changes the storage", () => {
 
       expect(() => {
         enableMany(storage, ids, { ManyWard: values });
-      }).toThrow("stale entity ID");
+      }).toThrow(ERROR_STALE_ENTITY_ID);
 
       const survivors = ids.filter((id) => id !== victim);
       expect(survivors.map((id) => has(storage, id, Ward))).toStrictEqual([false, false, false]);
@@ -307,6 +336,7 @@ describe("enableMany when reading a value changes the storage", () => {
       enableMany(storage, { ManyWard: values });
 
       const survivors = ids.filter((id) => id !== victim);
+
       expect(survivors.map((id) => get(storage, id, Ward.hp))).toStrictEqual([75, 75, 75]);
       expect(survivors.map((id) => get(storage, id, Ward.effect))).toStrictEqual([
         EFFECT,
@@ -338,14 +368,15 @@ describe("enableMany when reading a value changes the storage", () => {
       enableMany(storage, { ManyWard: values });
 
       const newcomers = spawnMany(storage, 2);
-      const columns = storage.columns.get(Ward);
-      assert(columns != null);
-      expect(newcomers.map((id) => columns["effect"]?.[rowOf(storage, id)])).toStrictEqual([
+
+      expect(newcomers.map((id) => has(storage, id, Ward))).toStrictEqual([false, false]);
+      // Enabling without values shows what the disabled component holds.
+      enableMany(storage, newcomers, { ManyWard: true });
+      expect(newcomers.map((id) => get(storage, id, Ward.effect))).toStrictEqual([
         undefined,
         undefined,
       ]);
-      expect(newcomers.map((id) => columns["hp"]?.[rowOf(storage, id)])).toStrictEqual([50, 50]);
-      expect(newcomers.map((id) => has(storage, id, Ward))).toStrictEqual([false, false]);
+      expect(newcomers.map((id) => get(storage, id, Ward.hp))).toStrictEqual([50, 50]);
     },
   );
 
@@ -368,11 +399,13 @@ describe("enableMany when reading a value changes the storage", () => {
 
     const [newcomer] = spawned;
     assert(newcomer != null);
-    const row = rowOf(storage, newcomer);
-    expect(storage.columns.get(Ward)?.["effect"]?.[row]).toBeUndefined();
-    expect(storage.columns.get(Ward)?.["hp"]?.[row]).toBe(50);
+
     expect(has(storage, newcomer, Ward)).toBe(false);
     expect(wardedIds(storage)).not.toContain(newcomer);
+    // Enabling without values shows what the disabled component holds.
+    enable(storage, newcomer, Ward);
+    expect(get(storage, newcomer, Ward.effect)).toBeUndefined();
+    expect(get(storage, newcomer, Ward.hp)).toBe(50);
   });
 
   it("all-rows form reaches every row when a read enables all rows of a larger storage", () => {
@@ -457,7 +490,7 @@ describe("disableMany with ids", () => {
 
     expect(() => {
       disableMany(storage, [idA, idB], [Stunned]);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
     expect(has(storage, idA, Stunned)).toBe(true);
   });
 
@@ -469,7 +502,7 @@ describe("disableMany with ids", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       disableMany(storage, [id], [Stunned, Position]);
-    }).toThrow("component ManyPosition is not optional on this archetype");
+    }).toThrow("ManyPosition");
     expect(has(storage, id, Stunned)).toBe(true);
   });
 
@@ -480,7 +513,7 @@ describe("disableMany with ids", () => {
     expect(() => {
       // @ts-expect-error the empty tuple is rejected at the type level too
       disableMany(storage, [id], []);
-    }).toThrow("disableMany requires at least one component");
+    }).toThrow(ERROR_DISABLE_MANY_EMPTY);
   });
 });
 
@@ -508,93 +541,72 @@ describe("disableMany without ids", () => {
 });
 
 describe("batch matched sync (apply-mask-many parity)", () => {
-  // Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta driven through the batch enable/disable ops.
-  const { BatchAlpha: Alpha } = components({ BatchAlpha: {} });
-  const { BatchBeta: Beta } = components({ BatchBeta: {} });
-  const { BatchGamma: Gamma } = components({ BatchGamma: {} });
-  const { BatchDelta: Delta } = components({ BatchDelta: {} });
-  const { BatchExtra: Extra } = components({ BatchExtra: {} });
-
-  function createBatchStorage() {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Alpha, Beta, Gamma, Delta, Extra]));
-    return { world, storage };
-  }
-
-  type BatchStorage = ReturnType<typeof createBatchStorage>["storage"];
-
-  function registerMatcher(storage: BatchStorage): void {
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, () => {});
-  }
-
-  function matchedIds(storage: BatchStorage): number[] {
-    const visited: number[] = [];
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, (e) => {
-      visited.push(e.id);
-    });
-    return visited;
-  }
-
   it("enableMany to a satisfying state matches every entity", () => {
-    const { storage } = createBatchStorage();
+    const { storage, matchedIds } = createParityStorage();
     const id1 = spawn(storage);
     const id2 = spawn(storage);
 
-    registerMatcher(storage);
-    enableMany(storage, { BatchAlpha: true, BatchBeta: true });
+    matchedIds();
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([id1, id2]));
+    enableMany(storage, { ParityAlpha: true, ParityBeta: true });
+
+    expect(matchedIds()).toStrictEqual([id2, id1]);
   });
 
   it("disableMany clearing the any-clause drops entities from the set", () => {
-    const { storage } = createBatchStorage();
+    const { storage, matchedIds } = createParityStorage();
     const id1 = spawn(storage);
     const id2 = spawn(storage);
 
-    registerMatcher(storage);
-    enableMany(storage, { BatchAlpha: true, BatchBeta: true });
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([id1, id2]));
+    matchedIds();
+
+    enableMany(storage, { ParityAlpha: true, ParityBeta: true });
+
+    expect(matchedIds()).toStrictEqual([id2, id1]);
 
     disableMany(storage, [Beta]);
-    expect(matchedIds(storage)).toStrictEqual([]);
+
+    expect(matchedIds()).toStrictEqual([]);
   });
 
   it("ids-form enableMany adds exactly the listed rows to the visit set", () => {
-    const { storage } = createBatchStorage();
+    const { storage, matchedIds } = createParityStorage();
     const idA = spawn(storage);
     const idB = spawn(storage);
     spawn(storage);
 
-    registerMatcher(storage);
-    enableMany(storage, [idA, idB], { BatchAlpha: true, BatchGamma: true });
+    matchedIds();
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([idA, idB]));
+    enableMany(storage, [idA, idB], { ParityAlpha: true, ParityGamma: true });
+
+    expect(matchedIds()).toStrictEqual([idB, idA]);
   });
 
   it("ids-form disableMany removes exactly the listed rows from the visit set", () => {
-    const { storage } = createBatchStorage();
+    const { storage, matchedIds } = createParityStorage();
     const idA = spawn(storage);
     const idB = spawn(storage);
 
-    registerMatcher(storage);
-    enableMany(storage, { BatchAlpha: true, BatchBeta: true });
+    matchedIds();
+
+    enableMany(storage, { ParityAlpha: true, ParityBeta: true });
 
     disableMany(storage, [idA], [Alpha]);
 
-    expect(matchedIds(storage)).toStrictEqual([idB]);
+    expect(matchedIds()).toStrictEqual([idB]);
   });
 
   it("batch refresh skips matchers whose filter mask doesn't overlap the changed bits", () => {
-    const { storage } = createBatchStorage();
-    const idMatch = spawn(storage, { BatchAlpha: true, BatchBeta: true });
-    spawn(storage, { BatchAlpha: true });
+    const { storage, matchedIds } = createParityStorage();
+    const idMatch = spawn(storage, { ParityAlpha: true, ParityBeta: true });
+    spawn(storage, { ParityAlpha: true });
 
-    registerMatcher(storage);
+    matchedIds();
 
     // Extra is outside the parity filter's mask: batch-enabling it must not
     // recompute (or disturb) the parity matcher's visit set.
-    enableMany(storage, { BatchExtra: true });
+    enableMany(storage, { ParityExtra: true });
 
-    expect(matchedIds(storage)).toStrictEqual([idMatch]);
+    expect(matchedIds()).toStrictEqual([idMatch]);
   });
 });

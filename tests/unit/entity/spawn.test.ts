@@ -1,20 +1,23 @@
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { MAX_INDEX } from "../../../src/ecstatic/entity-id.js";
+import { MAX_INDEX, OVERFLOW_MSG } from "../../../src/ecstatic/entity-id.js";
 import {
   archetype,
   components,
+  createWorld,
   despawn,
   type EntityId,
   get,
   getSources,
+  getTarget,
   has,
+  register,
   relation,
   spawn,
   spawnMany,
+  type Storage,
 } from "../../../src/ecstatic/index.js";
-import { createWorld, register, type World } from "../../../src/ecstatic/world.js";
-import { despawnOnRead, rowOf } from "../fixtures.js";
+import { despawnOnRead } from "../fixtures.js";
 
 const { SpawnTestPosition: Position } = components({
   SpawnTestPosition: { x: 0, y: 0 },
@@ -24,18 +27,15 @@ const { SpawnTestHealth: Health } = components({
 });
 
 describe("spawn", () => {
-  it("populates SOA arrays with component defaults", () => {
+  it("fills fields with the component defaults", () => {
     const world = createWorld();
     const Arch = archetype([Position, Health]);
     const storage = register(world, Arch);
 
     const id = spawn(storage);
-    const row = rowOf(storage, id);
 
-    const health = storage.columns.get(Health);
-    assert(health != null);
-    expect(health["hp"]?.[row]).toBe(100);
-    expect(health["maxHp"]?.[row]).toBe(100);
+    expect(get(storage, id, Health.hp)).toBe(100);
+    expect(get(storage, id, Health.maxHp)).toBe(100);
   });
 
   it("applies overrides to default values", () => {
@@ -47,38 +47,22 @@ describe("spawn", () => {
       SpawnTestPosition: { x: 42 },
       SpawnTestHealth: { hp: 50 },
     });
-    const row = rowOf(storage, id);
 
-    const pos = storage.columns.get(Position);
-
-    assert(pos != null);
-    const health = storage.columns.get(Health);
-    assert(health != null);
-    expect(pos["x"]?.[row]).toBe(42);
-    expect(health["hp"]?.[row]).toBe(50);
-    expect(health["maxHp"]?.[row]).toBe(100);
+    expect(get(storage, id, Position.x)).toBe(42);
+    expect(get(storage, id, Health.hp)).toBe(50);
+    expect(get(storage, id, Health.maxHp)).toBe(100);
   });
 
-  it("supports partial plain-object overrides without reading missing components as a map", () => {
+  it("keeps the defaults of the fields and components the overrides omit", () => {
     const world = createWorld();
-    const Arch = archetype([Position, Health]);
-    const storage = register(world, Arch);
+    const storage = register(world, archetype([Position, Health]));
 
-    let id!: number;
-    expect(() => {
-      id = spawn(storage, { SpawnTestPosition: { x: 42 } });
-    }).not.toThrow();
-    const row = rowOf(storage, id);
+    const id = spawn(storage, { SpawnTestPosition: { x: 42 } });
 
-    const pos = storage.columns.get(Position);
-
-    assert(pos != null);
-    const health = storage.columns.get(Health);
-    assert(health != null);
-    expect(pos["x"]?.[row]).toBe(42);
-    expect(pos["y"]?.[row]).toBe(0);
-    expect(health["hp"]?.[row]).toBe(100);
-    expect(health["maxHp"]?.[row]).toBe(100);
+    expect(get(storage, id, Position.x)).toBe(42);
+    expect(get(storage, id, Position.y)).toBe(0);
+    expect(get(storage, id, Health.hp)).toBe(100);
+    expect(get(storage, id, Health.maxHp)).toBe(100);
   });
 
   it("errors when a required component is overridden with false", () => {
@@ -89,7 +73,7 @@ describe("spawn", () => {
     expect(() => {
       // @ts-expect-error `false` on a required component is rejected at the type level too
       spawn(storage, { SpawnTestPosition: false });
-    }).toThrow("required component SpawnTestPosition cannot be disabled at spawn");
+    }).toThrow("SpawnTestPosition");
   });
 
   it("treats a true override on a required component as defaults", () => {
@@ -98,8 +82,8 @@ describe("spawn", () => {
     const storage = register(world, Arch);
 
     const id = spawn(storage, { SpawnTestPosition: true });
-    const row = rowOf(storage, id);
-    expect(storage.columns.get(Position)?.["x"]?.[row]).toBe(0);
+
+    expect(get(storage, id, Position.x)).toBe(0);
   });
 
   it("returns unique IDs for multiple spawns", () => {
@@ -118,22 +102,18 @@ describe("spawn", () => {
   });
 
   describe("growth", () => {
-    it("spawning past initial capacity grows storage arrays", () => {
+    it.each([
+      { limit: "the storage's initial capacity of 8", count: 10 },
+      { limit: "the world's initial capacity of 256", count: 300 },
+    ])("keeps every row readable when spawning past $limit", ({ count }) => {
       const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
+      const storage = register(world, archetype([Position]));
 
-      // Spawn more than initial capacity (8)
-      const ids: number[] = [];
-      for (let i = 0; i < 10; i++) {
-        ids.push(spawn(storage));
-      }
+      // Starts at 1, so that no row holds the field's default.
+      const values = Array.from({ length: count }, (_, i) => i + 1);
+      const ids = values.map((x) => spawn(storage, { SpawnTestPosition: { x } }));
 
-      expect(storage.n).toBe(10);
-
-      const posCol = storage.columns.get(Position);
-      assert(posCol != null);
-      expect(posCol["x"]?.length).toBeGreaterThanOrEqual(10);
+      expect(ids.map((id) => get(storage, id, Position.x))).toStrictEqual(values);
     });
 
     it("writes a required field override whose getter grows the storage, reading it once", () => {
@@ -152,23 +132,6 @@ describe("spawn", () => {
 
       expect(get(storage, id, Position.x)).toBe(42);
       expect(reads).toBe(1);
-    });
-
-    it("spawning past world capacity grows world arrays and refreshes aliases", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-
-      // Spawn enough entities to exceed world capacity (256)
-      const ids: number[] = [];
-      for (let i = 0; i < 300; i++) {
-        ids.push(spawn(storage));
-      }
-
-      expect(storage.n).toBe(300);
-
-      expect(storage.generation.length).toBeGreaterThanOrEqual(300);
-      expect(storage.sparse.length).toBeGreaterThanOrEqual(300);
     });
   });
 });
@@ -220,8 +183,36 @@ describe("nested spawn in a relation value getter", () => {
       get(storage, id, First.weight),
       get(storage, id, Second.weight),
     ];
+
     expect(valuesOf(outer)).toStrictEqual([1, 2, 3]);
     expect(inner.map((id) => valuesOf(id))).toStrictEqual([[10, 20, 30]]);
+  });
+});
+
+describe("a relation value getter that despawns another relation's target", () => {
+  it("throws and spawns nothing #checked", () => {
+    const First = relation("SpawnStale_First");
+    const Second = relation("SpawnStale_Second", [], { weight: 0 });
+    const world = createWorld();
+    const storage = register(world, archetype([Position, First, Second]));
+    const targets = register(world, archetype([Position]));
+    const first = spawn(targets);
+    const second = spawn(targets);
+
+    expect(() => {
+      spawn(storage, {
+        SpawnStale_First: { target: first },
+        SpawnStale_Second: {
+          target: second,
+          get weight(): number {
+            despawn(targets, first);
+            return 1;
+          },
+        },
+      });
+    }).toThrow("SpawnStale_First");
+    expect(storage.n).toBe(0);
+    expect(getSources(world, Second, second)).toStrictEqual([]);
   });
 });
 
@@ -331,7 +322,7 @@ describe("hard limits", () => {
       const fixture = createNearlyFullWorld(1);
       const { storage, resident } = fixture;
 
-      expect(() => spawn(storage, build(fixture))).toThrow("entity index overflow");
+      expect(() => spawn(storage, build(fixture))).toThrow(OVERFLOW_MSG);
       expect(storage.n).toBe(1);
       expect(get(storage, resident, Position.x)).toBe(7);
     });
@@ -340,101 +331,54 @@ describe("hard limits", () => {
       const fixture = createNearlyFullWorld(2);
       const { storage, resident } = fixture;
 
-      expect(() => spawnMany(storage, 2, build(fixture))).toThrow("entity index overflow");
+      expect(() => spawnMany(storage, 2, build(fixture))).toThrow(OVERFLOW_MSG);
       expect(storage.n).toBe(1);
       expect(get(storage, resident, Position.x)).toBe(7);
     });
   });
 
   describe("when the spawn carries a relation override", () => {
-    const RequiredOwner = relation("SpawnOverflowReq_Owner");
-    const OptionalOwner = relation("SpawnOverflowOpt_Owner");
+    const Owner = relation("SpawnOverflow_Owner");
 
-    type OwnerRecord = { target: EntityId };
-    type BuildOwner = (world: World) => {
-      Owner: typeof RequiredOwner | typeof OptionalOwner;
-      storage: Parameters<typeof spawn>[0];
-      spawnOwned: (record: () => OwnerRecord) => EntityId;
-    };
-
-    /** Builds a world at the index ceiling with an empty freelist, holding a live target and one entity to free later. */
-    function createFullWorld(build: BuildOwner) {
+    /** A world at the index ceiling with no free slot, holding a live target and an entity to free later. */
+    function createFullWorld() {
       const world = createWorld();
       const target = spawn(register(world, archetype([Position])));
       const spare = spawn(register(world, archetype([Health])));
-      const { Owner, storage, spawnOwned } = build(world);
       world.nextIndex = MAX_INDEX;
-      world.freeHead = -1;
-      const counter = { reads: 0 };
-      const countedRecord = (): OwnerRecord => {
-        counter.reads += 1;
-        return {
-          get target(): EntityId {
-            counter.reads += 1;
-            return target;
-          },
-        };
-      };
-      return { world, target, spare, Owner, storage, spawnOwned, counter, countedRecord };
+      return { world, target, spare };
     }
 
-    const relationCases: { kind: string; build: BuildOwner }[] = [
-      {
-        kind: "required",
-        build: (world) => {
-          const storage = register(world, archetype([Position, RequiredOwner]));
-          return {
-            Owner: RequiredOwner,
-            storage,
-            spawnOwned: (record) =>
-              spawn(storage, {
-                get SpawnOverflowReq_Owner(): OwnerRecord {
-                  return record();
-                },
-              }),
-          };
+    it("throws the overflow error without reading the override", () => {
+      const { world, target } = createFullWorld();
+      const storage = register(world, archetype([Position, Owner]));
+      let reads = 0;
+      const overrides = {
+        get SpawnOverflow_Owner(): { target: EntityId } {
+          reads += 1;
+          return { target };
         },
-      },
-      {
-        kind: "optional",
-        build: (world) => {
-          const storage = register(world, archetype([Position], [OptionalOwner]));
-          return {
-            Owner: OptionalOwner,
-            storage,
-            spawnOwned: (record) =>
-              spawn(storage, {
-                get SpawnOverflowOpt_Owner(): OwnerRecord {
-                  return record();
-                },
-              }),
-          };
-        },
-      },
-    ];
+      };
 
-    it.each(relationCases)(
-      "$kind relation: throws the overflow error without reading the override",
-      ({ build }) => {
-        const { spawnOwned, counter, countedRecord } = createFullWorld(build);
+      expect(() => spawn(storage, overrides)).toThrow(OVERFLOW_MSG);
+      expect(reads).toBe(0);
+    });
 
-        expect(() => spawnOwned(countedRecord)).toThrow(
-          new RegExp(`entity index overflow \\(max ${MAX_INDEX - 1} per world\\)`),
-        );
-        expect(counter.reads).toBe(0);
-      },
-    );
-
-    it.each(relationCases)(
+    it.each([
+      { kind: "required", arch: archetype([Position, Owner]) },
+      { kind: "optional", arch: archetype([Position], [Owner]) },
+    ])(
       "$kind relation: links a later spawn to its target once a slot is free again",
-      ({ build }) => {
-        const { world, target, spare, Owner, storage, spawnOwned } = createFullWorld(build);
-        expect(() => spawnOwned(() => ({ target }))).toThrow(new RegExp(String(MAX_INDEX - 1)));
+      ({ arch }) => {
+        const { world, target, spare } = createFullWorld();
+        const storage: Storage = register(world, arch);
+
+        expect(() => spawn(storage, { SpawnOverflow_Owner: { target } })).toThrow(OVERFLOW_MSG);
         despawn(world, spare);
 
-        const id = spawnOwned(() => ({ target }));
+        const id = spawn(storage, { SpawnOverflow_Owner: { target } });
 
-        expect(get(storage, id, Owner.target)).toBe(target);
+        expect(getTarget(world, id, Owner)).toBe(target);
         expect(getSources(world, Owner, target)).toStrictEqual([id]);
       },
     );

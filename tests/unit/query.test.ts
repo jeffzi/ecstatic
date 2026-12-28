@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ERROR_QUERY_EMPTY } from "../../src/ecstatic/errors.js";
 import { resolveFilter } from "../../src/ecstatic/filter.js";
 import {
   archetype,
@@ -71,7 +72,7 @@ describe("query — shorthand (component array)", () => {
     expect(() => {
       // @ts-expect-error the empty tuple is rejected at the type level too
       query(world, [], () => {});
-    }).toThrow("query requires at least one component");
+    }).toThrow(ERROR_QUERY_EMPTY);
   });
 });
 
@@ -89,7 +90,7 @@ describe("query — filter descriptor", () => {
       visited.push(e.id);
     });
 
-    expect(new Set(visited)).toStrictEqual(new Set([id1, id2]));
+    expect(visited).toStrictEqual([id2, id1]);
   });
 
   it("required component in none: whole archetype skipped", () => {
@@ -123,7 +124,7 @@ describe("query — filter descriptor", () => {
       visited.push(e.id);
     });
 
-    expect(new Set(visited)).toStrictEqual(new Set([id1, id2]));
+    expect(visited).toStrictEqual([id1, id2]);
   });
 });
 
@@ -138,6 +139,7 @@ describe("query — identity + epoch cache", () => {
     query(world, filter, (e) => {
       first.push(e.id);
     });
+
     expect(first).toStrictEqual([id1]);
 
     const b = register(world, archetype([Position, Velocity]));
@@ -147,7 +149,7 @@ describe("query — identity + epoch cache", () => {
     query(world, filter, (e) => {
       second.push(e.id);
     });
-    expect(new Set(second)).toStrictEqual(new Set([id1, id2]));
+    expect(second).toStrictEqual([id1, id2]);
   });
 
   it("does not reuse a cached query for a different descriptor set", () => {
@@ -166,7 +168,7 @@ describe("query — identity + epoch cache", () => {
       narrow.push(e.id);
     });
 
-    expect(new Set(wide)).toStrictEqual(new Set([id1, id2]));
+    expect(wide).toStrictEqual([id1, id2]);
     expect(narrow).toStrictEqual([id2]);
   });
 
@@ -203,6 +205,7 @@ describe("query — identity + epoch cache", () => {
     query(world, filter, () => {
       first += 1;
     });
+
     expect(first).toBe(1);
 
     spawn(storage);

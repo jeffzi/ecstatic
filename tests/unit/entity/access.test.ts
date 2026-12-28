@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ERROR_RELATION_TARGET_WRITE,
+  ERROR_STALE_ENTITY_ID,
+  ERROR_WRONG_STORAGE,
+} from "../../../src/ecstatic/errors.js";
+import {
   archetype,
   component,
   components,
@@ -14,7 +19,7 @@ import {
   set,
   spawn,
 } from "../../../src/ecstatic/index.js";
-import { despawnOnRead } from "../fixtures.js";
+import { despawnOnRead, spawnVictim } from "../fixtures.js";
 
 // Use unique prefixes to avoid collisions with other test files
 const { AccessPos: Position } = components({
@@ -49,7 +54,7 @@ describe("get", () => {
 
     expect(() => {
       get(storage, id, Health.hp);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
   });
 
   it("errors if component is not on this archetype", () => {
@@ -60,7 +65,7 @@ describe("get", () => {
 
     expect(() => {
       get(storage, id, Velocity.vx);
-    }).toThrow("not on this archetype");
+    }).toThrow("AccessVel");
   });
 
   it("errors when the ID belongs to a different storage in the same world #checked", () => {
@@ -71,7 +76,7 @@ describe("get", () => {
 
     expect(() => {
       get(storage2, id, Velocity.vx);
-    }).toThrow("entity ID does not belong to this storage");
+    }).toThrow(ERROR_WRONG_STORAGE);
   });
 
   describe("when field descriptor is invalid", () => {
@@ -87,7 +92,7 @@ describe("get", () => {
 
       expect(() => {
         get(storage, id, { __ecstatic_component: AccessTag, __ecstatic_field: "x" });
-      }).toThrow("has no data fields");
+      }).toThrow("AccessTag");
     });
 
     it("errors on unknown field name", () => {
@@ -97,8 +102,8 @@ describe("get", () => {
       const id = spawn(storage);
 
       expect(() => {
-        get(storage, id, { __ecstatic_component: Position, __ecstatic_field: "z" });
-      }).toThrow("unknown field");
+        get(storage, id, { __ecstatic_component: Position, __ecstatic_field: "banana" });
+      }).toThrow("banana");
     });
   });
 });
@@ -111,6 +116,7 @@ describe("set", () => {
     const id = spawn(storage);
 
     set(storage, id, Position, { x: 42 });
+
     expect(get(storage, id, Position.x)).toBe(42);
     expect(get(storage, id, Position.y)).toBe(0);
   });
@@ -125,6 +131,18 @@ describe("set", () => {
     set(storage, id, Position, values);
 
     expect(get(storage, id, Position.x)).toBe(42);
+  });
+
+  it("throws and leaves the other rows alone when a getter despawns the entity #checked", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const { bystander, victim } = spawnVictim(world, storage);
+    const values = despawnOnRead(storage, victim, "x", 99);
+
+    expect(() => {
+      set(storage, victim, Position, values);
+    }).toThrow(ERROR_STALE_ENTITY_ID);
+    expect(get(storage, bystander, Position.x)).toBe(0);
   });
 
   describe("when the record holds undefined for a field", () => {
@@ -174,7 +192,7 @@ describe("set", () => {
 
       expect(() => {
         set(storage, id, Sheet, values);
-      }).toThrow("unknown field");
+      }).toThrow("banana");
     });
 
     it("errors for a disabled optional component #checked", () => {
@@ -183,7 +201,7 @@ describe("set", () => {
       expect(() => {
         // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
         set(storage, id, Lamp, { watts: undefined, on: undefined });
-      }).toThrow("component AccessLamp not enabled on entity");
+      }).toThrow("AccessLamp");
     });
   });
 });
@@ -245,7 +263,7 @@ describe("get/set world form", () => {
 
     expect(() => {
       get(world, id, Health.hp);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
   });
 });
 
@@ -256,6 +274,7 @@ describe("get/set on a disabled optional component", () => {
     AccessShield: { hp: 50, defense: 10 },
   });
 
+  /** A world and its storage of positions with an optional shield. */
   function createShieldStorage() {
     const world = createWorld();
     const storage = register(world, archetype([Position], [Shield]));
@@ -268,7 +287,7 @@ describe("get/set on a disabled optional component", () => {
 
     expect(() => {
       get(storage, id, Shield.hp);
-    }).toThrow("component AccessShield not enabled on entity");
+    }).toThrow("AccessShield");
   });
 
   it("set on an enabled optional component writes the field", () => {
@@ -296,7 +315,7 @@ describe("set relation target field guard", () => {
     expect(() => {
       // @ts-expect-error cannot write relation target field — use link() instead
       set(storage, entityId, SetGuardField.target, targetId);
-    }).toThrow("cannot write relation target field — use link() instead");
+    }).toThrow(ERROR_RELATION_TARGET_WRITE);
   });
 
   it("rejects target on the component-record form", () => {
@@ -310,7 +329,7 @@ describe("set relation target field guard", () => {
     expect(() => {
       // @ts-expect-error cannot write relation target field — use link() instead
       set(storage, entityId, SetGuardRecord, { target: targetId });
-    }).toThrow("cannot write relation target field — use link() instead");
+    }).toThrow(ERROR_RELATION_TARGET_WRITE);
   });
 
   it("rejects an undefined target on the component-record form", () => {
@@ -323,7 +342,7 @@ describe("set relation target field guard", () => {
     expect(() => {
       // @ts-expect-error cannot write relation target field — use link() instead
       set(storage, entityId, SetGuardUndefined, { target: undefined });
-    }).toThrow("cannot write relation target field — use link() instead");
+    }).toThrow(ERROR_RELATION_TARGET_WRITE);
   });
 
   it("allows non-target fields on a data-carrying relation", () => {

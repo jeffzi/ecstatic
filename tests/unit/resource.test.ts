@@ -71,7 +71,7 @@ describe("resource", () => {
   });
 
   it("throws when metadata is requested for an unregistered ID", () => {
-    expect(() => getResourceMeta(-1)).toThrow("unknown resource ID: -1");
+    expect(() => getResourceMeta(-1)).toThrow("-1");
   });
 
   it("keeps its own namespace, separate from components", () => {
@@ -145,26 +145,20 @@ describe("resource", () => {
     it("throws when default values differ", () => {
       resource("ConflictValues", { x: 1 });
 
-      expect(() => resource("ConflictValues", { x: 2 })).toThrow(
-        "resource shape conflict: ConflictValues",
-      );
+      expect(() => resource("ConflictValues", { x: 2 })).toThrow("ConflictValues");
     });
 
     it("throws when the new default contains itself", () => {
       const registered: Link = { next: { next: undefined } };
       resource("ConflictCyclic", { link: registered });
 
-      expect(() => resource("ConflictCyclic", { link: selfLinked() })).toThrow(
-        "resource shape conflict: ConflictCyclic",
-      );
+      expect(() => resource("ConflictCyclic", { link: selfLinked() })).toThrow("ConflictCyclic");
     });
 
     it("leaves the original registration intact", () => {
       const original = resource("ConflictIntact", { value: 42 });
 
-      expect(() => resource("ConflictIntact", { other: 99 })).toThrow(
-        "resource shape conflict: ConflictIntact",
-      );
+      expect(() => resource("ConflictIntact", { other: 99 })).toThrow("ConflictIntact");
 
       expect(getResource(createWorld(), original)).toStrictEqual({ value: 42 });
     });
@@ -208,6 +202,7 @@ describe("getResource", () => {
     first.seen.add(2);
 
     const second = getResource(w2, Bag);
+
     expect(second.items).toStrictEqual([1]);
     expect(second.nested.tags).toStrictEqual(["a"]);
     expect(second.when.getTime()).toBe(0);

@@ -85,6 +85,7 @@ describe("despawnMany reverse-map cleanup", () => {
 
     // Only the slot's next occupant can still reach a bucket left behind.
     const occupant = spawn(simple);
+
     expect(entityIndex(occupant)).toBe(entityIndex(target));
     expect(getSources(world, Rel, occupant)).toStrictEqual([]);
   });
@@ -123,6 +124,7 @@ describe("despawnMany reverse-map cleanup", () => {
     const newTarget = spawn(simple);
     const newSource = spawn(storage);
     link(world, newSource, Rel, newTarget);
+
     expect(getSources(world, Rel, newTarget)).toStrictEqual([newSource]);
   });
 

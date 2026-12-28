@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
 
+import { ERROR_STALE_ENTITY_ID, ERROR_WORLD_DESTROYED } from "../../src/ecstatic/errors.js";
 import {
   alive,
   archetype,
   components,
+  createWorld,
   despawn,
   destroyWorld,
   type EntityId,
   get,
   getStorage,
   has,
+  register,
   spawn,
 } from "../../src/ecstatic/index.js";
-import { createWorld, register } from "../../src/ecstatic/world.js";
 
 const { DestroyWorldTestPosition: Position } = components({
   DestroyWorldTestPosition: { x: 0, y: 0 },
@@ -43,6 +45,15 @@ describe("destroyWorld", () => {
 
     expect(storage1.n).toBe(0);
     expect(storage2.n).toBe(0);
+  });
+
+  it("detaches every storage", () => {
+    const world = createWorld();
+    const storage1 = register(world, archetype([Position]));
+    const storage2 = register(world, archetype([Position, Velocity]));
+
+    destroyWorld(world);
+
     expect(storage1.world).toBeUndefined();
     expect(storage2.world).toBeUndefined();
   });
@@ -59,6 +70,17 @@ describe("destroyWorld", () => {
     destroyWorld(world);
 
     expect(alive(storage, id)).toBe(false);
+  });
+
+  it("is a no-op when called twice", () => {
+    const world = createWorld();
+    register(world, archetype([Position]));
+
+    destroyWorld(world);
+
+    expect(() => {
+      destroyWorld(world);
+    }).not.toThrow();
   });
 });
 
@@ -91,8 +113,8 @@ describe("id 0 after destroyWorld", () => {
   it("is stale to has and get #checked", () => {
     const world = createDestroyedWorld();
 
-    expect(() => has(world, ZERO, Position)).toThrow("stale entity ID");
-    expect(() => get(world, ZERO, Position.x)).toThrow("stale entity ID");
+    expect(() => has(world, ZERO, Position)).toThrow(ERROR_STALE_ENTITY_ID);
+    expect(() => get(world, ZERO, Position.x)).toThrow(ERROR_STALE_ENTITY_ID);
   });
 });
 
@@ -106,7 +128,7 @@ describe("destroyed world guards", () => {
 
     expect(() => {
       register(world, Arch);
-    }).toThrow("world is destroyed");
+    }).toThrow(ERROR_WORLD_DESTROYED);
   });
 
   it("getStorage errors on destroyed world", () => {
@@ -118,18 +140,6 @@ describe("destroyed world guards", () => {
 
     expect(() => {
       getStorage(world, storage.archetype);
-    }).toThrow("world is destroyed");
-  });
-
-  it("is a no-op when destroyWorld is called twice", () => {
-    const world = createWorld();
-    const Arch = archetype([Position]);
-    register(world, Arch);
-
-    destroyWorld(world);
-
-    expect(() => {
-      destroyWorld(world);
-    }).not.toThrow();
+    }).toThrow(ERROR_WORLD_DESTROYED);
   });
 });

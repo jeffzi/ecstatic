@@ -78,7 +78,7 @@ describe("view — field access", () => {
 });
 
 describe("view — nested each", () => {
-  it("pairwise pattern: inner/outer field writes do not interfere", () => {
+  it("writes the outer view's fields while an inner pass walks the same storage", () => {
     const world = createWorld();
     const Arch = archetype([Position]);
     const storage = register(world, Arch);
@@ -100,6 +100,7 @@ describe("view — nested each", () => {
     each(storage, (e) => {
       ys.push(e.ViewTestPosition.y);
     });
+
     expect(ys[0]).toBe(1);
     expect(ys[1]).toBe(2);
   });
@@ -137,6 +138,7 @@ describe("view — optional accessors", () => {
   const { ViewOptStunned: OptStunned } = components({ ViewOptStunned: {} });
   const { ViewOptOnFire: OptOnFire } = components({ ViewOptOnFire: {} });
 
+  /** A world and its storage with a required tag, an optional data component and an optional tag. */
   function createOptStorage() {
     const world = createWorld();
     const storage = register(world, archetype([OptPos, OptOnFire], [OptShield, OptStunned]));

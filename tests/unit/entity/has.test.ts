@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ERROR_OPTIONAL_CHECK_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
 import {
   archetype,
   components,
@@ -16,12 +17,14 @@ const { HasPosition: Position } = components({ HasPosition: { x: 0, y: 0 } });
 const { HasStunned: Stunned } = components({ HasStunned: {} });
 const { HasOnFire: OnFire } = components({ HasOnFire: {} });
 
+/** A world and its storage of positions with one optional tag. */
 function createStunnedStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned]));
   return { world, storage };
 }
 
+/** A world and its storage of positions with two optional tags. */
 function createStunnedOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -34,6 +37,7 @@ describe("has", () => {
     const id = spawn(storage);
 
     enable(storage, id, Stunned);
+
     expect(has(storage, id, [Stunned, OnFire])).toBe(false);
   });
 
@@ -43,6 +47,7 @@ describe("has", () => {
 
     enable(storage, id, Stunned);
     enable(storage, id, OnFire);
+
     expect(has(storage, id, [Stunned, OnFire])).toBe(true);
   });
 
@@ -53,7 +58,7 @@ describe("has", () => {
 
     expect(() => {
       has(storage, id, [Stunned]);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
   });
 
   it.each([
@@ -66,7 +71,7 @@ describe("has", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       has(storage, id, comp);
-    }).toThrow("component HasPosition is not optional on this archetype");
+    }).toThrow("HasPosition");
   });
 
   it("errors on an empty component array", () => {
@@ -76,7 +81,7 @@ describe("has", () => {
     expect(() => {
       // @ts-expect-error the empty tuple is rejected at the type level too
       has(storage, id, []);
-    }).toThrow("optional component check requires at least one component");
+    }).toThrow(ERROR_OPTIONAL_CHECK_EMPTY);
   });
 
   it("returns false for single component (positional form) when not enabled", () => {
@@ -128,6 +133,6 @@ describe("has/hasAny world form", () => {
 
     expect(() => {
       has(world, id, Stunned);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_STALE_ENTITY_ID);
   });
 });

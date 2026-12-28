@@ -5,17 +5,18 @@ import {
   alive,
   archetype,
   components,
+  createWorld,
   despawn,
   despawnMany,
   each,
   type EntityId,
   get,
   has,
+  register,
   spawn,
   spawnMany,
   type Storage,
 } from "../../../src/ecstatic/index.js";
-import { createWorld, register } from "../../../src/ecstatic/world.js";
 
 const { DespawnManyTestPosition: Position } = components({
   DespawnManyTestPosition: { x: 0, y: 0 },
@@ -98,6 +99,7 @@ describe("despawnMany storage form", () => {
 
       // Without new occupants, a stale row index would still find the old tail's data.
       const newcomers = spawnMany(storage, 2, { DespawnManyTestPosition: { x: 9 } });
+
       expect([id1, id3, id5].map((id) => get(storage, id, Position.x))).toStrictEqual([1, 3, 5]);
       expect([id1, id3, id5].map((id) => has(storage, id, Tag))).toStrictEqual([
         false,

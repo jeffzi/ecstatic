@@ -15,19 +15,11 @@ const { ArchClass_Frozen: Frozen } = components({ ArchClass_Frozen: {} });
 
 class Ship extends Archetype([Position, Health], [Frozen]) {}
 
-/**
- * Archetype-class constructors take one `never` parameter, so `new Ship()` is a
- * compile error. A caller can still cast past that guard; this produces the
- * argument such a caller would pass, so the runtime guard stays exercised.
- */
-const circumventCompileTimeGuard = (): never => undefined as never;
-
 describe("Archetype", () => {
   describe("when an archetype class is constructed", () => {
     it("throws", () => {
-      expect(() => new Ship(circumventCompileTimeGuard())).toThrow(
-        /archetype classes are declarations/,
-      );
+      // @ts-expect-error the types reject constructing a declaration; JavaScript callers can still do it
+      expect(() => new Ship()).toThrow(/archetype classes are declarations/);
     });
   });
 
@@ -65,7 +57,7 @@ describe("register", () => {
       const world = createWorld();
       class Boat extends Ship {}
 
-      expect(() => register(world, Boat)).toThrow(/must extend Archetype\(\) directly/);
+      expect(() => register(world, Boat)).toThrow("Boat");
     });
   });
 });

@@ -31,9 +31,7 @@ describe("getSources", () => {
 
     const result = getSources(world, GSSpec_Rel, target);
 
-    expect(result.length).toBe(2);
-    expect(result).toContain(source1);
-    expect(result).toContain(source2);
+    expect(result).toStrictEqual([source1, source2]);
   });
 
   it("fills the provided out array and returns the same reference", () => {
@@ -49,9 +47,7 @@ describe("getSources", () => {
     const result = getSources(world, GSSpec_Rel, target, out);
 
     expect(result).toBe(out);
-    expect(result.length).toBe(2);
-    expect(result).toContain(source1);
-    expect(result).toContain(source2);
+    expect(result).toStrictEqual([source1, source2]);
   });
 
   it("empties the out array on a stale target", () => {

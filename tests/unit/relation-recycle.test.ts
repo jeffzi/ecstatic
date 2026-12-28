@@ -29,6 +29,7 @@ describe("recycled slots and the reverse map", () => {
 
     // The freed index is recycled by the next spawn in this world
     const recycled = spawn(simple);
+
     expect(entityIndex(recycled)).toBe(entityIndex(target));
 
     expect(getSources(world, Rel, recycled)).toStrictEqual([]);
@@ -46,6 +47,7 @@ describe("recycled slots and the reverse map", () => {
     despawn(storage, source);
 
     const recycled = spawn(storage);
+
     expect(entityIndex(recycled)).toBe(entityIndex(source));
 
     expect(getSources(world, Rel, target)).toStrictEqual([]);

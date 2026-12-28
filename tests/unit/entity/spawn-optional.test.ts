@@ -1,22 +1,26 @@
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ComponentDescriptor } from "../../../src/ecstatic/component.js";
 import {
   archetype,
   components,
+  createWorld,
   despawn,
   despawnMany,
+  each,
+  enable,
+  enableMany,
   type EntityId,
   get,
   getSources,
+  getTarget,
   has,
+  hasAny,
+  register,
   relation,
   spawn,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { getRelationMeta } from "../../../src/ecstatic/relation.js";
-import { createWorld, register } from "../../../src/ecstatic/world.js";
-import { rowOf } from "../fixtures.js";
 
 const { SpawnOptPosition: Position } = components({
   SpawnOptPosition: { x: 0, y: 0 },
@@ -27,34 +31,29 @@ const { SpawnOptShield: Shield } = components({
 const { SpawnOptStunned: Stunned } = components({ SpawnOptStunned: {} });
 const { SpawnOptOnFire: OnFire } = components({ SpawnOptOnFire: {} });
 
+/** A storage of positions with the given optional components, in a new world. */
 function createStorage<const O extends readonly ComponentDescriptor[]>(optionals: O) {
   const world = createWorld();
   return register(world, archetype([Position], optionals));
 }
 
 describe("spawn with optionals", () => {
-  it("sets mask to 0 on spawn", () => {
+  it("leaves an optional component disabled by default", () => {
     const storage = createStorage([Stunned]);
 
     const id = spawn(storage);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 
   it("enables an optional data component and patches listed fields on record override", () => {
     const storage = createStorage([Shield]);
 
     const id = spawn(storage, { SpawnOptShield: { hp: 200 } });
-    const row = rowOf(storage, id);
 
-    const bit = storage.archetype.optionalBits.get("SpawnOptShield");
-
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(200);
-    expect(soa["defense"]?.[row]).toBe(10);
+    expect(has(storage, id, Shield)).toBe(true);
+    expect(get(storage, id, Shield.hp)).toBe(200);
+    expect(get(storage, id, Shield.defense)).toBe(10);
   });
 
   it("leaves optionals disabled on override false or omission", () => {
@@ -62,29 +61,22 @@ describe("spawn with optionals", () => {
 
     const id = spawn(storage, { SpawnOptStunned: false });
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    expect(hasAny(storage, id, [Stunned, OnFire])).toBe(false);
   });
 
   it("reflects exactly the enabled set for mixed overrides", () => {
-    const storage = createStorage([Shield, Stunned]);
+    const storage = createStorage([Shield, Stunned, OnFire]);
 
     const id = spawn(storage, {
       SpawnOptPosition: { x: 5, y: 0 },
       SpawnOptShield: true,
       SpawnOptStunned: true,
     });
-    const row = rowOf(storage, id);
 
-    const positionSoa = storage.columns.get(Position);
-
-    assert(positionSoa != null);
-    expect(positionSoa["x"]?.[row]).toBe(5);
-    expect(positionSoa["y"]?.[row]).toBe(0);
-    const shieldBit = storage.archetype.optionalBits.get("SpawnOptShield");
-    assert(shieldBit != null);
-    const stunnedBit = storage.archetype.optionalBits.get("SpawnOptStunned");
-    assert(stunnedBit != null);
-    expect(storage.mask[row]).toBe(shieldBit | stunnedBit);
+    expect(get(storage, id, Position.x)).toBe(5);
+    expect(get(storage, id, Position.y)).toBe(0);
+    expect(has(storage, id, [Shield, Stunned])).toBe(true);
+    expect(has(storage, id, OnFire)).toBe(false);
   });
 
   it("applies the optional override grammar to every entity in spawnMany", () => {
@@ -92,17 +84,10 @@ describe("spawn with optionals", () => {
 
     const ids = spawnMany(storage, 3, { SpawnOptShield: { hp: 75 }, SpawnOptStunned: false });
 
-    const shieldBit = storage.archetype.optionalBits.get("SpawnOptShield");
-
-    assert(shieldBit != null);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    for (const id of ids) {
-      const row = rowOf(storage, id);
-      expect(storage.mask[row]).toBe(shieldBit);
-      expect(soa["hp"]?.[row]).toBe(75);
-      expect(soa["defense"]?.[row]).toBe(10);
-    }
+    expect(ids.map((id) => has(storage, id, Shield))).toStrictEqual([true, true, true]);
+    expect(ids.map((id) => has(storage, id, Stunned))).toStrictEqual([false, false, false]);
+    expect(ids.map((id) => get(storage, id, Shield.hp))).toStrictEqual([75, 75, 75]);
+    expect(ids.map((id) => get(storage, id, Shield.defense))).toStrictEqual([10, 10, 10]);
   });
 });
 
@@ -114,13 +99,12 @@ describe("spawn pre-population on recycled slots", () => {
     despawn(storage, idA);
 
     const idB = spawn(storage);
-    const row = rowOf(storage, idB);
 
-    const soa = storage.columns.get(Shield);
+    // Enabling without values shows what the disabled component holds.
+    enable(storage, idB, Shield);
 
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(50);
-    expect(soa["defense"]?.[row]).toBe(10);
+    expect(get(storage, idB, Shield.hp)).toBe(50);
+    expect(get(storage, idB, Shield.defense)).toBe(10);
   });
 
   it("re-populates optional defaults on recycled slots through the spawnMany batch path", () => {
@@ -131,15 +115,11 @@ describe("spawn pre-population on recycled slots", () => {
 
     const ids = spawnMany(storage, 3);
 
-    const soa = storage.columns.get(Shield);
-
-    assert(soa != null);
-    for (const id of ids) {
-      const row = rowOf(storage, id);
-      expect(has(storage, id, Shield)).toBe(false);
-      expect(soa["hp"]?.[row]).toBe(50);
-      expect(soa["defense"]?.[row]).toBe(10);
-    }
+    expect(ids.map((id) => has(storage, id, Shield))).toStrictEqual([false, false, false]);
+    // Enabling without values shows what the disabled component holds.
+    enableMany(storage, { SpawnOptShield: true });
+    expect(ids.map((id) => get(storage, id, Shield.hp))).toStrictEqual([50, 50, 50]);
+    expect(ids.map((id) => get(storage, id, Shield.defense))).toStrictEqual([10, 10, 10]);
   });
 });
 
@@ -151,11 +131,13 @@ describe("spawn mixing optional relations with plain optionals", () => {
 
     const id = spawn(storage, { SpawnOptShield: { hp: 7 } });
 
-    const row = rowOf(storage, id);
-    expect(storage.mask[row]).toBe(storage.optionalBitLookup.get(Shield));
-    const followsMeta = getRelationMeta(Follows);
-    assert(followsMeta != null);
-    expect(storage.columns.get(followsMeta)?.["target"]?.[row]).toBe(0);
+    expect(has(storage, id, Shield)).toBe(true);
+    expect(getTarget(world, id, Follows)).toBeUndefined();
+    const linked: number[] = [];
+    each(storage, { all: [Follows] }, (e) => {
+      linked.push(e.id);
+    });
+    expect(linked).toStrictEqual([]);
   });
 
   it("spawnMany birth-links every row of the batch to the optional relation's target", () => {
@@ -186,9 +168,12 @@ describe("spawn mixing optional relations with plain optionals", () => {
 
     const id = spawn(storage, overrides);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(
-      storage.archetype.optionalBits.get("SpawnOptRelation_ReadOnceRecordOwner"),
-    );
+    const linked: number[] = [];
+    each(storage, { all: [Owner] }, (e) => {
+      linked.push(e.id);
+    });
+
+    expect(linked).toStrictEqual([id]);
     expect(get(storage, id, Owner.target)).toBe(target);
     expect(getSources(world, Owner, target)).toStrictEqual([id]);
     expect(reads).toBe(1);

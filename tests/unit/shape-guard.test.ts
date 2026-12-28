@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { type ArchetypeDescriptor, archetype } from "../../src/ecstatic/archetype.js";
 import { component } from "../../src/ecstatic/component.js";
+import { createWorld, register, type Storage } from "../../src/ecstatic/index.js";
 import { relation } from "../../src/ecstatic/relation.js";
 import {
   assertComponentShape,
@@ -9,7 +10,6 @@ import {
   assertShape,
   isStorageComponent,
 } from "../../src/ecstatic/shape-guard.js";
-import { createWorld, register, type Storage } from "../../src/ecstatic/world.js";
 import { asMutableDescriptor } from "./fixtures.js";
 
 const Position = component("Position", { x: 0, y: 0 });

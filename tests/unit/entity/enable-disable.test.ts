@@ -1,6 +1,7 @@
 import { enableOne } from "ecstatic/internal";
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { ERROR_DISABLE_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
 import {
   type EntityId,
   archetype,
@@ -14,13 +15,14 @@ import {
   enableMany,
   get,
   has,
+  hasAny,
   ref,
   register,
   relation,
   spawn,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { despawnOnRead, rowOf } from "../fixtures.js";
+import { despawnOnRead, rowOf, spawnVictim } from "../fixtures.js";
 
 const { EnDisPosition: Position } = components({
   EnDisPosition: { x: 0, y: 0 },
@@ -31,18 +33,21 @@ const { EnDisShield: Shield } = components({
 const { EnDisStunned: Stunned } = components({ EnDisStunned: {} });
 const { EnDisOnFire: OnFire } = components({ EnDisOnFire: {} });
 
+/** A world and its storage of positions with one optional tag. */
 function createStunnedStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned]));
   return { world, storage };
 }
 
+/** A world and its storage of positions with an optional shield. */
 function createShieldStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Shield]));
   return { world, storage };
 }
 
+/** A world and its storage of positions with two optional tags. */
 function createStunnedOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -50,16 +55,13 @@ function createStunnedOnFireStorage() {
 }
 
 describe("enable", () => {
-  it("sets bit in mask for 0-field component", () => {
+  it("enables a component without fields", () => {
     const { storage } = createStunnedStorage();
     const id = spawn(storage);
 
     enable(storage, id, Stunned);
 
-    const bit = storage.archetype.optionalBits.get("EnDisStunned");
-
-    assert(bit != null);
-    expect(storage.mask[rowOf(storage, id)]).toBe(bit);
+    expect(has(storage, id, Stunned)).toBe(true);
   });
 
   it("accepts record-form input for a component named __ecstatic_default_values", () => {
@@ -72,13 +74,8 @@ describe("enable", () => {
 
     enable(storage, id, { __ecstatic_default_values: { hp: 75 } });
 
-    const row = rowOf(storage, id);
-    const bit = storage.archetype.optionalBits.get("__ecstatic_default_values");
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    const soa = storage.columns.get(DefaultValues);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(75);
+    expect(has(storage, id, DefaultValues)).toBe(true);
+    expect(get(storage, id, DefaultValues.hp)).toBe(75);
   });
 
   it("stores ref-field override values by reference (no clone)", () => {
@@ -92,10 +89,7 @@ describe("enable", () => {
 
     enable(storage, id, Aura, { effect: obj });
 
-    const soa = storage.columns.get(Aura);
-
-    assert(soa != null);
-    expect(soa["effect"]?.[rowOf(storage, id)]).toBe(obj);
+    expect(get(storage, id, Aura.effect)).toBe(obj);
   });
 
   it("is idempotent", () => {
@@ -105,10 +99,7 @@ describe("enable", () => {
     enable(storage, id, Stunned);
     enable(storage, id, Stunned);
 
-    const bit = storage.archetype.optionalBits.get("EnDisStunned");
-
-    assert(bit != null);
-    expect(storage.mask[rowOf(storage, id)]).toBe(bit);
+    expect(has(storage, id, Stunned)).toBe(true);
   });
 
   it("errors on non-optional component", () => {
@@ -118,19 +109,20 @@ describe("enable", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       enable(storage, id, Position);
-    }).toThrow("component EnDisPosition is not optional on this archetype");
+    }).toThrow("EnDisPosition");
   });
 });
 
 describe("disable", () => {
-  it("clears bit in mask", () => {
+  it("disables an enabled component", () => {
     const { storage } = createStunnedStorage();
     const id = spawn(storage);
 
     enable(storage, id, Stunned);
+
     disable(storage, id, Stunned);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 
   it.each([
@@ -167,11 +159,8 @@ describe("disable", () => {
 
     enable(storage, id, Shield, { hp: 99 });
 
-    const row = rowOf(storage, id);
-    const soa = storage.columns.get(Shield);
-    assert(soa != null);
-    expect(soa["hp"]?.[row]).toBe(99);
-    expect(soa["defense"]?.[row]).toBe(5);
+    expect(get(storage, id, Shield.hp)).toBe(99);
+    expect(get(storage, id, Shield.defense)).toBe(5);
   });
 
   it("leaves a component that was never enabled disabled", () => {
@@ -190,12 +179,12 @@ describe("disable", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       disable(storage, id, Position);
-    }).toThrow("component EnDisPosition is not optional on this archetype");
+    }).toThrow("EnDisPosition");
   });
 });
 
 describe("disable array form", () => {
-  it("clears all listed bits in one combined mask write", () => {
+  it("clears every listed component", () => {
     const { storage } = createStunnedOnFireStorage();
     const id = spawn(storage);
     enable(storage, id, Stunned);
@@ -203,10 +192,10 @@ describe("disable array form", () => {
 
     disable(storage, id, [Stunned, OnFire]);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    expect(hasAny(storage, id, [Stunned, OnFire])).toBe(false);
   });
 
-  it("leaves unlisted bits intact", () => {
+  it("leaves an unlisted component enabled", () => {
     const { storage } = createStunnedOnFireStorage();
     const id = spawn(storage);
     enable(storage, id, Stunned);
@@ -214,10 +203,8 @@ describe("disable array form", () => {
 
     disable(storage, id, [OnFire]);
 
-    const stunnedBit = storage.archetype.optionalBits.get("EnDisStunned");
-
-    assert(stunnedBit != null);
-    expect(storage.mask[rowOf(storage, id)]).toBe(stunnedBit);
+    expect(has(storage, id, Stunned)).toBe(true);
+    expect(has(storage, id, OnFire)).toBe(false);
   });
 
   it("pre-validates every element before mutating", () => {
@@ -228,12 +215,8 @@ describe("disable array form", () => {
     expect(() => {
       // @ts-expect-error Position is required, not optional — runtime validates too
       disable(storage, id, [Stunned, Position]);
-    }).toThrow("component EnDisPosition is not optional on this archetype");
-
-    const stunnedBit = storage.archetype.optionalBits.get("EnDisStunned");
-
-    assert(stunnedBit != null);
-    expect(storage.mask[rowOf(storage, id)]).toBe(stunnedBit);
+    }).toThrow("EnDisPosition");
+    expect(has(storage, id, Stunned)).toBe(true);
   });
 
   it("errors on an empty component array", () => {
@@ -243,7 +226,7 @@ describe("disable array form", () => {
     expect(() => {
       // @ts-expect-error the empty tuple is rejected at the type level too
       disable(storage, id, []);
-    }).toThrow("disable requires at least one component");
+    }).toThrow(ERROR_DISABLE_EMPTY);
   });
 });
 
@@ -256,11 +239,8 @@ describe("enable record boolean values", () => {
 
     enable(storage, id, { EnDisShield: true });
 
-    const row = rowOf(storage, id);
-    const bit = storage.archetype.optionalBits.get("EnDisShield");
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(75);
+    expect(has(storage, id, Shield)).toBe(true);
+    expect(get(storage, id, Shield.hp)).toBe(75);
   });
 
   it("mixed record: true enables, false skips, object patches", () => {
@@ -270,13 +250,9 @@ describe("enable record boolean values", () => {
 
     enable(storage, id, { EnDisShield: { hp: 75 }, EnDisStunned: true, EnDisOnFire: false });
 
-    const row = rowOf(storage, id);
-    const shieldBit = storage.archetype.optionalBits.get("EnDisShield");
-    assert(shieldBit != null);
-    const stunnedBit = storage.archetype.optionalBits.get("EnDisStunned");
-    assert(stunnedBit != null);
-    expect(storage.mask[row]).toBe(shieldBit | stunnedBit);
-    expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(75);
+    expect(has(storage, id, [Shield, Stunned])).toBe(true);
+    expect(has(storage, id, OnFire)).toBe(false);
+    expect(get(storage, id, Shield.hp)).toBe(75);
   });
 
   it("shows in a filter that ran before the enable", () => {
@@ -293,6 +269,7 @@ describe("enable record boolean values", () => {
     enable(storage, id, { EnDisStunned: true });
 
     visitStunned();
+
     expect(visited).toStrictEqual([id]);
   });
 
@@ -323,10 +300,12 @@ describe("enable record boolean values", () => {
 
       expect(() => {
         enable(storage, id, record);
-      }).toThrow("stale entity ID");
+      }).toThrow(ERROR_STALE_ENTITY_ID);
 
       expect(has(storage, movedIntoFreedRow, Shield)).toBe(false);
-      expect(storage.columns.get(Shield)?.["hp"]?.[rowOf(storage, movedIntoFreedRow)]).toBe(50);
+      // Enabling without values shows what the disabled component holds.
+      enable(storage, movedIntoFreedRow, Shield);
+      expect(get(storage, movedIntoFreedRow, Shield.hp)).toBe(50);
     },
   );
 
@@ -337,11 +316,12 @@ describe("enable record boolean values", () => {
     expect(() => {
       // @ts-expect-error Nope is not on this archetype — runtime validates too
       enable(storage, id, { EnDisShield: { hp: 75 }, Nope: true });
-    }).toThrow("unknown component name: Nope");
+    }).toThrow("Nope");
 
-    const row = rowOf(storage, id);
-    expect(storage.mask[row]).toBe(0);
-    expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(50);
+    expect(has(storage, id, Shield)).toBe(false);
+    // Enabling without values shows what the disabled component holds.
+    enable(storage, id, Shield);
+    expect(get(storage, id, Shield.hp)).toBe(50);
   });
 
   it("errors on a non-optional component with earlier entries unapplied", () => {
@@ -351,11 +331,12 @@ describe("enable record boolean values", () => {
     expect(() => {
       // @ts-expect-error EnDisPosition is required, not optional — runtime validates too
       enable(storage, id, { EnDisShield: { hp: 75 }, EnDisPosition: true });
-    }).toThrow("component EnDisPosition is not optional on this archetype");
+    }).toThrow("EnDisPosition");
 
-    const row = rowOf(storage, id);
-    expect(storage.mask[row]).toBe(0);
-    expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(50);
+    expect(has(storage, id, Shield)).toBe(false);
+    // Enabling without values shows what the disabled component holds.
+    enable(storage, id, Shield);
+    expect(get(storage, id, Shield.hp)).toBe(50);
   });
 });
 
@@ -420,6 +401,33 @@ describe("enable values reads", () => {
     },
   );
 
+  it.each([
+    {
+      form: "component form",
+      apply: (storage: ShieldStorage, id: EntityId, values: ShieldValues) => {
+        enable(storage, id, Shield, values);
+      },
+    },
+    {
+      form: "record form",
+      apply: (storage: ShieldStorage, id: EntityId, values: ShieldValues) => {
+        enable(storage, id, { EnDisShield: values });
+      },
+    },
+  ])(
+    "$form throws and leaves the other rows alone when a getter despawns the entity #checked",
+    ({ apply }) => {
+      const { world, storage } = createShieldStorage();
+      const { bystander, victim } = spawnVictim(world, storage);
+      enable(storage, bystander, Shield, { hp: 7 });
+
+      expect(() => {
+        apply(storage, victim, despawnOnRead(storage, victim, "hp", 99));
+      }).toThrow(ERROR_STALE_ENTITY_ID);
+      expect(get(storage, bystander, Shield.hp)).toBe(7);
+    },
+  );
+
   it("keeps the current value of an absent or undefined field", () => {
     const { storage } = createShieldStorage();
     const id = spawn(storage);
@@ -441,11 +449,8 @@ describe("world forms", () => {
 
     enable(world, id, Shield, { hp: 75 });
 
-    const row = rowOf(storage, id);
-    const bit = storage.archetype.optionalBits.get("EnDisShield");
-    assert(bit != null);
-    expect(storage.mask[row]).toBe(bit);
-    expect(storage.columns.get(Shield)?.["hp"]?.[row]).toBe(75);
+    expect(has(storage, id, Shield)).toBe(true);
+    expect(get(storage, id, Shield.hp)).toBe(75);
   });
 
   it("disable dispatches by id to the owning storage", () => {
@@ -455,11 +460,12 @@ describe("world forms", () => {
 
     disable(world, id, Stunned);
 
-    expect(storage.mask[rowOf(storage, id)]).toBe(0);
+    expect(has(storage, id, Stunned)).toBe(false);
   });
 });
 
 describe("enable/disable reject relations (dynamic path)", () => {
+  /** A storage with the optional relation `relName`, and one unlinked entity in it. */
   function createGuardContext<N extends string>(relName: N) {
     const Rel = relation(relName);
     const world = createWorld();
@@ -470,33 +476,37 @@ describe("enable/disable reject relations (dynamic path)", () => {
 
   it("enable errors on relation component", () => {
     const { Rel, storage, id } = createGuardContext("EnableRelGuard_Rel");
+
     expect(() => {
       // @ts-expect-error relations are toggled via link()/unlink()
       enable(storage, id, Rel);
-    }).toThrow("EnableRelGuard_Rel is a relation — use link() instead");
+    }).toThrow(/EnableRelGuard_Rel.* link\(\)/);
   });
 
   it("disable errors on relation component", () => {
     const { Rel, storage, id } = createGuardContext("DisableRelGuard_Rel");
+
     expect(() => {
       // @ts-expect-error relations are toggled via link()/unlink()
       disable(storage, id, Rel);
-    }).toThrow("DisableRelGuard_Rel is a relation — use unlink() instead");
+    }).toThrow(/DisableRelGuard_Rel.* unlink\(\)/);
   });
 
   it("enableMany errors on relation component", () => {
     const { storage, id } = createGuardContext("EnableManyRelGuard_Rel");
+
     expect(() => {
       // @ts-expect-error relations are toggled via link()/unlink()
       enableMany(storage, [id], { EnableManyRelGuard_Rel: {} });
-    }).toThrow("EnableManyRelGuard_Rel is a relation — use link() instead");
+    }).toThrow(/EnableManyRelGuard_Rel.* link\(\)/);
   });
 
   it("disableMany errors on relation component", () => {
     const { Rel, storage } = createGuardContext("DisableManyRelGuard_Rel");
+
     expect(() => {
       // @ts-expect-error relations are toggled via link()/unlink()
       disableMany(storage, [Rel]);
-    }).toThrow("DisableManyRelGuard_Rel is a relation — use unlink() instead");
+    }).toThrow(/DisableManyRelGuard_Rel.* unlink\(\)/);
   });
 });

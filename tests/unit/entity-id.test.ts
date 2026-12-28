@@ -7,6 +7,7 @@ import {
   initialEntityId,
   MAX_GEN,
   MAX_INDEX,
+  OVERFLOW_MSG,
 } from "../../src/ecstatic/entity-id.js";
 
 describe("generational IDs", () => {
@@ -21,20 +22,24 @@ describe("generational IDs", () => {
     expect(entityGen(eid)).toBe(highestGen);
   });
 
-  it("initial_entity_id packs gen=1 for a fresh slot", () => {
+  it("initialEntityId packs generation 1 for a fresh slot", () => {
     const index = 42;
+
     const eid = initialEntityId(index);
+
     expect(entityIndex(eid)).toBe(index);
     expect(entityGen(eid)).toBe(1);
   });
 
-  it("rejects fresh entity indices at the derived index limit", () => {
+  it("accepts the highest entity index", () => {
     expect(() => {
       assertEntityIndex(MAX_INDEX - 1);
     }).not.toThrow();
+  });
 
+  it("rejects the entity index past the highest", () => {
     expect(() => {
       assertEntityIndex(MAX_INDEX);
-    }).toThrow(new RegExp(String(MAX_INDEX - 1)));
+    }).toThrow(OVERFLOW_MSG);
   });
 });

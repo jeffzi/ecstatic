@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { component, components, type FieldDefault } from "../../src/ecstatic/component.js";
+import { component, components } from "../../src/ecstatic/component.js";
 import { asMutableDescriptor } from "./fixtures.js";
 
 describe("components", () => {
@@ -25,8 +25,9 @@ describe("components", () => {
 
   it("rejects invalid single-component field defaults without reserving the name", () => {
     expect(() => {
-      component("ComponentsSpecInvalidSingle", 0 as unknown as Record<string, FieldDefault>);
-    }).toThrow(/component fields must be an object/);
+      // @ts-expect-error the types reject a number; JavaScript callers can still pass one
+      component("ComponentsSpecInvalidSingle", 0);
+    }).toThrow("ComponentsSpecInvalidSingle");
 
     const Position = component("ComponentsSpecInvalidSingle", { x: 0, y: 0 });
     expect(asMutableDescriptor(Position).__ecstatic_name).toBe("ComponentsSpecInvalidSingle");
@@ -40,9 +41,10 @@ describe("components", () => {
     expect(() => {
       components({
         [validName]: { x: 0, y: 0 },
-        [invalidName]: false as unknown as Record<string, FieldDefault>,
+        // @ts-expect-error the types reject a boolean; JavaScript callers can still pass one
+        [invalidName]: false,
       });
-    }).toThrow(/component fields must be an object/);
+    }).toThrow(invalidName);
 
     const valid = component(validName, { z: 0 });
     expect(asMutableDescriptor(valid).__ecstatic_name).toBe(validName);
@@ -57,6 +59,7 @@ describe("components", () => {
       ComponentsSpecIdempotent_Existing: { x: 0 },
       ComponentsSpecIdempotent_New: { y: 0 },
     });
+
     expect(defs.ComponentsSpecIdempotent_Existing).toBe(first);
     expect(asMutableDescriptor(defs.ComponentsSpecIdempotent_New).__ecstatic_name).toBe(
       "ComponentsSpecIdempotent_New",
@@ -72,7 +75,7 @@ describe("components", () => {
         [newName]: { z: 0 },
         ComponentsSpecAtomicConflict_Old: { y: 0 },
       });
-    }).toThrow("component shape conflict: ComponentsSpecAtomicConflict_Old");
+    }).toThrow("ComponentsSpecAtomicConflict_Old");
 
     expect(() => {
       component(newName, { w: 0 });

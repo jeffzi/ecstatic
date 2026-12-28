@@ -1,16 +1,17 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { MAX_INDEX } from "../../../src/ecstatic/entity-id.js";
+import { MAX_INDEX, OVERFLOW_MSG } from "../../../src/ecstatic/entity-id.js";
 import {
   alive,
   archetype,
   components,
+  createWorld,
   despawn,
   type EntityId,
   get,
+  register,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { createWorld, register } from "../../../src/ecstatic/world.js";
 
 const { SpawnManyTestPosition: Position } = components({
   SpawnManyTestPosition: { x: 0, y: 0 },
@@ -55,17 +56,12 @@ describe("spawnMany", () => {
       const Arch = archetype([Position, Shield]);
       const storage = register(world, Arch);
 
-      spawnMany(storage, 2, {
+      const ids = spawnMany(storage, 2, {
         SpawnManyTestShield: { hp: 75 },
       });
 
-      const shield = storage.columns.get(Shield);
-
-      assert(shield != null);
-      for (let i = 0; i < 2; i++) {
-        expect(shield["hp"]?.[i]).toBe(75);
-        expect(shield["defense"]?.[i]).toBe(10);
-      }
+      expect(ids.map((id) => get(storage, id, Shield.hp))).toStrictEqual([75, 75]);
+      expect(ids.map((id) => get(storage, id, Shield.defense))).toStrictEqual([10, 10]);
     });
   });
 
@@ -118,6 +114,7 @@ describe("spawnMany", () => {
     const Arch = archetype([Position]);
     const storage = register(world, Arch);
     const buf = spawnMany(storage, 3);
+
     expect(buf).toHaveLength(3);
 
     const result = spawnMany(storage, 0, buf);
@@ -159,6 +156,7 @@ describe("spawnMany", () => {
       const storage = register(world, Arch);
 
       const buf = spawnMany(storage, 5);
+
       expect(buf).toHaveLength(5);
 
       // Now spawn only 2 into the same buffer — tail (indices 2-4) must be cleared
@@ -232,7 +230,7 @@ describe("spawnMany", () => {
       // spawn 3 — freelist covers 1, needs 2 fresh → overflows.
       expect(() => {
         spawnMany(storage, 3);
-      }).toThrow("entity index overflow");
+      }).toThrow(OVERFLOW_MSG);
 
       expect(storage.n).toBe(beforeN);
       expect(world.nextIndex).toBe(beforeNextIndex);

@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_GEN } from "../../../src/ecstatic/entity-id.js";
+import { entityIndex, MAX_GEN } from "../../../src/ecstatic/entity-id.js";
+import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
 import {
   alive,
   archetype,
   components,
+  createWorld,
   despawn,
   type EntityId,
   get,
   has,
+  register,
   spawn,
 } from "../../../src/ecstatic/index.js";
-import { createWorld, register } from "../../../src/ecstatic/world.js";
 
 const { AliveTestPosition: Position } = components({
   AliveTestPosition: { x: 0, y: 0 },
@@ -32,6 +34,21 @@ describe("alive", () => {
     const id = spawn(storage1);
 
     expect(alive(storage2, id)).toBe(true);
+  });
+
+  it("returns false for a stale ID after index reuse", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const oldId = spawn(storage);
+    despawn(storage, oldId);
+
+    const newId = spawn(storage);
+
+    expect(alive(storage, oldId)).toBe(false);
+    expect(alive(storage, newId)).toBe(true);
+    // LIFO freelist: the freed index is reused with a bumped generation
+    expect(entityIndex(newId)).toBe(entityIndex(oldId));
+    expect(newId).not.toBe(oldId);
   });
 });
 
@@ -101,8 +118,8 @@ describe("id 0 before the first spawn", () => {
     const world = createWorld();
     const storage = register(world, archetype([Position], [Health]));
 
-    expect(() => has(storage, ZERO, Health)).toThrow("stale entity ID");
-    expect(() => get(storage, ZERO, Position.x)).toThrow("stale entity ID");
+    expect(() => has(storage, ZERO, Health)).toThrow(ERROR_STALE_ENTITY_ID);
+    expect(() => get(storage, ZERO, Position.x)).toThrow(ERROR_STALE_ENTITY_ID);
   });
 
   it("leaves the first entity's id at generation 1 of slot 0", () => {

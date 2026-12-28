@@ -18,6 +18,7 @@ const { MatcherPosition: Position } = components({ MatcherPosition: { x: 0, y: 0
 const { MatcherStunned: Stunned } = components({ MatcherStunned: {} });
 const { MatcherOnFire: OnFire } = components({ MatcherOnFire: {} });
 
+/** A world and its storage of positions with two optional tags. */
 function createStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -81,6 +82,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, () => {
       count += 1;
     });
+
     expect(count).toBe(0);
   });
 
@@ -88,14 +90,15 @@ describe("matched[] synchronization", () => {
     const { storage } = createStorage();
     each(storage, { all: [Stunned] }, () => {});
 
-    spawnMany(storage, 3, { MatcherStunned: true });
+    const stunned = spawnMany(storage, 3, { MatcherStunned: true });
     spawnMany(storage, 2);
 
-    let count = 0;
-    each(storage, { all: [Stunned] }, () => {
-      count += 1;
+    const visited: number[] = [];
+    each(storage, { all: [Stunned] }, (e) => {
+      visited.push(e.id);
     });
-    expect(count).toBe(3);
+
+    expect(visited).toStrictEqual(stunned.toReversed());
   });
 
   it("despawn swap carries the matched flags of the moved row", () => {
@@ -114,6 +117,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, (e) => {
       visited.push(e.id);
     });
+
     expect(visited).toStrictEqual([id3]);
   });
 
@@ -142,7 +146,8 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, (e) => {
       visited.push(e.id);
     });
-    expect(new Set(visited)).toStrictEqual(new Set([ids[4], ids[5]]));
+
+    expect(visited).toStrictEqual([id4, id5]);
   });
 
   it("refresh leaves unrelated matchers' visit sets intact", () => {
@@ -161,6 +166,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [OnFire] }, (e) => {
       onFireVisited.push(e.id);
     });
+
     expect(onFireVisited).toStrictEqual([id1]);
 
     const stunnedVisited: number[] = [];

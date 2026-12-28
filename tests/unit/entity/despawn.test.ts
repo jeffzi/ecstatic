@@ -1,19 +1,22 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { entityIndex, MAX_GEN } from "../../../src/ecstatic/entity-id.js";
+import { entityIndex } from "../../../src/ecstatic/entity-id.js";
+import { ERROR_WRONG_STORAGE } from "../../../src/ecstatic/errors.js";
 import {
   alive,
   archetype,
   components,
+  createWorld,
   despawn,
   despawnMany,
   each,
   get,
   ref,
+  register,
   spawn,
   spawnMany,
 } from "../../../src/ecstatic/index.js";
-import { createWorld, register } from "../../../src/ecstatic/world.js";
+import { spendGenerations } from "../fixtures.js";
 
 const { DespawnTestPosition: Position } = components({
   DespawnTestPosition: { x: 0, y: 0 },
@@ -45,6 +48,7 @@ describe("despawn", () => {
 
     // Without a new occupant, a stale row index would still find the moved row's old data.
     const id4 = spawn(storage, { DespawnTestPosition: { x: 70 } });
+
     expect(get(storage, id1, Position.x)).toBe(10);
     expect(get(storage, id3, Position.x)).toBe(50);
     const visited: number[] = [];
@@ -70,25 +74,6 @@ describe("despawn", () => {
     }).not.toThrow();
     expect(alive(storage, newId)).toBe(true);
     expect(storage.n).toBe(1);
-  });
-});
-
-describe("alive", () => {
-  describe("storage overload", () => {
-    it("returns false for stale IDs after index reuse", () => {
-      const world = createWorld();
-      const Arch = archetype([Position]);
-      const storage = register(world, Arch);
-      const oldId = spawn(storage);
-      despawn(storage, oldId);
-      const newId = spawn(storage);
-
-      expect(alive(storage, oldId)).toBe(false);
-      expect(alive(storage, newId)).toBe(true);
-      // LIFO freelist: the freed index is reused with a bumped generation
-      expect(entityIndex(newId)).toBe(entityIndex(oldId));
-      expect(newId).not.toBe(oldId);
-    });
   });
 });
 
@@ -119,7 +104,7 @@ describe("despawn safety checks", () => {
 
     expect(() => {
       despawn(storage2, id);
-    }).toThrow("entity ID does not belong to this storage");
+    }).toThrow(ERROR_WRONG_STORAGE);
   });
 
   it("errors under DEBUG when despawnMany lists a live ID of another storage #checked", () => {
@@ -130,7 +115,7 @@ describe("despawn safety checks", () => {
 
     expect(() => {
       despawnMany(storage2, [id]);
-    }).toThrow("entity ID does not belong to this storage");
+    }).toThrow(ERROR_WRONG_STORAGE);
   });
 
   it("reissues a slot's first id after 1,023 distinct ids", () => {
@@ -168,6 +153,7 @@ describe("despawn safety checks", () => {
     const col = storage.columns.get(RefComp);
 
     assert(col != null);
+
     // After swap-pop, tail slot (index 1) must be cleared to release the ref
     expect(col["handle"]?.[1]).toBeUndefined();
   });
@@ -189,9 +175,6 @@ describe("despawn safety checks", () => {
   });
 });
 
-/** Number of distinct generations a slot hands out before its ids repeat. */
-const SLOT_GENERATIONS = MAX_GEN - 1;
-
 /**
  * World with a slot one despawn away from wrapping.
  *
@@ -204,11 +187,7 @@ function createWrappingSlot() {
   const world = createWorld();
   const storage = register(world, archetype([Position]));
   const held = spawn(storage);
-  let occupant = held;
-  for (let i = 1; i < SLOT_GENERATIONS; i++) {
-    despawn(storage, occupant);
-    occupant = spawn(storage);
-  }
+  const occupant = spendGenerations(storage, held);
   return { held, occupant, storage, world };
 }
 

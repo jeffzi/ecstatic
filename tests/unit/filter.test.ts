@@ -10,6 +10,7 @@ import {
   register,
   spawn,
 } from "../../src/ecstatic/index.js";
+import { Alpha, Beta, createParityStorage, Delta, Gamma } from "./fixtures.js";
 
 const { FilterPosition: Position } = components({ FilterPosition: { x: 0, y: 0 } });
 const { FilterVelocity: Velocity } = components({ FilterVelocity: { vx: 0, vy: 0 } });
@@ -17,12 +18,14 @@ const { FilterStunned: Stunned } = components({ FilterStunned: {} });
 const { FilterOnFire: OnFire } = components({ FilterOnFire: {} });
 const { FilterFrozen: Frozen } = components({ FilterFrozen: {} });
 
+/** A world and its storage of positions with one optional tag. */
 function createOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [OnFire]));
   return { world, storage };
 }
 
+/** A world and its storage of positions with two optional tags. */
 function createStunnedOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -108,15 +111,15 @@ describe("filtered each — edge cases", () => {
   it("filter with required comp in 'any': any-leg trivially passes", () => {
     const { storage } = createOnFireStorage();
 
-    spawn(storage);
-    spawn(storage);
+    const id1 = spawn(storage);
+    const id2 = spawn(storage);
 
     const visited: number[] = [];
     each(storage, { any: [Position, OnFire] }, (e) => {
       visited.push(e.id);
     });
 
-    expect(visited).toHaveLength(2);
+    expect(visited).toStrictEqual([id2, id1]);
   });
 
   it("filter with required comp in 'none': storage skipped", () => {
@@ -139,6 +142,7 @@ describe("filtered each — edge cases", () => {
 
     enable(storage, id1, OnFire);
     disable(storage, id1, OnFire);
+
     let count = 0;
     each(storage, { all: [OnFire] }, () => {
       count += 1;
@@ -219,38 +223,13 @@ describe("filtered each — array shorthand", () => {
 });
 
 describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", () => {
-  const { ParityAlpha: Alpha } = components({ ParityAlpha: {} });
-  const { ParityBeta: Beta } = components({ ParityBeta: {} });
-  const { ParityGamma: Gamma } = components({ ParityGamma: {} });
-  const { ParityDelta: Delta } = components({ ParityDelta: {} });
-
-  function createParityStorage() {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Alpha, Beta, Gamma, Delta]));
-    return { world, storage };
-  }
-
-  type ParityStorage = ReturnType<typeof createParityStorage>["storage"];
-
-  function registerMatcher(storage: ParityStorage): void {
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, () => {});
-  }
-
-  function matchedIds(storage: ParityStorage): number[] {
-    const visited: number[] = [];
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, (e) => {
-      visited.push(e.id);
-    });
-    return visited;
-  }
-
   it("maintains the matched set across all/any/none transitions (per-entity enable/disable)", () => {
-    const { storage } = createParityStorage();
+    const { storage, matchedIds } = createParityStorage();
 
     // Register BEFORE mutating so enable/disable flow through the incremental
     // refresh — not the matcher's one-shot backfill, which would mask a
     // predicate bug.
-    registerMatcher(storage);
+    matchedIds();
 
     spawn(storage); // {} → no match
     const alpha = spawn(storage); // {Alpha} → no match (any-clause guard)
@@ -270,16 +249,16 @@ describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", ()
     enable(storage, betaGamma, Beta);
     enable(storage, betaGamma, Gamma);
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([alphaBeta, alphaGamma]));
+    expect(matchedIds()).toStrictEqual([alphaGamma, alphaBeta]);
 
     disable(storage, alphaBeta, Alpha);
-    expect(matchedIds(storage)).toStrictEqual([alphaGamma]);
+
+    expect(matchedIds()).toStrictEqual([alphaGamma]);
   });
 
   it("maintains the matched set for plain spawn and spawn-with-overrides", () => {
-    const { storage } = createParityStorage();
-
-    registerMatcher(storage);
+    const { storage, matchedIds } = createParityStorage();
+    matchedIds();
 
     spawn(storage); // zero mask → no match
     spawn(storage, { ParityAlpha: true }); // {Alpha} → no match (any-clause guard)
@@ -287,7 +266,7 @@ describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", ()
     const alphaGamma = spawn(storage, { ParityAlpha: true, ParityGamma: true });
     spawn(storage, { ParityAlpha: true, ParityBeta: true, ParityDelta: true }); // none excludes
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([alphaBeta, alphaGamma]));
+    expect(matchedIds()).toStrictEqual([alphaGamma, alphaBeta]);
   });
 });
 

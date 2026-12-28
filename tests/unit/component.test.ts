@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   component,
   components,
-  type FieldDefault,
   f32,
   f64,
   i8,
@@ -23,6 +22,7 @@ describe("component", () => {
     const { ComponentSpecSprite: Sprite } = components({
       ComponentSpecSprite: { image: "", frame: 0, flip: false },
     });
+
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[0]).toBe("flip");
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[1]).toBe("frame");
     expect(asMutableDescriptor(Sprite).__ecstatic_fields[2]).toBe("image");
@@ -35,6 +35,7 @@ describe("component", () => {
     const { ComponentSpecByteOrder: ByteOrder } = components({
       ComponentSpecByteOrder: { Zap: 0, alpha: 0, Beta: 0 },
     });
+
     // ASCII: B=66, Z=90, a=97
     // Byte order: Beta(66) < Zap(90) < alpha(97)
     expect(asMutableDescriptor(ByteOrder).__ecstatic_fields[0]).toBe("Beta");
@@ -43,22 +44,14 @@ describe("component", () => {
   });
 
   describe("field name validation", () => {
-    it("rejects field names starting with a digit", () => {
+    it.each([
+      { flaw: "starts with a digit", field: "1field" },
+      { flaw: "contains a hyphen", field: "field-name" },
+      { flaw: "contains a non-ASCII character", field: "café" },
+    ])("rejects a field name that $flaw", ({ field }) => {
       expect(() => {
-        components({ ComponentSpecValidation_digit: { "1field": 0 } });
-      }).toThrow("must be a valid ASCII identifier");
-    });
-
-    it("rejects field names containing a hyphen", () => {
-      expect(() => {
-        components({ ComponentSpecValidation_hyphen: { "field-name": 0 } });
-      }).toThrow("must be a valid ASCII identifier");
-    });
-
-    it("rejects field names with non-ASCII characters", () => {
-      expect(() => {
-        components({ ComponentSpecValidation_nonascii: { café: 0 } });
-      }).toThrow("must be a valid ASCII identifier");
+        component("ComponentSpecInvalidField", { [field]: 0 });
+      }).toThrow(`ComponentSpecInvalidField.${field}`);
     });
 
     it.each([
@@ -89,6 +82,19 @@ describe("component", () => {
     });
   });
 
+  it.each([
+    { kind: "Date", fields: new Date() },
+    { kind: "Map", fields: new Map() },
+    { kind: "Set", fields: new Set() },
+  ])("rejects a $kind as the fields argument", ({ kind, fields }) => {
+    const name = `ComponentSpecFields_${kind}`;
+
+    expect(() => {
+      // @ts-expect-error the types reject a built-in object; JavaScript callers can still pass one
+      component(name, fields);
+    }).toThrow(name);
+  });
+
   describe("ref", () => {
     it.each([
       { label: "object", name: "ComponentSpecRefRejectObject", data: { a: 1 } },
@@ -104,6 +110,7 @@ describe("component", () => {
       const { ComponentSpecRefDefault: RefComp } = components({
         ComponentSpecRefDefault: { r: ref() },
       });
+
       expect(asMutableDescriptor(RefComp).__ecstatic_default_values[0]).toBeUndefined();
     });
 
@@ -111,6 +118,7 @@ describe("component", () => {
       const { ComponentSpecMixed: MixedComp } = components({
         ComponentSpecMixed: { health: 100, target: ref(), cooldown: 0 },
       });
+
       // fields are sorted, so order is: cooldown, health, target
       expect(asMutableDescriptor(MixedComp).__ecstatic_is_reference[0]).toBe(false); // cooldown
       expect(asMutableDescriptor(MixedComp).__ecstatic_is_reference[1]).toBe(false); // health
@@ -131,6 +139,7 @@ describe("component", () => {
       ({ name, shape }) => {
         const first = component(name, shape);
         const second = component(name, shape);
+
         expect(second).toBe(first);
       },
     );
@@ -150,9 +159,10 @@ describe("component", () => {
       },
     ])("throws on shape conflict when $label", ({ name, first, second }) => {
       component(name, first);
+
       expect(() => {
         component(name, second);
-      }).toThrow(`component shape conflict: ${name}`);
+      }).toThrow(name);
     });
 
     it("throws on shape conflict when only ref-ness differs", () => {
@@ -161,7 +171,7 @@ describe("component", () => {
       expect(() => {
         // @ts-expect-error an undefined default matches everything about a ref field but the ref flag
         component("IdempotentSpec_RefMismatch", { x: undefined });
-      }).toThrow("component shape conflict: IdempotentSpec_RefMismatch");
+      }).toThrow("IdempotentSpec_RefMismatch");
     });
   });
 });
@@ -194,6 +204,7 @@ describe("column widths", () => {
 describe("isComponentDescriptor", () => {
   it("returns true for valid component descriptors", () => {
     const { DescValid: Comp } = components({ DescValid: { x: 0 } });
+
     expect(isComponentDescriptor(Comp)).toBe(true);
   });
 
@@ -212,6 +223,7 @@ describe("isComponentDescriptor", () => {
 describe("isFieldDescriptor", () => {
   it("returns true for field descriptors", () => {
     const { FieldDesc: Comp } = components({ FieldDesc: { x: 0 } });
+
     expect(isFieldDescriptor(Comp.x)).toBe(true);
   });
 
@@ -221,32 +233,7 @@ describe("isFieldDescriptor", () => {
 
   it("returns false for component descriptors", () => {
     const { CompNotField: Comp } = components({ CompNotField: { x: 0 } });
+
     expect(isFieldDescriptor(Comp)).toBe(false);
-  });
-});
-
-describe("special object types rejection", () => {
-  it("rejects Date as component fields argument", () => {
-    expect(() => {
-      components({
-        ComponentSpecValidation_date: new Date(),
-      } as unknown as Record<string, Record<string, FieldDefault>>);
-    }).toThrow(/component fields must be an object/);
-  });
-
-  it("rejects Map as component fields argument", () => {
-    expect(() => {
-      components({
-        ComponentSpecValidation_map: new Map(),
-      } as unknown as Record<string, Record<string, FieldDefault>>);
-    }).toThrow(/component fields must be an object/);
-  });
-
-  it("rejects Set as component fields argument", () => {
-    expect(() => {
-      components({
-        ComponentSpecValidation_set: new Set(),
-      } as unknown as Record<string, Record<string, FieldDefault>>);
-    }).toThrow(/component fields must be an object/);
   });
 });

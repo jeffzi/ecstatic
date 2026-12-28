@@ -212,6 +212,7 @@ describe("each — ops on the current entity", () => {
 describe("each — multi-storage", () => {
   const { EachMultiStunned: Stunned } = components({ EachMultiStunned: {} });
 
+  /** A world and two of its storages that share positions and an optional tag. */
   function createTwoStorages() {
     const world = createWorld();
     const posOnly = register(world, archetype([Position], [Stunned]));

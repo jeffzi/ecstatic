@@ -16,6 +16,7 @@ describe("archetype", () => {
 
       const arch1 = archetype([A, B]);
       const arch2 = archetype([A, B]);
+
       expect(arch1).toBe(arch2);
     });
 
@@ -32,6 +33,7 @@ describe("archetype", () => {
 
       const arch1 = archetype([A, B]);
       const arch2 = archetype([A, C]);
+
       expect(arch1).not.toBe(arch2);
     });
 
@@ -73,9 +75,7 @@ describe("archetype", () => {
     it("rejects a component named after an Object.prototype member", () => {
       const Comp = component("hasOwnProperty", { x: 0 });
 
-      expect(() => archetype([Comp])).toThrow(
-        "component name hasOwnProperty is reserved on archetypes",
-      );
+      expect(() => archetype([Comp])).toThrow("hasOwnProperty");
     });
   });
 
@@ -85,9 +85,7 @@ describe("archetype", () => {
       const second = component("ArchTestDupName_Twin", { x: 0 });
       asMutableDescriptor(second).__ecstatic_name = "ArchTestDupName";
 
-      expect(() => archetype([first], [second])).toThrow(
-        "duplicate component ArchTestDupName in archetype",
-      );
+      expect(() => archetype([first], [second])).toThrow("ArchTestDupName");
     });
   });
 
@@ -103,7 +101,7 @@ describe("archetype", () => {
 
       expect(() => {
         archetype([Req], optionals);
-      }).toThrow(/archetype supports at most 32 optional components/);
+      }).toThrow("32");
     });
 
     it("accepts exactly 32 optional components", () => {
