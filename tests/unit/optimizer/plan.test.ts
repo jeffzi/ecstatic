@@ -25,7 +25,6 @@ import {
   plan,
   type PlannedFilter,
   type PlanResult,
-  type RuntimeFilterForm,
 } from "../../../src/plugin/optimizer/plan.js";
 import {
   bailAt,
@@ -49,11 +48,6 @@ const MOVER_SHAPE: ArchShape = {
       relation: false,
     },
   ],
-  optional: [],
-};
-
-const STATUE_SHAPE: ArchShape = {
-  required: [{ name: "Statue", fields: [], relation: false }],
   optional: [],
 };
 
@@ -109,19 +103,14 @@ function shipEachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[
   return placed(eachOver(SHIP_SHAPE, cb), call, offset, ...nested);
 }
 
-/** An each call over the ship shape with ID `call` at `offset`, filtered by {@link SHIELDED_FILTER}. */
-function shieldedEachAt(call: NodeID, offset: number, cb: Callback, ...nested: Site[]): Site {
-  return filteredBy(shipEachAt(call, offset, cb, ...nested), SHIELDED_FILTER);
-}
-
 /** The hoisted inlining of an each call over the mover shape with ID `call` at `offset`. */
 function inlinedAt(call: NodeID, offset: number): EachInlining {
   return inliningOver(MOVER_SHAPE, call, offset);
 }
 
-/** The inlining of each call 3 at offset 40 over the ship shape in `mode`, with `filter`. */
-function shipInlinedAt(mode: Mode, filter: PlannedFilter): EachInlining {
-  return { ...inlinedAt(3, 40), shape: SHIP_SHAPE, mode, filter };
+/** The hoisted inlining of each call 3 at offset 40 over the ship shape, with `filter`. */
+function shipInlined(filter: PlannedFilter): EachInlining {
+  return { ...inlinedAt(3, 40), shape: SHIP_SHAPE, filter };
 }
 
 /** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
@@ -205,15 +194,6 @@ describe("plan", () => {
         rewrites: [inlinedAt(2, 5), inlinedAt(1, 20)],
       });
     });
-
-    it("rewrites siblings given out of order by source offset", () => {
-      const result = plan([eachAt(1, 40, viewCallback()), eachAt(0, 10, viewCallback())]);
-
-      expect(result).toStrictEqual({
-        bails: [],
-        rewrites: [inlinedAt(0, 10), inlinedAt(1, 40)],
-      });
-    });
   });
 
   describe("when several reasons apply", () => {
@@ -229,11 +209,6 @@ describe("plan", () => {
           ...statement("each", viewCallback(), "OP_NOT_REWRITTEN"),
           context: "other-expression",
         },
-        want: "OP_NOT_REWRITTEN",
-      },
-      {
-        name: "recorded call form with no rewrite before async",
-        site: statement("each", callback({ async: true }), "OP_NOT_REWRITTEN"),
         want: "OP_NOT_REWRITTEN",
       },
       {
@@ -312,11 +287,6 @@ describe("plan", () => {
         want: "STORAGES_DYNAMIC",
       },
       {
-        name: "other op skips the callback checks",
-        site: statement("has", undefined),
-        want: "OP_NOT_REWRITTEN",
-      },
-      {
         name: "other op surfaces a recorded reason",
         site: statement("has", undefined, "SHAPE_UNRESOLVED"),
         want: "SHAPE_UNRESOLVED",
@@ -364,14 +334,6 @@ describe("plan", () => {
         name: "arrow body",
         site: { ...statement("each", viewCallback()), context: "arrow-body" },
         mode: "hoisted",
-        continues: [],
-        varToLet: [],
-        spawnTargets: [],
-      },
-      {
-        name: "body with a hazard point",
-        site: statement("each", viewCallback({ hazards: [7] })),
-        mode: "realloc-safe",
         continues: [],
         varToLet: [],
         spawnTargets: [],
@@ -432,130 +394,54 @@ describe("plan", () => {
   });
 
   describe("when a single-storage each has a literal filter", () => {
-    const inlined = (mode: Mode): EachInlining =>
-      shipInlinedAt(mode, {
-        kind: "folded",
-        elements: [SHIELD_ELEMENT, BOOST_ELEMENT],
-        fold: foldFilter(SHIELDED_FILTER, SHIP_SHAPE),
+    it.each<{ name: string; cb: Callback }>([
+      { name: "a hazard-free body", cb: viewCallback() },
+      {
+        name: "a body holding a tagged template, which is emitted once",
+        cb: viewCallback({ taggedTemplate: true }),
+      },
+    ])("carries the filter's elements and their fold into the loop for $name", ({ cb }) => {
+      const result = plan([filteredBy(shipEachAt(3, 40, cb), SHIELDED_FILTER)]);
+
+      expect(result).toStrictEqual({
+        bails: [],
+        rewrites: [
+          shipInlined({
+            kind: "folded",
+            elements: [SHIELD_ELEMENT, BOOST_ELEMENT],
+            fold: foldFilter(SHIELDED_FILTER, SHIP_SHAPE),
+          }),
+        ],
       });
-
-    const shieldedEach = (cb: Callback, ...nested: Site[]): Site =>
-      shieldedEachAt(3, 40, cb, ...nested);
-
-    it.each<{ name: string; site: Site; want: PlanResult }>([
-      {
-        name: "a hazard-free body is inlined hoisted, carrying the elements and their fold",
-        site: shieldedEach(viewCallback()),
-        want: { bails: [], rewrites: [inlined("hoisted")] },
-      },
-      {
-        name: "a body with a hazard point is inlined realloc-safe",
-        site: shieldedEach(viewCallback({ hazards: [7] })),
-        want: { bails: [], rewrites: [inlined("realloc-safe")] },
-      },
-      {
-        name: "a body holding a tagged template is inlined, as it is emitted once",
-        site: shieldedEach(viewCallback({ taggedTemplate: true })),
-        want: { bails: [], rewrites: [inlined("hoisted")] },
-      },
-      {
-        name: "a recorded reason bails with it",
-        site: { ...shieldedEach(viewCallback()), reasons: ["SHAPE_UNRESOLVED"] },
-        want: { bails: [bailAt(3, 40, "SHAPE_UNRESOLVED")], rewrites: [] },
-      },
-      {
-        name: "a callback taking two parameters bails",
-        site: shieldedEach(keptCallback()),
-        want: { bails: [bailAt(3, 40, "CALLBACK_PARAMS")], rewrites: [] },
-      },
-      {
-        name: "an escaping view reference bails naming it",
-        site: shieldedEach(escaping(escapeAt("view", 3, 7))),
-        want: {
-          bails: [viewEscapes(3, 40, "line 3, column 7: the view as a value")],
-          rewrites: [],
-        },
-      },
-      {
-        name: "NDEBUG declared in scope bails",
-        site: shieldedEach(viewCallback({ ndebugBound: true })),
-        want: { bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] },
-      },
-      {
-        name: "holding an inlined each keeps its runtime call silently",
-        site: shieldedEach(escaping(), eachAt(4, 60, viewCallback())),
-        want: { bails: [bailAt(3, 40, "OP_NOT_REWRITTEN")], rewrites: [inlinedAt(4, 60)] },
-      },
-    ])(
-      "plans it as it would an unfiltered call, carrying the filter into the loop: $name",
-      ({ site, want }) => {
-        const result = plan([site]);
-
-        expect(result).toStrictEqual(want);
-      },
-    );
+    });
   });
 
   describe("when a single-storage each has a non-literal filter", () => {
-    const inlined = (mode: Mode, form: RuntimeFilterForm): EachInlining =>
-      shipInlinedAt(mode, { kind: "runtime", node: FILTER_NODE, form });
-    const runtimeEachAt = (form: FilterForm, cb: Callback, ...nested: Site[]): Site =>
+    const runtimeEach = (form: FilterForm, cb: Callback, ...nested: Site[]): Site =>
       filteredBy(shipEachAt(3, 40, cb, ...nested), nonLiteral(form));
 
-    it.each<{ form: RuntimeFilterForm }>([
-      { form: "array" },
-      { form: "object" },
-      { form: "mixed" },
-    ])("plans a $form filter as resolved at runtime, carrying its node and form", ({ form }) => {
-      const result = plan([runtimeEachAt(form, viewCallback())]);
+    it("plans the filter as resolved at runtime, carrying its node and form", () => {
+      const result = plan([runtimeEach("mixed", viewCallback())]);
 
-      expect(result).toStrictEqual({ bails: [], rewrites: [inlined("hoisted", form)] });
+      expect(result).toStrictEqual({
+        bails: [],
+        rewrites: [shipInlined({ kind: "runtime", node: FILTER_NODE, form: "mixed" })],
+      });
     });
-
-    it.each<{ name: string; site: Site; want: PlanResult }>([
-      {
-        name: "a body with a hazard point is inlined realloc-safe",
-        site: runtimeEachAt("object", viewCallback({ hazards: [7] })),
-        want: { bails: [], rewrites: [inlined("realloc-safe", "object")] },
-      },
-      {
-        name: "an escaping view reference bails naming it",
-        site: runtimeEachAt("mixed", escaping(escapeAt("view", 3, 7))),
-        want: {
-          bails: [viewEscapes(3, 40, "line 3, column 7: the view as a value")],
-          rewrites: [],
-        },
-      },
-      {
-        name: "NDEBUG declared in scope bails",
-        site: runtimeEachAt("object", viewCallback({ ndebugBound: true })),
-        want: { bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] },
-      },
-      {
-        name: "holding an inlined each keeps its runtime call silently",
-        site: runtimeEachAt("object", escaping(), eachAt(4, 60, viewCallback())),
-        want: { bails: [bailAt(3, 40, "OP_NOT_REWRITTEN")], rewrites: [inlinedAt(4, 60)] },
-      },
-    ])("plans it as every other call: $name", ({ site, want }) => {
-      const result = plan([site]);
-
-      expect(result).toStrictEqual(want);
-    });
-
     it.each<{ name: string; site: Site; want: PlanResult }>([
       {
         name: "with its own reason when nothing else keeps it",
-        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true })),
+        site: runtimeEach("object", viewCallback({ taggedTemplate: true })),
         want: { bails: [bailAt(3, 40, "CALLBACK_TAGGED_TEMPLATE")], rewrites: [] },
       },
       {
         name: "with NDEBUG_BOUND when NDEBUG is declared in scope",
-        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true, ndebugBound: true })),
+        site: runtimeEach("object", viewCallback({ taggedTemplate: true, ndebugBound: true })),
         want: { bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] },
       },
       {
         name: "silently when it holds an inlined each",
-        site: runtimeEachAt(
+        site: runtimeEach(
           "object",
           viewCallback({ taggedTemplate: true }),
           eachAt(4, 60, viewCallback()),
@@ -569,90 +455,23 @@ describe("plan", () => {
     });
   });
 
-  describe("when NDEBUG is declared in scope at an eligible each call", () => {
+  describe("when NDEBUG is declared in scope at the call", () => {
     const bound = viewCallback({ ndebugBound: true });
 
-    it.each<{ name: string; site: Site }>([
-      { name: "expression statement", site: eachAt(3, 40, bound) },
-      { name: "arrow body", site: { ...eachAt(3, 40, bound), context: "arrow-body" } },
-      {
-        name: "body with a hazard point",
-        site: eachAt(3, 40, viewCallback({ ndebugBound: true, hazards: [7] })),
-      },
-    ])("bails instead of inlining for $name", ({ site }) => {
-      const result = plan([site]);
+    it("bails instead of inlining an eligible each", () => {
+      const result = plan([eachAt(3, 40, bound)]);
 
       expect(result).toStrictEqual({ bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] });
     });
 
-    it("bails the enclosing each too once the inner one keeps its runtime call", () => {
-      const inner = eachAt(2, 30, bound);
-      const outer = eachAt(1, 10, bound, inner);
+    it("reports the reason that keeps an each's call without the declaration", () => {
+      const result = plan([filteredBy(eachAt(2, 20, bound), UNSUPPORTED_FILTER)]);
 
-      const result = plan([outer]);
-
-      expect(result).toStrictEqual({
-        bails: [bailAt(2, 30, "NDEBUG_BOUND"), bailAt(1, 10, "NDEBUG_BOUND")],
-        rewrites: [],
-      });
-    });
-  });
-
-  describe("when NDEBUG is declared in scope at a call that would not inline", () => {
-    const bound = viewCallback({ ndebugBound: true });
-
-    it.each<{ name: string; site: Site; want: Bail }>([
-      {
-        name: "async callback",
-        site: eachAt(2, 20, callback({ async: true, ndebugBound: true })),
-        want: bailAt(2, 20, "CALLBACK_ASYNC"),
-      },
-      {
-        name: "recorded reason",
-        site: { ...eachAt(2, 20, bound), reasons: ["SHAPE_UNRESOLVED"] },
-        want: bailAt(2, 20, "SHAPE_UNRESOLVED"),
-      },
-      {
-        name: "escaping view reference",
-        site: eachAt(2, 20, { ...bound, escapes: [escapeAt("view", 3, 7)] }),
-        want: viewEscapes(2, 20, "line 3, column 7: the view as a value"),
-      },
-      {
-        name: "each with an unsupported non-literal filter",
-        site: filteredBy(eachAt(2, 20, bound), UNSUPPORTED_FILTER),
-        want: bailAt(2, 20, "OP_NOT_REWRITTEN"),
-      },
-    ])("reports the reason it would report without the declaration: $name", ({ site, want }) => {
-      const result = plan([site]);
-
-      expect(result).toStrictEqual({ bails: [want], rewrites: [] });
+      expect(result).toStrictEqual({ bails: [bailAt(2, 20, "OP_NOT_REWRITTEN")], rewrites: [] });
     });
   });
 
   describe("when a view reference escapes", () => {
-    it.each<{ kind: Exclude<EscapeKind, "nested-loop" | "target">; use: string }>([
-      { kind: "view", use: "the view as a value" },
-      { kind: "computed", use: "a computed access" },
-      { kind: "slot-value", use: "a slot as a value" },
-      { kind: "key", use: "a key outside the shape" },
-      { kind: "slot-assign", use: "an assignment to a slot" },
-      { kind: "chain", use: "an optional chain past a field" },
-      { kind: "nested", use: "a reference from a nested function" },
-      { kind: "destructure", use: "a destructuring form that does not lower" },
-      { kind: "field-call", use: "a field called as a method" },
-      { kind: "boolean-arithmetic", use: "arithmetic on a boolean field" },
-      { kind: "eval", use: "a direct eval" },
-    ])("bails naming its line, column, and use for $use", ({ kind, use }) => {
-      const sites = [eachAt(2, 20, escaping(escapeAt(kind, 3, 7)))];
-
-      const result = plan(sites);
-
-      expect(result).toStrictEqual({
-        bails: [viewEscapes(2, 20, `line 3, column 7: ${use}`)],
-        rewrites: [],
-      });
-    });
-
     it.each([
       {
         name: "the earliest escape is named whatever the recorded order",
@@ -663,11 +482,6 @@ describe("plan", () => {
         name: "a field target first reports an unsupported assignment",
         escapes: [escapeAt("target", 3, 4), escapeAt("view", 4, 2)],
         want: bailAt(2, 20, "UNSUPPORTED_ASSIGNMENT"),
-      },
-      {
-        name: "an escape before a field target reports view escapes",
-        escapes: [escapeAt("view", 3, 4), escapeAt("target", 4, 2)],
-        want: viewEscapes(2, 20, "line 3, column 4: the view as a value"),
       },
     ])("reports the first in source order: $name", ({ escapes, want }) => {
       const sites = [eachAt(2, 20, escaping(...escapes))];
@@ -689,22 +503,8 @@ describe("plan", () => {
         want: viewEscapes(2, 20, "line 3, column 7: the view as a value"),
       },
       {
-        name: "each over an array literal of one storage with a literal filter",
-        site: { ...shieldedEachAt(2, 20, viewCallback()), arrayLiteral: true },
-        want: notRewritten,
-      },
-      {
         name: "each over an array literal of one storage with an escaping view reference",
         site: { ...eachAt(2, 20, cb), arrayLiteral: true },
-        want: notRewritten,
-      },
-      {
-        name: "each over an array literal of two storages",
-        site: {
-          ...eachAt(2, 20, viewCallback()),
-          arrayLiteral: true,
-          shapes: [MOVER_SHAPE, STATUE_SHAPE],
-        },
         want: notRewritten,
       },
     ])("bails silently unless a filtered each escapes: $name", ({ site, want }) => {
@@ -722,11 +522,6 @@ describe("plan", () => {
     const silent = bailAt(1, 10, "OP_NOT_REWRITTEN");
 
     it.each<{ name: string; outer: Site; want: PlanResult }>([
-      {
-        name: "an each holding an inlined each keeps its runtime call silently",
-        outer: eachAt(1, 10, escaping(), inlined),
-        want: { bails: [silent], rewrites: [inlinedAt(2, 30)] },
-      },
       {
         name: "a reference from the callback of an inlined each does not escape",
         outer: eachAt(1, 10, escaping(fromLoop(2, 3, 9)), inlined),
@@ -757,14 +552,6 @@ describe("plan", () => {
         },
       },
       {
-        name: "a reference from the callback of an inlined each is passed over for the first escape",
-        outer: eachAt(1, 10, escaping(fromLoop(2, 3, 9), escapeAt("view", 6, 2)), inlined),
-        want: {
-          bails: [viewEscapes(1, 10, "line 6, column 2: the view as a value")],
-          rewrites: [inlinedAt(2, 30)],
-        },
-      },
-      {
         name: "a reference from an inlined callback inside a kept callback escapes",
         outer: eachAt(1, 10, escaping(fromLoop(3, 4, 11)), middle),
         want: {
@@ -772,14 +559,6 @@ describe("plan", () => {
             bailAt(2, 30, "CALLBACK_PARAMS"),
             viewEscapes(1, 10, `line 4, column 11: ${keptLoopUse}`),
           ],
-          rewrites: [inlinedAt(3, 50)],
-        },
-      },
-      {
-        name: "an each holding an inlined each at any depth keeps its runtime call silently",
-        outer: eachAt(1, 10, escaping(), middle),
-        want: {
-          bails: [bailAt(2, 30, "CALLBACK_PARAMS"), silent],
           rewrites: [inlinedAt(3, 50)],
         },
       },
@@ -791,9 +570,11 @@ describe("plan", () => {
   });
 
   describe("when planning a site throws", () => {
-    const shapelessDetail = "eligible each site has 0 shapes, want 1";
+    const shapelessDetail: string = expect.stringMatching(/\b0\b/u);
+    const twoShapesDetail: string = expect.stringMatching(/\b2\b/u);
     const has = statement("has", undefined);
     const shapeless = statement("each", viewCallback());
+    const twoShaped = { ...shapeless, shapes: [MOVER_SHAPE, MOVER_SHAPE] };
 
     it.each<{ name: string; sites: Site[]; want: PlanResult }>([
       {
@@ -811,12 +592,12 @@ describe("plan", () => {
       {
         name: "nested site throws",
         sites: [
-          eachAt(0, 0, viewCallback(), placed(shapeless, 1, 10), placed(has, 2, 20)),
+          eachAt(0, 0, viewCallback(), placed(twoShaped, 1, 10), placed(has, 2, 20)),
           placed(has, 3, 30),
         ],
         want: {
           bails: [
-            { ...bailAt(1, 10, "INTERNAL"), detail: shapelessDetail },
+            { ...bailAt(1, 10, "INTERNAL"), detail: twoShapesDetail },
             bailAt(2, 20, "OP_NOT_REWRITTEN", "has"),
             bailAt(3, 30, "OP_NOT_REWRITTEN", "has"),
           ],

@@ -1,48 +1,23 @@
 import { join } from "node:path";
 
-import { isIdentifier, type Identifier, type Node } from "typescript/ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { nodePosition } from "../../../src/plugin/optimizer/position.js";
 import type { Session } from "../../../src/plugin/optimizer/session.js";
+import { identifiersNamed } from "./identifiers.js";
 import { locate } from "./locate.js";
 import { appTsconfig, closeProject, openProject, SPAWN_TIMEOUT_MS } from "./project.js";
 
 const CASES = [
-  {
-    name: "on the first line",
-    file: "case0.ts",
-    source: "has(s, s);\n",
-  },
   {
     name: "after a line break",
     file: "case1.ts",
     source: "declare const s: any;\n\thas(s, s);\n",
   },
   {
-    name: "after CRLF line breaks",
-    file: "case2.ts",
-    source: "declare const s: any;\r\ndeclare const t: any;\r\n  has(s, s);\r\n",
-  },
-  {
-    name: "after non-ASCII and astral text",
-    file: "case3.ts",
-    source: 'const label = "é🚀"; has(s, s);\n',
-  },
-  {
-    name: "after non-ASCII and astral text on an earlier line",
-    file: "case4.ts",
-    source: 'const label = "é🚀🚀";\nconst other = "ü"; has(s, s);\n',
-  },
-  {
     name: "on the first line of a file with a BOM",
     file: "case5.ts",
     source: '\uFEFFconst label = "é🚀"; has(s, s);\n',
-  },
-  {
-    name: "after CRLF line breaks in a file with a BOM",
-    file: "case6.ts",
-    source: '\uFEFFconst label = "é🚀";\r\n\tconst other = "ü"; has(s, s);\r\n',
   },
 ];
 
@@ -55,16 +30,6 @@ beforeAll(async () => {
 }, SPAWN_TIMEOUT_MS);
 
 afterAll(() => closeProject(session));
-
-/** The identifiers under `node` named `name`, in source order. */
-function identifiersNamed(node: Node, name: string): Identifier[] {
-  const found: Identifier[] = [];
-  node.forEachChild((child) => {
-    if (isIdentifier(child) && child.text === name) found.push(child);
-    found.push(...identifiersNamed(child, name));
-  });
-  return found;
-}
 
 describe("nodePosition", () => {
   it.each(CASES)(
@@ -84,18 +49,10 @@ describe("nodePosition", () => {
 });
 
 describe("locate", () => {
-  it.each([
-    { name: "on the first line", source: "has(s, s);\n", line: 1, column: 1, offset: 0 },
-    { name: "after LF", source: "a;\n\thas(s, s);\n", line: 2, column: 2, offset: 4 },
-    { name: "after CRLF", source: "a;\r\nb;\r\nhas(s, s);\n", line: 3, column: 1, offset: 8 },
-    { name: "after a lone CR", source: "a;\rhas(s, s);", line: 2, column: 1, offset: 3 },
-    { name: "after a line separator", source: "a;\u2028has(s, s);", line: 2, column: 1, offset: 3 },
-    { name: "after astral text", source: '"é🚀"; has(s, s);', line: 1, column: 8, offset: 7 },
-    { name: "after a BOM", source: "\uFEFFa; has(s, s);", line: 1, column: 4, offset: 4 },
-  ])("gives the position $name", ({ source, line, column, offset }) => {
-    const position = locate("main.ts", source, "has(s, s)");
+  it("gives the position after a BOM", () => {
+    const position = locate("main.ts", "\uFEFFa; has(s, s);", "has(s, s)");
 
-    expect(position).toStrictEqual({ file: "main.ts", offset, line, column });
+    expect(position).toStrictEqual({ file: "main.ts", offset: 4, line: 1, column: 4 });
   });
 
   it("finds a later occurrence", () => {

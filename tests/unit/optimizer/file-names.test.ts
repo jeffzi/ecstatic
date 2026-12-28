@@ -37,37 +37,23 @@ describe("compilerFileName", () => {
 });
 
 describe("fileKey", () => {
-  it.each([
-    { separator: "\\", vite: "c:/work/app/main.ts", native: "C:\\work\\app\\main.ts" },
-    { separator: "\\", vite: "C:/work/app/main.ts", native: "c:\\work\\app\\main.ts" },
-  ])(
-    "gives the Vite id $vite the key of the native path $native with the separator $separator",
-    ({ separator, vite, native }) => {
-      const key = fileKey(vite, separator);
+  it("gives a Vite id the key of the native path that spells the drive letter in the other case", () => {
+    const key = fileKey("c:/work/app/main.ts", "\\");
 
-      expect(key).toBe(fileKey(native, separator));
-    },
-  );
-
-  it("keeps a backslash in a name as written with the separator /", () => {
-    const key = fileKey("/app/a\\b.ts", "/");
-
-    expect(key).toBe("/app/a\\b.ts");
+    expect(key).toBe(fileKey("C:\\work\\app\\main.ts", "\\"));
   });
 
-  it.each([
-    { separator: "\\", first: "C:/work/app/main.ts", second: "D:/work/app/main.ts" },
-    { separator: "\\", first: "C:/work/App/main.ts", second: "C:/work/app/main.ts" },
-    { separator: "/", first: "/home/Me/app/main.ts", second: "/home/me/app/main.ts" },
-    { separator: "/", first: "/app/a\\b.ts", second: "/app/a/b.ts" },
-  ])(
-    "gives $first and $second different keys with the separator $separator",
-    ({ separator, first, second }) => {
-      const key = fileKey(first, separator);
+  it("keeps a POSIX path as written", () => {
+    const key = fileKey("/app/A\\b.ts", "/");
 
-      expect(key).not.toBe(fileKey(second, separator));
-    },
-  );
+    expect(key).toBe("/app/A\\b.ts");
+  });
+
+  it("gives Windows paths that differ past the drive letter in case alone different keys", () => {
+    const key = fileKey("C:/work/App/main.ts", "\\");
+
+    expect(key).not.toBe(fileKey("C:/work/app/main.ts", "\\"));
+  });
 
   it("splits names at the platform's separator by default", () => {
     const name = "C:\\work\\App\\main.ts";

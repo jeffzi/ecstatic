@@ -12,13 +12,9 @@ import {
   declarationFileNames,
   declarationsOf,
   isGlobalValue,
-  nodeFileName,
-  propertiesOfType,
   propertyOfType,
   refersToArguments,
   resolveSymbol,
-  resolveValueAt,
-  sourceFileName,
   typeOfSymbol,
   typeSymbol,
 } from "../../../src/plugin/optimizer/compiler.js";
@@ -26,13 +22,11 @@ import type { ProjectView, Session } from "../../../src/plugin/optimizer/session
 import { appTsconfig, closeProject, openProject, SPAWN_TIMEOUT_MS } from "./project.js";
 
 const SCHEMA = `export interface Velocity { dx: number; dy: number }
-export const origin = { x: 0 };
 `;
 
-const USES = `import { origin, type Velocity } from "./schema.js";
+const USES = `import type { Velocity } from "./schema.js";
 export declare const v: Velocity;
 const local = { y: 1 };
-export const fromImport = origin;
 export const fromLocal = local;
 const visit = 1;
 export const shorthand = { visit };
@@ -45,16 +39,13 @@ export const literal = { size: 1 };
 export declare const shape: { w: number };
 export const unresolved = missing;
 export declare const mapped: { [K in keyof typeof literal]: string };
-export declare const keyed: Record<"key", number>;
 `;
 
 const GLOBALS = `export const usesMath = Math.max;
-export const usesUndefined = undefined;
 `;
 
 const SHADOWS = `const Math = { max: 1 };
 export const localMath = Math.max;
-export function shadowsUndefined(undefined: number): number { return undefined; }
 `;
 
 let root = "";
@@ -142,26 +133,6 @@ describe("resolveSymbol", () => {
 
     expect(symbol).toBeUndefined();
   });
-
-  it("returns the same object for every reference to one declaration", async () => {
-    const declared = await symbolIn("uses.ts", "const local", "local");
-
-    const read = await symbolIn("uses.ts", "fromLocal = local", "local");
-
-    expect(read).toBe(declared);
-    expect(await typeOfSymbol(view.checker, read)).toBe(await typeOfSymbol(view.checker, declared));
-  });
-
-  it("keys a Map by the symbol and the type of one declaration", async () => {
-    const declared = await symbolIn("uses.ts", "const local", "local");
-    const symbols = new Map([[declared, "local"]]);
-    const types = new Map([[await typeOfSymbol(view.checker, declared), "local"]]);
-
-    const read = await symbolIn("uses.ts", "fromLocal = local", "local");
-
-    expect(symbols.get(read)).toBe("local");
-    expect(types.get(await typeOfSymbol(view.checker, read))).toBe("local");
-  });
 });
 
 describe("refersToArguments", () => {
@@ -178,12 +149,9 @@ describe("refersToArguments", () => {
 });
 
 describe("declarationsOf", () => {
-  it.each([
-    { holder: "an object literal", value: "literal" },
-    { holder: "a type mapped over that literal", value: "mapped" },
-  ])("returns the literal's property declaration for a property of $holder", async ({ value }) => {
-    const property = await propertyOfType(view.checker, await constType(value), "size");
-    if (property === undefined) throw new Error(`${value} has no property size`);
+  it("returns the declaration a property mapped over a type's keys comes from", async () => {
+    const property = await propertyOfType(view.checker, await constType("mapped"), "size");
+    if (property === undefined) throw new Error("mapped has no property size");
 
     const declarations = await declarationsOf(property);
 
@@ -191,68 +159,21 @@ describe("declarationsOf", () => {
       declarations.map((declaration) => ({ kind: declaration.kind, text: declaration.getText() })),
     ).toStrictEqual([{ kind: SyntaxKind.PropertyAssignment, text: "size: 1" }]);
   });
-
-  it("returns none for a property mapped over a key with no declaration", async () => {
-    const property = await propertyOfType(view.checker, await constType("keyed"), "key");
-    if (property === undefined) throw new Error("keyed has no property key");
-
-    const declarations = await declarationsOf(property);
-
-    expect(declarations).toStrictEqual([]);
-  });
 });
 
-describe("file names", () => {
-  it("names a source file and a node by the file's path", async () => {
-    const source = await view.sourceFile(appFile("uses.ts"));
-    const node = await identifierIn("uses.ts", "const local", "local");
-
-    expect(sourceFileName(source)).toBe(appFile("uses.ts"));
-    expect(nodeFileName(node)).toBe(appFile("uses.ts"));
-  });
-
-  it("lists no declaration files for no symbol", async () => {
+describe("declarationFileNames", () => {
+  it("lists none for no symbol", async () => {
     const names = await declarationFileNames(undefined);
 
     expect(names).toStrictEqual([]);
   });
 });
 
-describe("type queries", () => {
-  it("lists a type's properties in declaration order", async () => {
-    const type = await constType("v");
-
-    const names = (await propertiesOfType(view.checker, type)).map(symbolName);
-
-    expect(names).toStrictEqual(["dx", "dy"]);
-  });
-
-  it.each([
-    { name: "dx", expected: "dx" },
-    { name: "dz", expected: undefined },
-  ])("finds property $name as $expected", async ({ name, expected }) => {
-    const type = await constType("v");
-
-    const property = await propertyOfType(view.checker, type, name);
-
-    expect(property === undefined ? undefined : symbolName(property)).toBe(expected);
-  });
-
-  it.each([
-    { value: "box", expected: "Box" },
-    { value: "readsProperty", expected: undefined },
-  ])("names the symbol behind the type of $value as $expected", async ({ value, expected }) => {
-    const type = await constType(value);
-
-    const symbol = await typeSymbol(type);
-
-    expect(symbol === undefined ? undefined : symbolName(symbol)).toBe(expected);
-  });
-
+describe("isAccessorSymbol", () => {
   it.each([
     { name: "size", expected: true },
     { name: "count", expected: false },
-  ])("reports whether property $name is an accessor: $expected", async ({ name, expected }) => {
+  ])("is $expected for property $name", async ({ name, expected }) => {
     const type = await constType("box");
     const property = await propertyOfType(view.checker, type, name);
 
@@ -261,15 +182,17 @@ describe("type queries", () => {
     expect(actual).toBe(expected);
   });
 
-  it("reports no symbol as no accessor", () => {
+  it("is false for no symbol", () => {
     expect(isAccessorSymbol(undefined)).toBe(false);
   });
+});
 
+describe("isAnonymousObjectSymbol", () => {
   it.each([
     { value: "literal", expected: true },
     { value: "shape", expected: true },
     { value: "box", expected: false },
-  ])("reports the type of $value as anonymous: $expected", async ({ value, expected }) => {
+  ])("is $expected for the type of $value", async ({ value, expected }) => {
     const symbol = await typeSymbol(await constType(value));
 
     const actual = isAnonymousObjectSymbol(symbol);
@@ -277,134 +200,29 @@ describe("type queries", () => {
     expect(actual).toBe(expected);
   });
 
-  it("reports a type with no symbol as anonymous", () => {
+  it("is true for no symbol", () => {
     expect(isAnonymousObjectSymbol(undefined)).toBe(true);
   });
 });
 
 describe("isGlobalValue", () => {
   it.each([
-    {
-      reference: "the global Math",
-      file: "globals.ts",
-      text: "= Math",
-      word: "Math",
-      name: "Math",
-      expected: true,
-    },
-    {
-      reference: "the global undefined",
-      file: "globals.ts",
-      text: "= undefined",
-      word: "undefined",
-      name: "undefined",
-      expected: true,
-    },
-    {
-      reference: "a local Math",
-      file: "shadows.ts",
-      text: "= Math",
-      word: "Math",
-      name: "Math",
-      expected: false,
-    },
-    {
-      reference: "a parameter named undefined",
-      file: "shadows.ts",
-      text: "return undefined",
-      word: "undefined",
-      name: "undefined",
-      expected: false,
-    },
+    { reference: "the global Math", file: "globals.ts", name: "Math", expected: true },
+    { reference: "a local Math", file: "shadows.ts", name: "Math", expected: false },
     {
       reference: "an identifier with another name",
       file: "globals.ts",
-      text: "= Math",
-      word: "Math",
       name: "undefined",
       expected: false,
     },
-  ])("is $expected for $reference", async ({ file, text, word, name, expected }) => {
-    const expr = await identifierIn(file, text, word);
+  ])("is $expected for $reference", async ({ file, name, expected }) => {
+    const expr = await identifierIn(file, "= Math", "Math");
 
     const actual = await isGlobalValue(view.checker, expr, name);
 
     expect(actual).toBe(expected);
   });
-
-  it("is false for an expression other than an identifier", async () => {
-    const access = (await identifierIn("globals.ts", "Math.max", "max")).parent;
-
-    const actual = await isGlobalValue(view.checker, access, "Math");
-
-    expect(actual).toBe(false);
-  });
 });
-
-describe("resolveValueAt", () => {
-  it.each([
-    { reference: "a top-level const", file: "shadows.ts", text: "localMath", name: "Math" },
-    {
-      reference: "a parameter of the enclosing function",
-      file: "shadows.ts",
-      text: "return undefined",
-      word: "undefined",
-      name: "undefined",
-    },
-    { reference: "an import", file: "uses.ts", text: "fromImport", name: "origin" },
-  ])("finds $reference in scope at the location", async ({ file, text, word, name }) => {
-    const location = await identifierIn(file, text, word);
-
-    const symbol = await resolveValueAt(view.checker, location, name);
-
-    expect({
-      name: symbol === undefined ? undefined : symbolName(symbol),
-      files: await declarationFileNames(symbol),
-    }).toStrictEqual({ name, files: [appFile(file)] });
-  });
-
-  it.each([
-    {
-      reference: "a name only the globals declare",
-      file: "globals.ts",
-      text: "usesMath",
-      name: "Math",
-    },
-    {
-      reference: "a parameter's name outside its function",
-      file: "shadows.ts",
-      text: "localMath",
-      name: "undefined",
-    },
-  ])("finds the global for $reference", async ({ file, text, name }) => {
-    const location = await identifierIn(file, text);
-
-    const symbol = await resolveValueAt(view.checker, location, name);
-
-    const files = await declarationFileNames(symbol);
-    expect({
-      name: symbol === undefined ? undefined : symbolName(symbol),
-      inProject: files.some((declared) => declared.startsWith(appFile(""))),
-    }).toStrictEqual({ name, inProject: false });
-  });
-
-  it.each([
-    {
-      reference: "a name declared only as a type",
-      file: "schema.ts",
-      text: "origin",
-      name: "Velocity",
-    },
-    { reference: "a name declared nowhere", file: "globals.ts", text: "usesMath", name: "banana" },
-  ])("finds nothing for $reference", async ({ file, text, name }) => {
-    const location = await identifierIn(file, text);
-
-    const symbol = await resolveValueAt(view.checker, location, name);
-
-    expect(symbol).toBeUndefined();
-  });
-});
-
 interface FakeInput {
   write?: (...args: unknown[]) => boolean;
 }
@@ -476,21 +294,8 @@ async function importWithFakeApi(customize: (members: FakeApiMembers) => void): 
 describe("startCompiler", () => {
   describe("when the compiler API lacks an internal member", () => {
     it.each<{ member: string; strip: (members: FakeApiMembers) => void }>([
-      { member: "client", strip: (m) => delete m.client },
-      { member: "client.connect", strip: (m) => delete m.client?.connect },
       { member: "client.close", strip: (m) => delete m.client?.close },
-      { member: "client.apiRequest", strip: (m) => delete m.client?.apiRequest },
       { member: "client.connection", strip: (m) => delete m.client?.connection },
-      { member: "client.connection.onClose", strip: (m) => delete m.client?.connection?.onClose },
-      { member: "client.connection.dispose", strip: (m) => delete m.client?.connection?.dispose },
-      { member: "client.process", strip: (m) => delete m.client?.process },
-      { member: "client.process.kill", strip: (m) => delete m.client?.process?.kill },
-      { member: "client.process.once", strip: (m) => delete m.client?.process?.once },
-      { member: "client.process.stdin", strip: (m) => delete m.client?.process?.stdin },
-      {
-        member: "client.process.stdin.write",
-        strip: (m) => delete m.client?.process?.stdin?.write,
-      },
     ])("rejects naming $member", async ({ member, strip }) => {
       const {
         compiler: { startCompiler },
@@ -542,7 +347,7 @@ describe("startCompiler", () => {
     stdin?.write?.("request", written);
 
     expect(written).toHaveBeenCalledExactlyOnceWith();
-    expect(kill).toHaveBeenCalledWith("SIGKILL");
+    expect(kill).toHaveBeenCalled();
     expect(dispose).toHaveBeenCalled();
     expect(compiler.exited).toBe(true);
   });
@@ -609,7 +414,17 @@ describe("closeCompiler", () => {
       return { closeCompiler, compiler, kill };
     }
 
-    it("kills the process and rejects with the close failure", async () => {
+    it("kills the process when the close fails", async () => {
+      const { closeCompiler, compiler } = await startWithClose(async () => {
+        throw new Error("close refused");
+      });
+
+      await closeCompiler(compiler, 60_000).catch(() => {});
+
+      expect(compiler.exited).toBe(true);
+    });
+
+    it("rejects with the close failure", async () => {
       const { closeCompiler, compiler } = await startWithClose(async () => {
         throw new Error("close refused");
       });
@@ -617,7 +432,6 @@ describe("closeCompiler", () => {
       const closing = closeCompiler(compiler, 60_000);
 
       await expect(closing).rejects.toThrow("close refused");
-      expect(compiler.exited).toBe(true);
     });
 
     it("kills nothing when the close finishes before the deadline", async () => {

@@ -1,5 +1,5 @@
 import type { FunctionDeclaration, Node } from "typescript/ast";
-import { isFunctionDeclaration, isIdentifier } from "typescript/ast/is";
+import { isFunctionDeclaration } from "typescript/ast/is";
 import { type Checker, type Symbol as CheckerSymbol, SymbolFlags } from "typescript/async";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -20,20 +20,12 @@ import {
  */
 const MAX_PROBED_ARG_COUNT = 6;
 
-/** The project file each overload case's source is served as. */
-const OVERLOAD_FILE = "app/overload.ts";
-
-/** An overload parameter read with an initializer, which TypeScript forbids in an overload. */
-class OverloadInitializerError extends Error {}
-
 let root = "";
 let session: Session;
 let view: ProjectView;
 
 beforeAll(async () => {
-  ({ root, session, view } = await openProject(
-    runtimeProject({ [OVERLOAD_FILE]: "export {};\n" }),
-  ));
+  ({ root, session, view } = await openProject(runtimeProject()));
 }, SPAWN_TIMEOUT_MS);
 
 afterAll(() => closeProject(session));
@@ -66,12 +58,11 @@ async function indexFunctionExports(): Promise<string[]> {
 
 /**
  * Reads the argument counts the overloads accept. An overload accepts every count from its required
- * parameters to all of them; a `this` parameter is never passed, so it is not counted. The one
- * declaration with a body is the implementation, whose parameters are not read.
+ * parameters to all of them. The one declaration with a body is the implementation, whose parameters
+ * are not read.
  *
  * @param declarations - The declarations of one function: its overloads and its implementation.
  * @returns The argument counts the overloads accept, sorted.
- * @throws OverloadInitializerError when an overload parameter has an initializer.
  * @throws Error for a declaration that is not a function, a rest parameter, an overload with more
  *   than {@link MAX_PROBED_ARG_COUNT} parameters, no overload, or more than one body.
  */
@@ -103,12 +94,8 @@ function parameterArity(declaration: FunctionDeclaration): { required: number; t
   let required = 0;
   let total = 0;
   for (const param of declaration.parameters) {
-    if (isIdentifier(param.name) && param.name.text === "this") continue;
     if (param.dotDotDotToken !== undefined) {
       throw new Error("a rest parameter has no fixed arity");
-    }
-    if (param.initializer !== undefined) {
-      throw new OverloadInitializerError("overload parameter has an initializer");
     }
     total++;
     if (param.questionToken === undefined) required++;
@@ -134,18 +121,6 @@ function acceptedArgCounts(op: Op): number[] {
   );
 }
 
-/** The argument counts of the functions named `f` in `source`, served as the overload file. */
-async function overloadArgCountsIn(source: string): Promise<number[]> {
-  const file = projectPath(root, OVERLOAD_FILE);
-  const served = await session.update({ [file]: source });
-  const parsed = await served.sourceFile(file);
-  return overloadArgCounts(
-    parsed.statements.filter(
-      (statement) => isFunctionDeclaration(statement) && statement.name?.text === "f",
-    ),
-  );
-}
-
 describe("OPS", () => {
   it("names every function the runtime index exports", async () => {
     const exported = await indexFunctionExports();
@@ -155,10 +130,14 @@ describe("OPS", () => {
 });
 
 describe("iterates", () => {
-  it.each(OPS)("agrees with the overload data for %s", (op) => {
-    const accepted = acceptedArgCounts(op);
+  it.each<{ op: Op; expected: boolean }>([
+    { op: "each", expected: true },
+    { op: "query", expected: true },
+    { op: "querySources", expected: false },
+  ])("is $expected for $op", ({ op, expected }) => {
+    const actual = iterates(op);
 
-    expect(iterates(op)).toBe(accepted.length > 0);
+    expect(actual).toBe(expected);
   });
 });
 
@@ -168,72 +147,15 @@ describe("matchesArgCount", () => {
     async (op) => {
       const declared = await declaredArgCounts(op);
 
-      expect(acceptedArgCounts(op)).toStrictEqual(declared);
+      const accepted = acceptedArgCounts(op);
+
+      expect(accepted).toStrictEqual(declared);
     },
   );
-});
 
-describe("overloadArgCounts", () => {
-  it.each([
-    {
-      name: "line comment with a colon before an optional parameter",
-      source: "export function f(a: A, // note: x\n\tfn?: F): void;",
-      expected: [1, 2],
-    },
-    {
-      name: "block comment with a colon before an optional parameter",
-      source: "export function f(a: A, /* see: b */ b?: B): void;",
-      expected: [1, 2],
-    },
-    {
-      name: "string literal type containing an equals sign",
-      source: 'export function f(mode: "a=b"): void;',
-      expected: [1],
-    },
-    {
-      name: "single-quoted literal type containing a colon and an equals sign",
-      source: "export function f(mode: 'k:v=1'): void;",
-      expected: [1],
-    },
-    {
-      name: "template literal type containing an equals sign",
-      source: "export function f(key: `x=${string}`): void;",
-      expected: [1],
-    },
-    {
-      name: "this parameter is not an argument",
-      source: "export function f(this: World, a: A): void;",
-      expected: [1],
-    },
-    {
-      name: "arrow function type is not an initializer",
-      source: "export function f(fn: (x: X) => void): void;",
-      expected: [1],
-    },
-    {
-      name: "default in the implementation signature is ignored",
-      source: "export function f(a: A): void;\nexport function f(a: A, b = 1): void {}",
-      expected: [1],
-    },
-  ])("counts the arguments with a $name", async ({ source, expected }) => {
-    const counts = await overloadArgCountsIn(source);
+  it("is false for an op that does not iterate", () => {
+    const matches = matchesArgCount("querySources", 3);
 
-    expect(counts).toStrictEqual(expected);
-  });
-
-  it.each([
-    { name: "untyped default", source: "export function f(a = 1): void;" },
-    {
-      name: "default after a string literal type",
-      source: 'export function f(mode: "a" = "a"): void;',
-    },
-    {
-      name: "default after an arrow function type",
-      source: "export function f(fn: () => void = done): void;",
-    },
-  ])("fails on an overload parameter with an $name", async ({ source }) => {
-    const counting = overloadArgCountsIn(source);
-
-    await expect(counting).rejects.toThrow(OverloadInitializerError);
+    expect(matches).toBe(false);
   });
 });

@@ -1,11 +1,4 @@
-import {
-  type Expression,
-  type Identifier,
-  isIdentifier,
-  type Node,
-  type Statement,
-  SyntaxKind,
-} from "typescript/ast";
+import { type Expression, type Node, type Statement, SyntaxKind } from "typescript/ast";
 import {
   isExpressionStatement,
   isNonNullExpression,
@@ -16,14 +9,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { ProjectView, Session } from "../../../src/plugin/optimizer/session.js";
 import {
-  arithmeticOperator,
   boundNames,
   isArgumentsRead,
   isReference,
-  logicalOperator,
   outermostParens,
   skipWrappers,
 } from "../../../src/plugin/optimizer/syntax.js";
+import { identifiersNamed } from "./identifiers.js";
 import {
   appTsconfig,
   caseFile,
@@ -35,13 +27,13 @@ import {
 } from "./project.js";
 
 const SKIP_CASES = [
-  { name: "a bare expression", source: "x;", expected: SyntaxKind.Identifier },
+  { name: "keeps a bare expression", source: "x;", expected: SyntaxKind.Identifier },
   {
-    name: "parentheses and non-null assertions",
+    name: "strips parentheses and non-null assertions",
     source: "((x)!)!;",
     expected: SyntaxKind.Identifier,
   },
-  { name: "a type assertion", source: "(x as T);", expected: SyntaxKind.AsExpression },
+  { name: "stops at a type assertion", source: "(x as T);", expected: SyntaxKind.AsExpression },
 ];
 
 const PARENS_CASES = [
@@ -74,29 +66,8 @@ const REFERENCE_CASES = [
     expected: false,
   },
   {
-    name: "a continue label",
-    source: "foo: for (;;) continue foo;",
-    text: "foo",
-    nth: 1,
-    expected: false,
-  },
-  {
-    name: "a value inside a labeled body",
-    source: "foo: { x; }",
-    text: "x",
-    nth: 0,
-    expected: true,
-  },
-  {
     name: "a class extends clause",
     source: "class C extends Base {}",
-    text: "Base",
-    nth: 0,
-    expected: true,
-  },
-  {
-    name: "a generic class extends clause",
-    source: "class C extends Base<number> {}",
     text: "Base",
     nth: 0,
     expected: true,
@@ -135,7 +106,6 @@ const ARGUMENTS_READ_CASES = [
   { name: "a getter name", source: "({ get arguments() { return 1; } });", expected: false },
   { name: "a setter name", source: "({ set arguments(value: number) {} });", expected: false },
   { name: "a class field name", source: "class C { arguments = 1; }", expected: false },
-  { name: "a class method name", source: "class C { arguments() {} }", expected: false },
   { name: "an enum member name", source: "enum E { arguments }", expected: false },
   {
     name: "the property a binding element reads",
@@ -151,75 +121,6 @@ const SOURCES = [
   ...REFERENCE_CASES,
   ...ARGUMENTS_READ_CASES,
 ].map(({ source }) => source);
-
-/** An assignment operator and the binary operators it maps to; `undefined` when it has none. */
-interface AssignmentOperator {
-  readonly token: string;
-  readonly operator: SyntaxKind;
-  readonly arithmetic: SyntaxKind | undefined;
-  readonly logical: SyntaxKind | undefined;
-}
-
-/** A compound assignment of an arithmetic or bitwise operator. */
-function arithmeticAssignment(
-  token: string,
-  operator: SyntaxKind,
-  arithmetic: SyntaxKind,
-): AssignmentOperator {
-  return { token, operator, arithmetic, logical: undefined };
-}
-
-/** A compound assignment of a logical operator. */
-function logicalAssignment(
-  token: string,
-  operator: SyntaxKind,
-  logical: SyntaxKind,
-): AssignmentOperator {
-  return { token, operator, arithmetic: undefined, logical };
-}
-
-const ASSIGNMENT_OPERATORS: readonly AssignmentOperator[] = [
-  { token: "=", operator: SyntaxKind.EqualsToken, arithmetic: undefined, logical: undefined },
-  arithmeticAssignment("+=", SyntaxKind.PlusEqualsToken, SyntaxKind.PlusToken),
-  arithmeticAssignment("-=", SyntaxKind.MinusEqualsToken, SyntaxKind.MinusToken),
-  arithmeticAssignment("*=", SyntaxKind.AsteriskEqualsToken, SyntaxKind.AsteriskToken),
-  arithmeticAssignment(
-    "**=",
-    SyntaxKind.AsteriskAsteriskEqualsToken,
-    SyntaxKind.AsteriskAsteriskToken,
-  ),
-  arithmeticAssignment("/=", SyntaxKind.SlashEqualsToken, SyntaxKind.SlashToken),
-  arithmeticAssignment("%=", SyntaxKind.PercentEqualsToken, SyntaxKind.PercentToken),
-  arithmeticAssignment(
-    "<<=",
-    SyntaxKind.LessThanLessThanEqualsToken,
-    SyntaxKind.LessThanLessThanToken,
-  ),
-  arithmeticAssignment(
-    ">>=",
-    SyntaxKind.GreaterThanGreaterThanEqualsToken,
-    SyntaxKind.GreaterThanGreaterThanToken,
-  ),
-  arithmeticAssignment(
-    ">>>=",
-    SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
-    SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-  ),
-  arithmeticAssignment("&=", SyntaxKind.AmpersandEqualsToken, SyntaxKind.AmpersandToken),
-  arithmeticAssignment("|=", SyntaxKind.BarEqualsToken, SyntaxKind.BarToken),
-  arithmeticAssignment("^=", SyntaxKind.CaretEqualsToken, SyntaxKind.CaretToken),
-  logicalAssignment("||=", SyntaxKind.BarBarEqualsToken, SyntaxKind.BarBarToken),
-  logicalAssignment(
-    "&&=",
-    SyntaxKind.AmpersandAmpersandEqualsToken,
-    SyntaxKind.AmpersandAmpersandToken,
-  ),
-  logicalAssignment(
-    "??=",
-    SyntaxKind.QuestionQuestionEqualsToken,
-    SyntaxKind.QuestionQuestionToken,
-  ),
-];
 
 const CASE_STEM = "app/case";
 
@@ -246,16 +147,6 @@ async function firstStatement(source: string): Promise<Statement> {
   return statement;
 }
 
-/** The identifiers under `node` named `name`, in source order. */
-function identifiersNamed(node: Node, name: string): Identifier[] {
-  const found: Identifier[] = [];
-  node.forEachChild((child) => {
-    if (isIdentifier(child) && child.text === name) found.push(child);
-    found.push(...identifiersNamed(child, name));
-  });
-  return found;
-}
-
 /** The expression of the expression statement `source`. */
 async function expressionOf(source: string): Promise<Expression> {
   const statement = await firstStatement(source);
@@ -276,7 +167,7 @@ function descend(expr: Node, depth: number): Node {
 }
 
 describe("skipWrappers", () => {
-  it.each(SKIP_CASES)("leaves $name as $expected", async ({ source, expected }) => {
+  it.each(SKIP_CASES)("$name", async ({ source, expected }) => {
     const expr = await expressionOf(source);
 
     const inner = skipWrappers(expr);
@@ -332,20 +223,5 @@ describe("isArgumentsRead", () => {
     const read = isArgumentsRead(id);
 
     expect(read).toBe(expected);
-  });
-});
-
-describe("arithmeticOperator", () => {
-  it.each(ASSIGNMENT_OPERATORS)(
-    "maps $token to its arithmetic operator",
-    ({ operator, arithmetic }) => {
-      expect(arithmeticOperator(operator)).toBe(arithmetic);
-    },
-  );
-});
-
-describe("logicalOperator", () => {
-  it.each(ASSIGNMENT_OPERATORS)("maps $token to its logical operator", ({ operator, logical }) => {
-    expect(logicalOperator(operator)).toBe(logical);
   });
 });

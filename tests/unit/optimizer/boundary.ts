@@ -14,7 +14,7 @@ import { API, type Project, type Symbol as CheckerSymbol, SymbolFlags } from "ty
 import { writeProject } from "./project.js";
 
 /** A module's source, keyed by its slash-separated path from the checked directory. */
-export interface Module {
+interface Module {
   readonly path: string;
   readonly text: string;
 }
@@ -397,20 +397,20 @@ function nearestTsconfig(dir: string): string {
 }
 
 /**
- * Writes `modules` as a project under a new temp directory, linking the installed `typescript` into
- * its `node_modules` so the compiler API's declarations resolve.
+ * Writes `modules` as the sources of a project under a new temp directory, linking the installed
+ * `typescript` into its `node_modules` so the compiler API's declarations resolve.
  *
- * @param modules - The modules, each written at its path.
- * @returns The project directory.
+ * @param modules - Each module's text, keyed by its slash-separated path from the sources directory.
+ * @returns The sources directory, which holds the modules and nothing else.
  */
-function writeModules(modules: readonly Module[]): string {
+export function writeModules(modules: Readonly<Record<string, string>>): string {
   const root = writeProject({
     "tsconfig.json": MODULES_TSCONFIG,
-    ...Object.fromEntries(modules.map((module) => [module.path, module.text])),
+    ...Object.fromEntries(Object.entries(modules).map(([path, text]) => [`src/${path}`, text])),
   });
   mkdirSync(join(root, "node_modules"));
   symlinkSync(TYPESCRIPT_DIR, join(root, "node_modules", "typescript"), "junction");
-  return root;
+  return join(root, "src");
 }
 
 /** Checks modules against boundary rules, resolving calls through one compiler process. */
@@ -425,14 +425,6 @@ export interface BoundaryChecker {
    *   that project.
    */
   checkDirectory(dir: string, rules: readonly Rule[]): string[];
-  /**
-   * Checks `modules` as a project of their own.
-   *
-   * @param modules - The modules checked, keyed by their path in the project.
-   * @param rules - The rules to check.
-   * @returns Every violation, rule by rule.
-   */
-  checkModules(modules: readonly Module[], rules: readonly Rule[]): string[];
   close(): void;
 }
 
@@ -458,17 +450,16 @@ export function openBoundaryChecker(): BoundaryChecker {
   };
   return {
     checkDirectory: (dir, rules) => check(dir, readModules(dir), rules),
-    checkModules: (modules, rules) => check(writeModules(modules), modules, rules),
     close: () => {
       api.close();
     },
   };
 }
 
-/** Every TypeScript module under `dir`, test files excluded, in path order. */
-export function readModules(dir: string): Module[] {
+/** Every TypeScript module under `dir`, in path order. */
+function readModules(dir: string): Module[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((rel) => rel.endsWith(".ts") && !rel.endsWith(".test.ts"))
+    .filter((rel) => rel.endsWith(".ts"))
     .toSorted()
     .map((rel) => ({ path: slashPath(rel), text: readFileSync(join(dir, rel), "utf8") }));
 }
