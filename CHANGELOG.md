@@ -33,6 +33,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in relations. Rename any field that uses one
 - **Breaking:** Reject an assignment to a view's component slot (`e.Position = {...}`), which wrote
   no column and broke later passes. Write the component's fields instead: `e.Position.x = 1`
+- **Breaking:** Reject a relation at compile time in the record passed with a typed storage to
+  `enable` or `enableMany`, which never linked it. Use `link()` and `unlink()` instead
+- **Breaking:** Type a field declared `0 as EntityId` as `EntityId` instead of `number`, so reading
+  it gives an id `alive()` accepts. Pass an `EntityId` when writing the field
 - Include a view's `id`, component fields, and optional components in `Object.keys`,
   `JSON.stringify`, and spread, which used to leave them out
 

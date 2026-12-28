@@ -43,13 +43,35 @@ describe("enable/disable typing", () => {
     enable(relStorage, relId, Rel);
   });
 
-  it("rejects true for a relation in the record form", () => {
+  describe("when the optionals mix relations and plain components", () => {
     const Rel = relation("EnDisTd_RecRel");
-    const relStorage = register(world, archetype([Position], [Shield, Rel]));
+    const relStorage = register(world, archetype([Position], [Shield, Stunned, Rel]));
     const relId = spawn(relStorage);
 
-    // @ts-expect-error relations are toggled via link()/unlink()
-    enable(relStorage, relId, { EnDisTd_RecRel: true });
+    it("rejects a relation in the record form, whatever its entry", () => {
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enable(relStorage, relId, { EnDisTd_RecRel: { target: relId } });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enable(relStorage, relId, { EnDisTd_RecRel: true });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enable(relStorage, relId, { EnDisTd_RecRel: false });
+    });
+
+    it("rejects a relation beside a plain optional in the record form", () => {
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enable(relStorage, relId, { Shield: true, EnDisTd_RecRel: { target: relId } });
+    });
+
+    it("rejects a relation in a record held in a variable", () => {
+      const overrides = { Shield: true, EnDisTd_RecRel: { target: relId } };
+
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enable(relStorage, relId, overrides);
+    });
+
+    it("accepts the plain optionals in the record form", () => {
+      enable(relStorage, relId, { Shield: { hp: 75 }, Stunned: false });
+    });
   });
 
   it("rejects components that are not optionals of the archetype", () => {
@@ -117,6 +139,48 @@ describe("enableMany/disableMany typing", () => {
   it("rejects a field record for a tag", () => {
     // @ts-expect-error tag optionals carry no fields — records are rejected
     enableMany(storage, { Stunned: {} });
+  });
+
+  describe("when the optionals mix relations and plain components", () => {
+    const Rel = relation("EnDisTd_ManyRel");
+    const relStorage = register(world, archetype([Position], [Shield, Stunned, Rel]));
+    const relId = spawn(relStorage);
+
+    it("rejects a relation in the ids form, whatever its entry", () => {
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, [relId], { EnDisTd_ManyRel: { target: relId } });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, [relId], { EnDisTd_ManyRel: true });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, [relId], { EnDisTd_ManyRel: false });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, [relId], { Shield: true, EnDisTd_ManyRel: { target: relId } });
+    });
+
+    it("rejects a relation in the all-rows form, whatever its entry", () => {
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, { EnDisTd_ManyRel: { target: relId } });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, { EnDisTd_ManyRel: true });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, { EnDisTd_ManyRel: false });
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, { Shield: true, EnDisTd_ManyRel: { target: relId } });
+    });
+
+    it("rejects a relation in a record held in a variable", () => {
+      const overrides = { Shield: true, EnDisTd_ManyRel: { target: relId } };
+
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, [relId], overrides);
+      // @ts-expect-error relations are toggled via link()/unlink()
+      enableMany(relStorage, overrides);
+    });
+
+    it("accepts the plain optionals in both forms", () => {
+      enableMany(relStorage, [relId], { Shield: { hp: 75 }, Stunned: false });
+      enableMany(relStorage, { Shield: { hp: 75 }, Stunned: false });
+    });
   });
 
   it("rejects the empty tuple in disableMany", () => {

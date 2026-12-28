@@ -84,14 +84,26 @@ export type PromoteOptionals<Comps extends ComponentDescriptor> = {
   [C in ExcludeTags<Comps> as ComponentName<C>]: SoAColumns;
 };
 
+/** Union of the optional components on an archetype that are not relations. */
+type PlainOptionalsOf<A> = Exclude<
+  OptionalsOf<A>[number],
+  { readonly __ecstatic_relation_meta: unknown }
+>;
+
 /**
  * Record form for enable/enableMany: keys are optional component names; tags
  * accept booleans, data optionals accept a boolean or a partial field record.
- * `never` (uncallable) when the archetype declares no optionals; the untyped
- * record for a bare storage.
+ * A relation's key takes no value, so a record held in a variable is rejected
+ * as an inline one is: only link()/unlink() toggle relations. `never`
+ * (uncallable) when the archetype declares no optionals besides relations; the
+ * untyped record for a bare storage.
  */
 export type OptionalOverridesFor<A extends ArchetypeDescriptor> = ArchetypeDescriptor extends A
   ? Record<string, Record<string, unknown> | boolean>
-  : [OptionalsOf<A>[number]] extends [never]
+  : [PlainOptionalsOf<A>] extends [never]
     ? never
-    : { [P in OptionalsOf<A>[number] as ComponentName<P>]?: OptionalSpawnValue<P> };
+    : {
+        [P in OptionalsOf<A>[number] as ComponentName<P>]?: P extends PlainOptionalsOf<A>
+          ? OptionalSpawnValue<P>
+          : never;
+      };

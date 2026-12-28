@@ -89,8 +89,8 @@ type RequiredSpawnValue<P> =
  * disabled, and data-carrying optionals additionally accept a field record
  * (enable + patch). Tag optionals accept only booleans. Optional relations
  * birth-link with the `{target, ...fields}` form (`false`/omitted stays
- * disabled; `true` cannot link). Shared with the `enable`/`enableMany`
- * record grammar.
+ * disabled; `true` cannot link). The `enable`/`enableMany` record grammar
+ * shares the tag and data forms, but takes no relations.
  */
 export type OptionalSpawnValue<P> =
   IsRelationSlot<P> extends true

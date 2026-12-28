@@ -13,6 +13,7 @@ import {
   type Checker,
   type CheckerSymbol,
   declarationsOf,
+  intersectionMembers,
   isArrayLike,
   nonNullableType,
   propertiesOfType,
@@ -162,17 +163,36 @@ function joinsUndefined(type: TypeNode | undefined): boolean {
 }
 
 /**
- * The column kind a field's value type is stored in: boolean and number get numeric columns,
- * anything else, `undefined`-including unions among them, a plain array.
+ * Look through a type's unions and intersections for anything but numbers.
+ *
+ * @param type - The type to test.
+ * @returns `true` for a number type, an intersection with one, such as a branded number, or a union
+ *   of such types.
+ * @throws When the compiler process has exited.
+ */
+async function holdsOnlyNumbers(type: Type): Promise<boolean> {
+  if (isNumberType(type)) return true;
+  const union = await unionMembers(type);
+  if (union !== undefined) {
+    return (await Promise.all(union.map(holdsOnlyNumbers))).every(Boolean);
+  }
+  const parts = await intersectionMembers(type);
+  return parts?.some((part) => isNumberType(part)) ?? false;
+}
+
+/**
+ * The column kind a field's value type is stored in.
  *
  * @param checker - Checker that produced `type`.
  * @param type - The field's value type.
- * @returns The field's column kind.
+ * @returns `"boolean"` or `"number"`, a branded number included, both stored in numeric columns;
+ *   `"plain"`, stored in a plain array, for anything else, `undefined`-including unions among them.
+ * @throws When the compiler process has exited.
  */
 async function fieldKind(checker: Checker, type: Type): Promise<FieldKind> {
   const base = await baseTypeOfLiteral(checker, type);
   if (isBooleanType(base)) return "boolean";
-  if (isNumberType(base)) return "number";
+  if (await holdsOnlyNumbers(base)) return "number";
   return "plain";
 }
 

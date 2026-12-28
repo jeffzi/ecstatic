@@ -693,6 +693,9 @@ export type FieldDefault = number | string | boolean | RefMarker | WidthMarker;
 /**
  * Map a declared field default to the field's value type (literals widened).
  *
+ * A branded number, such as an `EntityId`, keeps its type: it is a `number` with members of its
+ * own, which a numeric literal never has.
+ *
  * Public signatures apply this field-by-field with an inline mapped type
  * instead of a named `InferFields<T>` alias: TypeScript preserves alias names
  * in hover display, so a named alias would surface as `InferFields<{...}>` in
@@ -706,7 +709,9 @@ export type InferFieldValue<D> =
       : D extends boolean
         ? boolean
         : D extends number
-          ? number
+          ? keyof D extends keyof number
+            ? number
+            : D
           : D extends string
             ? string
             : D;

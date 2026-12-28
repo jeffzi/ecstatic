@@ -327,6 +327,23 @@ each(s, () => {});
 `,
   },
   {
+    name: "a union of branded numbers as a number field",
+    want: [
+      {
+        required: [{ name: "Timer", fields: [numberField("left")], relation: false }],
+        optional: [],
+      },
+    ],
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+type Seconds = number & { readonly __unit: "seconds" };
+type Ticks = number & { readonly __unit: "ticks" };
+declare const Timer: Component<"Timer", { left: Seconds | Ticks }>;
+const Timers = archetype([Timer]);
+declare const s: Storage<typeof Timers>;
+each(s, () => {});
+`,
+  },
+  {
     name: "an array literal, one shape per element in order",
     want: [ENEMY, SHIP],
     source: `const world = createWorld();
@@ -602,16 +619,25 @@ describe("resolveShapes", () => {
   );
 });
 
-/** A case file whose `each` call walks a component mixing ref fields with plain-valued ones. */
-const REF_FIELDS_SOURCE = `import { archetype, component, each, ref, type Storage } from "../src/ecstatic/index.js";
+/** A case file whose `each` call walks a component mixing scalar, branded and ref fields. */
+const REF_FIELDS_SOURCE = `import {
+  archetype,
+  component,
+  each,
+  type EntityId,
+  ref,
+  type Storage,
+} from "../src/ecstatic/index.js";
 
 const Mixed = component("Mixed", {
   count: 0,
   on: true,
   label: "",
+  target: 0 as EntityId,
   id: ref<number>(),
   flag: ref<boolean>(),
   name: ref<string>(),
+  link: ref<EntityId>(),
 });
 const Mixes = archetype([Mixed]);
 declare const s: Storage<typeof Mixes>;
@@ -622,15 +648,17 @@ each(s, () => {});
  * A declaration file declaring the component of {@link REF_FIELDS_SOURCE} as declaration emit
  * writes it: each ref field's marker is gone, leaving its value type joined with `undefined`.
  */
-const REF_FIELDS_DECLARATION = `import type { Component } from "../src/ecstatic/index.js";
+const REF_FIELDS_DECLARATION = `import type { Component, EntityId } from "../src/ecstatic/index.js";
 
 export declare const Mixed: Component<"Mixed", {
   count: number;
   on: boolean;
   label: string;
+  target: EntityId;
   id: number | undefined;
   flag: boolean | undefined;
   name: string | undefined;
+  link: EntityId | undefined;
 }>;
 `;
 
@@ -648,6 +676,7 @@ const ANNOTATED_REF_FIELDS_SOURCE = `import {
   archetype,
   component,
   each,
+  type EntityId,
   ref,
   type RefMarker,
   type Storage,
@@ -657,10 +686,21 @@ const defaults: {
   count: number;
   on: boolean;
   label: string;
+  target: EntityId;
   id: RefMarker<number>;
   flag: RefMarker<boolean>;
   name: RefMarker<string>;
-} = { count: 0, on: true, label: "", id: ref(), flag: ref(), name: ref() };
+  link: RefMarker<EntityId>;
+} = {
+  count: 0,
+  on: true,
+  label: "",
+  target: 0 as EntityId,
+  id: ref(),
+  flag: ref(),
+  name: ref(),
+  link: ref(),
+};
 const Mixed = component("Mixed", defaults);
 const Mixes = archetype([Mixed]);
 declare const s: Storage<typeof Mixes>;
@@ -675,9 +715,11 @@ const REF_FIELDS_SHAPE: ArchShape = {
         numberField("count"),
         booleanField("on"),
         plainField("label"),
+        numberField("target"),
         plainField("id"),
         plainField("flag"),
         plainField("name"),
+        plainField("link"),
       ],
       relation: false,
     },
@@ -718,7 +760,7 @@ describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
       { origin: "a ref marker", file: "app/refs.ts" },
       { origin: "a declaration file's undefined-joined type", file: "app/declared-refs.ts" },
       { origin: "an annotated defaults object", file: "app/annotated-refs.ts" },
-    ])("resolves ref fields declared through $origin as plain columns", async ({ file }) => {
+    ])("resolves scalar, branded and ref fields declared through $origin", async ({ file }) => {
       const storages = await eachStorages(refView, projectPath(refRoot, file));
 
       const resolved = await resolveShapes(refView.checker, storages, ROOTS);
