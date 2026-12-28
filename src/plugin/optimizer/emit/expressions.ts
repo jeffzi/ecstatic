@@ -52,7 +52,7 @@ import {
 } from "typescript/ast/is";
 
 import type { Field, ViewUse } from "../facts.js";
-import { outermostParens, skipErased, skipParens } from "../syntax.js";
+import { outermostParens, skipErased } from "../syntax.js";
 
 const DEFINED_LITERALS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.NumericLiteral,
@@ -514,13 +514,13 @@ export function isDefinedLiteral(node: Expression): boolean {
 /**
  * The slot expression of a field use: `e.C` in `e.C.f`.
  *
- * @param node - The field access.
+ * @param node - The field access, under any parentheses, non-null assertions, and casts.
  * @param use - The field use.
  * @returns The expression the field is read from.
  * @throws Error when `node` is no member access.
  */
 export function slotOf(node: Node, use: ViewUse): Expression {
-  const access = isExpression(node) ? skipParens(node) : node;
+  const access = isExpression(node) ? skipErased(node) : node;
   if (isPropertyAccessExpression(access) || isElementAccessExpression(access)) {
     return access.expression;
   }

@@ -21,6 +21,8 @@ import {
   isAnonymousObjectSymbol,
   isAnyOrUnknown,
   isNullishOrVoid,
+  isNumericType,
+  isOpenType,
   isPrimitiveOrNever,
   typeId,
 } from "./checker-fields.js";
@@ -93,6 +95,19 @@ export async function isPrimitiveType(type: Type): Promise<boolean> {
   const intersection = await intersectionMembers(type);
   if (intersection !== undefined) return await someMember(intersection, isPrimitiveType);
   return isPrimitiveOrNever(type);
+}
+
+/**
+ * Whether a type can hold a number or a bigint: a union or intersection with such a member does,
+ * and so can `any`, `unknown`, and a type that depends on a type parameter.
+ *
+ * @param type - The type to test.
+ * @returns Whether some value of the type can be numeric.
+ */
+export async function admitsNumeric(type: Type): Promise<boolean> {
+  const members = await constituents(type);
+  if (members !== undefined) return await someMember(members, admitsNumeric);
+  return isAnyOrUnknown(type) || isNumericType(type) || isOpenType(type);
 }
 
 /**

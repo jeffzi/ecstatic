@@ -6,6 +6,7 @@ import {
 } from "typescript/ast";
 import { isCallExpression, isIdentifier } from "typescript/ast/is";
 
+import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
 import {
   inlineCallback,
   prepareCallback,
@@ -299,6 +300,14 @@ export class CallbackProject {
     const scope = { checker: view.checker, roots: this.#roots, table, file };
     const callback = (await prepareCallback(scope, site, fn))();
     return { callback, site, table };
+  }
+
+  /** The first analyzed callback of a case file, as the whole analysis of the file gives it. */
+  async analyzed({ file }: Located): Promise<{ callback: Callback; table: NodeTable }> {
+    const { sites, table } = await analyze(this.#opened().checker, file, this.#roots);
+    const callback = sites.find((site) => site.callback !== undefined)?.callback;
+    if (callback === undefined) throw new Error(`${file.fileName} holds no analyzed callback`);
+    return { callback, table };
   }
 
   async #locate(name: string, start: number): Promise<Located> {

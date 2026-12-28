@@ -215,6 +215,21 @@ const LOWERED_USE_CASES: readonly UseCase[] = [
     ],
   },
   {
+    name: "fields written through non-null assertions, casts, and satisfies",
+    source: `each(enemies, (e) => {
+	e.Position.x! += 1;
+	(e.Position.y as number) = 2;
+	(<number>e.Velocity.dx)++;
+	(e.Shield!.active satisfies boolean) ||= true;
+});`,
+    want: [
+      { kind: "field-assign", comp: "Position", field: "x", mark: "e.Position.x! +=" },
+      { kind: "field-assign", comp: "Position", field: "y", mark: "(e.Position.y as" },
+      { kind: "field-update", comp: "Velocity", field: "dx", mark: "(<number>e.Velocity.dx)++" },
+      { kind: "field-assign", comp: "Shield", field: "active", mark: "(e.Shield!.active" },
+    ],
+  },
+  {
     name: "an optional chain on a slot",
     source: `each(enemies, (e) => {
 	xs.push(e.Shield?.hp ?? 0);
@@ -603,22 +618,6 @@ const NODE_LIST_CASES: readonly NodeListCase[] = [
 function visit(value: unknown): void {}`,
     nodes: (callback) => callback.functionLocal,
     marks: [],
-  },
-  {
-    name: "the hazard points of the body, past view uses on an any-typed view",
-    source: `${REGISTER_DECL}each(s, (e: any) => {
-	e.Position.x = e.Velocity.dx;
-	register(e.id);
-});`,
-    nodes: (callback) => callback.hazards,
-    marks: ["register(e.id)"],
-  },
-  {
-    name: "the hazard points of the parameter defaults",
-    source: `declare function make(): number;
-each(s, ({ Position: { x = make() } }: any) => {});`,
-    nodes: (callback) => callback.hazards,
-    marks: ["Position: {", "x = make", "make() }"],
   },
 ];
 

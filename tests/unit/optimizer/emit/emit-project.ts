@@ -386,6 +386,24 @@ export class EmitProject {
   }
 
   /**
+   * Runs the scenario of `source`, opened by {@link CASE_PRELUDE}, on the runtime and through its
+   * rewrite in the mode the plan gives each call.
+   *
+   * @param source - The case file's text after the prelude, exporting a `scenario` function.
+   * @returns The planned mode of each inlined call, in plan order, and the scenario's result keyed
+   *   by `runtime` and `rewritten`.
+   * @throws Error when the plan rewrites no site.
+   */
+  async runPlanned(source: string): Promise<{ modes: Mode[]; results: unknown }> {
+    const planned = await this.planned(CASE_PRELUDE + source);
+    const results = await this.run({
+      runtime: `./${caseStem(planned.rel)}.js`,
+      rewritten: await this.emitModule(planned, "planned"),
+    });
+    return { modes: planned.rewrites.map(({ mode }) => mode), results };
+  }
+
+  /**
    * Runs `modules` with checks on and with them stripped, in two processes at once.
    *
    * @param modules - Module paths relative to `app/`, keyed by the name their result takes.
