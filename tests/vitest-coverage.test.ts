@@ -36,9 +36,14 @@ function writeFileWithMtime(path: string, content: string, mtime: number): void 
 }
 
 /**
- * Builds a throwaway project with the given files (relative path → mtime in seconds) and an
- * optional coverage report. Directories default to OLDER; `directories`, keyed by slash-separated
- * path, creates and overrides them.
+ * Builds a throwaway project, removed after the test.
+ *
+ * @param files - Empty files to create: relative path → mtime in seconds.
+ * @param coverageMtime - The coverage report's mtime in seconds; omitted, there is no report.
+ * @param directories - Directories to create and date: slash-separated path → mtime in seconds.
+ * Every other directory below the root is dated OLDER.
+ * @returns The project root.
+ * @throws Error from the filesystem when the project cannot be written.
  */
 function createProject(
   files: Record<string, number>,
@@ -98,11 +103,12 @@ describe("isCoverageCurrent", () => {
 
   describe("when an input is newer than the coverage report", () => {
     it.each([
-      "src/entity/spawn.ts",
-      "src/items.json",
-      "tests/entity/spawn.test.ts",
+      "src/notes.md",
       "tests/fixtures/level.txt",
-      "vitest.config.ts",
+      "scripts/release.ts",
+      "benchmarks/spawn.bench.ts",
+      "docs/events.md",
+      "Taskfile.yml",
     ])("returns false for %s", (stale) => {
       const dir = createProject({ "src/world.ts": OLDER, [stale]: NEWER }, COVERAGE_MTIME);
 
@@ -120,14 +126,6 @@ describe("isCoverageCurrent", () => {
     });
   });
 
-  describe("when only files under src/ that are not inputs are newer", () => {
-    it.each(["src/notes.md", "src/types.d.ts"])("ignores %s", (ignored) => {
-      const dir = createProject({ "src/world.ts": OLDER, [ignored]: NEWER }, COVERAGE_MTIME);
-
-      expect(isCoverageCurrent(dir)).toBe(true);
-    });
-  });
-
   describe("when reading an input fails", () => {
     it("propagates the error of a missing src directory", () => {
       const dir = createProject({}, COVERAGE_MTIME);
@@ -138,7 +136,7 @@ describe("isCoverageCurrent", () => {
 });
 
 describe("runVitest", () => {
-  /** An hour from now, in seconds: when the fake Vitest dates the report it writes. */
+  /** In seconds, and later than any run start, so a report `runVitest` dated anew shows. */
   const LATER = Math.floor(Date.now() / 1000) + 3600;
 
   /** A Vitest stand-in that writes the report Vitest would, dated after the run, then exits. */

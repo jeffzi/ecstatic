@@ -1,6 +1,6 @@
 {
   "recommendations": [
-    "biomejs.biome",
+    "oxc.oxc-vscode",
     "DavidAnson.vscode-markdownlint",
     "EditorConfig.EditorConfig",
     "vitest.explorer"

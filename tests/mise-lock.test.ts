@@ -21,8 +21,11 @@ function asset(platform: Platform): Asset {
 }
 
 /**
- * One locked version of a tool, complete on every platform unless overridden (`null` omits the
- * platform table).
+ * One locked version of a tool, complete on every platform unless overridden.
+ *
+ * @param version - The entry's `version`.
+ * @param overrides - Downloads that replace the complete ones; `null` omits the platform table.
+ * @returns The entry, shaped as `mise.lock` holds it.
  */
 function entry(
   version: string,
@@ -44,6 +47,11 @@ function lockfile(tools: Record<string, unknown>): string {
   return stringify({ lockfile_version: 3, tools });
 }
 
+/** Renders a mise.toml declaring the given tools. */
+function config(tools: Record<string, unknown>): string {
+  return stringify({ tools });
+}
+
 /** Matches every part, in the given order, anywhere in the text. */
 function inOrder(...parts: string[]): RegExp {
   const escaped = parts.map((part) => part.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`));
@@ -51,6 +59,9 @@ function inOrder(...parts: string[]): RegExp {
 }
 
 const TASK = "aqua:go-task/task";
+
+/** A mise.toml that declares nothing, for tests about the lockfile alone. */
+const NO_TOOLS = config({});
 
 describe("checkMiseLock", () => {
   describe("when an entry has a gap on a platform", () => {
@@ -66,7 +77,7 @@ describe("checkMiseLock", () => {
       const text = lockfile({ [TASK]: [entry("3.54.0", { "windows-x64": override })] });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(`${TASK}@3.54.0 on windows-x64`);
     });
 
@@ -80,7 +91,7 @@ describe("checkMiseLock", () => {
       });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(
         inOrder(
           "npm:prettier@3.6.2 on windows-x64",
@@ -91,12 +102,43 @@ describe("checkMiseLock", () => {
     });
   });
 
+  describe("when mise.toml declares a tool the lockfile does not lock", () => {
+    it.each([
+      { state: "no key", tools: {} },
+      { state: "an empty entry list", tools: { [TASK]: [] } },
+    ])("throws naming the tool when the lockfile has $state for it", ({ tools }) => {
+      const text = lockfile(tools);
+
+      expect(() => {
+        checkMiseLock(text, PLATFORMS, config({ [TASK]: "3" }));
+      }).toThrow(TASK);
+    });
+
+    it("names it after the gaps of the locked tools", () => {
+      const text = lockfile({ "npm:prettier": [entry("3.6.2", { "windows-x64": null })] });
+
+      expect(() => {
+        checkMiseLock(text, PLATFORMS, config({ [TASK]: "3", "npm:prettier": "3" }));
+      }).toThrow(inOrder("npm:prettier@3.6.2 on windows-x64", TASK));
+    });
+  });
+
+  describe("when every tool mise.toml declares has a lock entry", () => {
+    it("returns without throwing", () => {
+      const text = lockfile({ [TASK]: [entry("3.54.0")] });
+
+      expect(() => {
+        checkMiseLock(text, PLATFORMS, config({ [TASK]: "3" }));
+      }).not.toThrow();
+    });
+  });
+
   describe("when given only some platforms", () => {
     it("ignores a gap on a platform it was not given", () => {
       const text = lockfile({ [TASK]: [entry("3.54.0", { "windows-x64": null })] });
 
       expect(() => {
-        checkMiseLock(text, ["macos-arm64", "linux-x64"]);
+        checkMiseLock(text, ["macos-arm64", "linux-x64"], NO_TOOLS);
       }).not.toThrow();
     });
 
@@ -107,7 +149,7 @@ describe("checkMiseLock", () => {
       const text = lockfile({ [TASK]: [entry("3.54.0")] });
 
       expect(() => {
-        checkMiseLock(text, platforms);
+        checkMiseLock(text, platforms, NO_TOOLS);
       }).toThrow(/platform/);
     });
   });
@@ -126,7 +168,7 @@ describe("checkMiseLock", () => {
       });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).not.toThrow();
     });
 
@@ -134,7 +176,7 @@ describe("checkMiseLock", () => {
       const text = lockfile({ [CFN_LINT]: [pypiEntry({ path: ".mise/locks/pypi-cfn-lint" })] });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(`${CFN_LINT}@1.61.0 without a uv lockfile`);
     });
 
@@ -143,7 +185,7 @@ describe("checkMiseLock", () => {
       const text = lockfile({ [backend]: [{ version: "v1.0.0", backend }] });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(`${backend}@v1.0.0 without a uv lockfile`);
     });
   });
@@ -155,7 +197,7 @@ describe("checkMiseLock", () => {
         const text = lockfile({ [backend]: [{ version: "v1.0.0", backend }] });
 
         expect(() => {
-          checkMiseLock(text, PLATFORMS);
+          checkMiseLock(text, PLATFORMS, NO_TOOLS);
         }).not.toThrow();
       },
     );
@@ -167,7 +209,7 @@ describe("checkMiseLock", () => {
       { shape: "an array", text: "lockfile_version = 3\ntools = []\n" },
     ])("throws naming tools when it is $shape", ({ text }) => {
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(/tools/);
     });
   });
@@ -180,7 +222,7 @@ describe("checkMiseLock", () => {
       const text = lockfile({ [TASK]: entries });
 
       expect(() => {
-        checkMiseLock(text, PLATFORMS);
+        checkMiseLock(text, PLATFORMS, NO_TOOLS);
       }).toThrow(TASK);
     });
   });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { parse } from "smol-toml";
 
+const CONFIG = "mise.toml";
 const LOCKFILE = "mise.lock";
 
 function isTable(value: unknown): value is Record<string, unknown> {
@@ -10,6 +11,14 @@ function isTable(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
+}
+
+function readTools(file: string, text: string): Record<string, unknown> {
+  const tools: unknown = parse(text)["tools"];
+  if (!isTable(tools)) {
+    throw new Error(`${file} has no tools table`);
+  }
+  return tools;
 }
 
 function isLocked(asset: unknown): boolean {
@@ -58,7 +67,8 @@ function entryGaps(
 }
 
 /**
- * Fail when `mise.lock` holds an entry that `mise install --locked` could not verify.
+ * Fail when `mise.lock` holds an entry that `mise install --locked` could not verify, or has no
+ * entry for a tool `mise.toml` declares.
  *
  * A tool from a release download needs a url and a checksum on every given platform. A tool
  * from the pypi backend has no per-platform download: uv installs it from the lockfile its entry's
@@ -67,27 +77,30 @@ function entryGaps(
  *
  * @param text - Contents of `mise.lock`.
  * @param platforms - Platforms to check, named as `mise lock --platform` takes them.
+ * @param config - Contents of `mise.toml`.
  * @throws Error when `platforms` is empty or holds an empty name.
  * @throws Error naming each gap as `tool@version on platform` or `tool@version without a uv
- * lockfile`, in lockfile order, or the malformed part.
+ * lockfile`, in lockfile order, then as `tool without a lock entry`, in `mise.toml` order; or
+ * naming the malformed part.
  */
-export function checkMiseLock(text: string, platforms: readonly string[]): void {
+export function checkMiseLock(text: string, platforms: readonly string[], config: string): void {
   if (platforms.length === 0 || platforms.includes("")) {
     throw new Error(
       `name each platform to check in ${LOCKFILE}, got ${JSON.stringify(platforms.join(","))}`,
     );
   }
 
-  const lock = parse(text);
-  const tools: unknown = lock["tools"];
-  if (!isTable(tools)) {
-    throw new Error(`${LOCKFILE} has no tools table`);
-  }
-
   const gaps: string[] = [];
-  for (const [tool, entries] of Object.entries(tools)) {
+  const lockedTools = new Set<string>();
+  for (const [tool, entries] of Object.entries(readTools(LOCKFILE, text))) {
     for (const entry of readEntries(tool, entries)) {
+      lockedTools.add(tool);
       gaps.push(...entryGaps(tool, entry, platforms));
+    }
+  }
+  for (const tool of Object.keys(readTools(CONFIG, config))) {
+    if (!lockedTools.has(tool)) {
+      gaps.push(`${tool} without a lock entry`);
     }
   }
 
@@ -98,5 +111,5 @@ export function checkMiseLock(text: string, platforms: readonly string[]): void 
 
 if (import.meta.main) {
   const platforms = process.argv.slice(2).flatMap((argument) => argument.split(","));
-  checkMiseLock(readFileSync(LOCKFILE, "utf8"), platforms);
+  checkMiseLock(readFileSync(LOCKFILE, "utf8"), platforms, readFileSync(CONFIG, "utf8"));
 }

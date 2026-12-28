@@ -58,12 +58,6 @@ jobs:
             aqua:zizmorcore/zizmor aqua:koalaman/shellcheck aqua:mvdan/sh aqua:gitleaks/gitleaks
             aqua:lycheeverse/lychee' || '' }}
 
-      # The benchmark tests run benchmarks under real Bun and in Chromium.
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.5.0"
-
       - uses: ./.github/actions/setup-repset # zizmor: ignore[self-repository] -- actionlint 1.7.12 rejects the $/ form
 
       - name: Install dependencies
@@ -84,10 +78,13 @@ jobs:
         if: runner.os == 'Linux' && steps.changes.outputs.non_markdown != 'false'
         run: task check && git diff --exit-code
 
-      # `secrets` scans every commit, and a Markdown file can hold a secret.
+      # `secrets` scans every commit, and a Markdown file can hold a secret. The test checks the
+      # paths AGENTS.md quotes, which the link check does not read.
       - name: Check the docs
         if: runner.os == 'Linux' && steps.changes.outputs.non_markdown == 'false'
-        run: task check ONLY="md fmt links spelling secrets" && git diff --exit-code
+        run: >-
+          task check ONLY="md fmt links spelling secrets" && task test -- --project unit
+          tests/agents-doc.test.ts && git diff --exit-code
 
       - name: Package
         if: runner.os == 'Linux' && steps.changes.outputs.non_markdown != 'false'

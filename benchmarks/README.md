@@ -133,13 +133,12 @@ pass/fail script that `task check ONLY=alloc` runs, and `task check` includes it
 task check ONLY=alloc
 ```
 
-`check:alloc` builds the package, compiles the plain suites, then runs the gate. The gate runs
-repset on Node with `--measure memory` over `alloc/ops.bench.ts`, whose cases are named
-`alloc/<op>`. repset reports the heap bytes one call allocates. Each call runs its operation
-`DEFAULT_N` times, or once over `DEFAULT_N` entities, so the gate divides by `DEFAULT_N` and reports
-bytes per operation. Every body leaves its world in the state its next call starts from: it despawns
-what it spawns, disables what it enables, unlinks what it links, and writes the same values on every
-call.
+The command builds the package, compiles the plain suites, then runs the gate. The gate runs repset
+on Node with `--measure memory` over `alloc/ops.bench.ts`, whose cases are named `alloc/<op>`.
+repset reports the heap bytes one call allocates. Each call runs its operation `DEFAULT_N` times, or
+once over `DEFAULT_N` entities, so the gate divides by `DEFAULT_N` and reports bytes per operation.
+Every body leaves its world in the state its next call starts from: it despawns what it spawns,
+disables what it enables, unlinks what it links, and writes the same values on every call.
 
 `alloc/budgets.ts` holds the budget table (`ALLOC_BUDGETS`, bytes per operation) and the tolerance
 (`EPSILON_BYTES`). The comparison is two-sided. An operation over its budget is a regression, and

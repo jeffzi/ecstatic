@@ -57,7 +57,7 @@ export default defineConfig({
             enabled: true,
             include: ["tests/types/**/*.test-d.ts"],
             // `tsc` checks the files the tsconfig includes, not the test files Vitest matched; the
-            // root tsconfig leaves `tests/` out, so every type assertion would pass unchecked.
+            // root tsconfig has no `paths`, so the assertions would run against `dist/`.
             tsconfig: "tests/tsconfig.json",
           },
         },

@@ -134,7 +134,8 @@ tasks:
       - "{{.MISE}} npx tsx benchmarks/alloc/gate.ts"
 
   # Runs CMD on existing, non-ignored files matching PATTERN (narrowed by the files after --), and
-  # skips it when none match.
+  # skips it when none match. A file after -- that neither exists nor is tracked fails the task, so
+  # a mistyped path never passes with nothing checked.
   #
   # xargs runs CMD on batches of at most 64 KiB of paths. `npx` joins its arguments into the single
   # string it hands `sh -c`, and Linux refuses any one argument over 128 KiB, so one command line
@@ -145,9 +146,10 @@ tasks:
       PATHS: "{{range .CLI_ARGS_LIST}}{{. | shellQuote}} {{end}}"
       FILES:
         sh: >-
-          listed=$(git ls-files --cached --others --exclude-standard -- {{.PATHS}}) && deleted=$(git
-          ls-files --deleted -- {{.PATHS}}) && { printf '%s\n' "$listed" | grep -E '{{.PATTERN}}' |
-          grep -vxF -e "$deleted" || true; }
+          for path in {{.PATHS}}; do [ -e "$path" ] || git ls-files --error-unmatch -- "$path"
+          >/dev/null || exit 1; done; listed=$(git ls-files --cached --others --exclude-standard --
+          {{.PATHS}}) && deleted=$(git ls-files --deleted -- {{.PATHS}}) && { printf '%s\n'
+          "$listed" | grep -E '{{.PATTERN}}' | grep -vxF -e "$deleted" || true; }
     cmds:
       - cmd: >-
           printf '%s\0' {{range .FILES | splitLines}}{{if .}}{{. | shellQuote}} {{end}}{{end}} |
@@ -226,8 +228,8 @@ tasks:
       - task: build
       - "{{.MISE}} npx tsc -p tsconfig.json"
       - "{{.MISE}} npx tsc -p tests/tsconfig.json"
-      - "{{.MISE}} npx tsc -p examples/tsconfig.json --noEmit"
-      - "{{.MISE}} npx tsc -p benchmarks/tsconfig.json --noEmit"
+      - "{{.MISE}} npx tsc -p examples/tsconfig.json"
+      - "{{.MISE}} npx tsc -p benchmarks/tsconfig.json"
       - "{{.MISE}} npx oxlint --type-aware --disable-nested-config"
 
   _spelling:

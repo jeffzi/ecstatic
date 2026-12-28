@@ -5,32 +5,40 @@ import { join } from "node:path";
 /** `runVitest` removes or dates this path and `isCoverageCurrent` stats it: they must agree. */
 const COVERAGE_REPORT = join("coverage", "coverage-final.json");
 
+/** The directories, besides `src/`, whose files the tests read. */
+const INPUT_DIRECTORIES = ["tests", "scripts", "benchmarks", "docs"];
+
 /**
- * The project-root files whose change changes the report: the Vitest config, and the npm files
- * that decide which dependency versions Vitest loads. `npm ci` rewrites
- * `node_modules/.package-lock.json`, so a reinstall counts even when `package-lock.json` did not
- * change.
+ * The files outside the input directories whose change changes the report: the Vitest config, the
+ * npm files that decide which dependency versions Vitest loads, and the files the tests read.
+ * `npm ci` rewrites `node_modules/.package-lock.json`, so a reinstall counts even when
+ * `package-lock.json` did not change.
  */
 const ROOT_INPUTS = [
   "vitest.config.ts",
   "package.json",
   "package-lock.json",
   join("node_modules", ".package-lock.json"),
+  "Taskfile.yml",
+  "AGENTS.md",
+  ".gitignore",
+  "tsconfig.json",
+  "tsconfig.build.json",
+  "tsconfig.build-plugin.json",
+  "repset.config.ts",
+  "repset.optimized.config.ts",
 ];
 
-function isSourceFile(name: string): boolean {
-  return (name.endsWith(".ts") && !name.endsWith(".d.ts")) || name.endsWith(".json");
-}
-
 /**
+ * Directories count as inputs because deleting or renaming a file only bumps its directory's mtime.
+ *
  * @param dir - Root to walk.
- * @param isInput - Whether a regular file, given its name, counts as an input.
- * @returns `dir`, every directory below it, and every regular file `isInput` accepts; directories
- * count because deleting or renaming a file only bumps its directory's mtime.
+ * @returns `dir`, then every directory and every regular file below it.
+ * @throws Error from the filesystem when `dir` is missing or cannot be read.
  */
-function listInputs(dir: string, isInput: (name: string) => boolean): string[] {
+function listInputs(dir: string): string[] {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isDirectory() || (entry.isFile() && isInput(entry.name)))
+    .filter((entry) => entry.isDirectory() || entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name));
   return [dir, ...entries];
 }
@@ -40,27 +48,28 @@ function listInputs(dir: string, isInput: (name: string) => boolean): string[] {
  *
  * The report's inputs are:
  *
- * - `src/`, with every directory and every `.ts` and `.json` file below it, declaration files
- *   excluded.
- * - `tests/`, with every directory and every file below it, because a test can read any fixture.
+ * - `src/`, with every directory and every file below it.
+ * - The {@link INPUT_DIRECTORIES} that exist, with every directory and every file below them.
  * - The {@link ROOT_INPUTS} that exist.
  *
  * A directory counts, so deleting or renaming a file under it makes the report stale too.
  *
  * @param projectRoot - Directory holding `src/` and `coverage/`.
  * @returns Whether the report exists and no input is newer than it.
- * @throws Error from the filesystem when `src/` is missing or an input cannot be read.
+ * @throws Error from the filesystem when `src/` is missing, or the report or an input
+ * cannot be read.
  */
 export function isCoverageCurrent(projectRoot: string): boolean {
   const coverage = statSync(join(projectRoot, COVERAGE_REPORT), { throwIfNoEntry: false });
   if (coverage === undefined) {
     return false;
   }
-  const testsDir = join(projectRoot, "tests");
+  const existing = (paths: readonly string[]): string[] =>
+    paths.map((path) => join(projectRoot, path)).filter((path) => existsSync(path));
   const inputs = [
-    ...listInputs(join(projectRoot, "src"), isSourceFile),
-    ...(existsSync(testsDir) ? listInputs(testsDir, () => true) : []),
-    ...ROOT_INPUTS.map((file) => join(projectRoot, file)).filter((path) => existsSync(path)),
+    ...listInputs(join(projectRoot, "src")),
+    ...existing(INPUT_DIRECTORIES).flatMap((dir) => listInputs(dir)),
+    ...existing(ROOT_INPUTS),
   ];
   return inputs.every((path) => statSync(path).mtimeMs <= coverage.mtimeMs);
 }
@@ -79,6 +88,7 @@ export function isCoverageCurrent(projectRoot: string): boolean {
  * @param vitest - Runs Vitest with the given arguments and returns its exit status.
  * @returns Vitest's exit status.
  * @throws Error from the filesystem when removing or dating the report fails.
+ * @throws Whatever `vitest` throws.
  */
 export function runVitest(
   projectRoot: string,
