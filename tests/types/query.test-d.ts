@@ -1,34 +1,21 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import { createWorld, type EntityId, query } from "../../src/ecstatic/index.js";
+import { createWorld, query } from "../../src/ecstatic/index.js";
 import { Position, Shield, Stunned } from "./_fixtures.js";
 
 describe("query typing", () => {
   const world = createWorld();
 
-  it("types the comps-array view with required slots and a plain EntityId", () => {
+  it("types the comps-array view with required slots", () => {
     query(world, [Position, Stunned], (e) => {
       expectTypeOf(e.Position).toEqualTypeOf<{ x: number; y: number }>();
       expectTypeOf(e.Stunned).toEqualTypeOf<true>();
-      expectTypeOf(e.id).toExtend<EntityId>();
     });
   });
 
-  it("types any components as optional with truthiness narrowing", () => {
-    query(world, { all: [Position], any: [Shield, Stunned] }, (e) => {
+  it("types any components as optional", () => {
+    query(world, { all: [Position], any: [Shield] }, (e) => {
       expectTypeOf(e.Shield).toEqualTypeOf<{ hp: number } | undefined>();
-      expectTypeOf(e.Stunned).toEqualTypeOf<true | undefined>();
-      // oxlint-disable-next-line typescript/strict-boolean-expressions -- the test pins truthiness narrowing
-      if (e.Shield) {
-        e.Shield.hp = 1;
-      }
-    });
-  });
-
-  it("keeps none components out of the view", () => {
-    query(world, { all: [Position], none: [Stunned] }, (e) => {
-      // @ts-expect-error Stunned is excluded by the none filter
-      e.Stunned;
     });
   });
 

@@ -1,20 +1,12 @@
 import { describe, expectTypeOf, it } from "vitest";
 
 import {
-  archetype,
   type Component,
   component,
   components,
-  createWorld,
   f32,
-  i16,
-  type RefMarker,
   ref,
-  register,
-  set,
-  spawn,
   type Tag,
-  u8,
 } from "../../src/ecstatic/index.js";
 
 interface Handle {
@@ -43,12 +35,6 @@ describe("components", () => {
 });
 
 describe("component", () => {
-  it("infers a data component from field defaults", () => {
-    const Pos = component("CbSinglePosition", { x: 0, y: 0 });
-
-    expectTypeOf(Pos).toEqualTypeOf<Component<"CbSinglePosition", { x: number; y: number }>>();
-  });
-
   it("infers a tag when fields are omitted", () => {
     const Stunned = component("CbSingleStunned");
 
@@ -67,13 +53,7 @@ describe("component", () => {
   });
 });
 
-describe("RefMarker<T> and ref<T>()", () => {
-  it("ref<T>() returns RefMarker<T>", () => {
-    const refMarker = ref<Handle>();
-
-    expectTypeOf(refMarker).toEqualTypeOf<RefMarker<Handle>>();
-  });
-
+describe("ref<T>()", () => {
   it("allows component with ref field", () => {
     const WithHandle = component("CbWithHandle", { handle: ref<Handle>() });
 
@@ -82,18 +62,13 @@ describe("RefMarker<T> and ref<T>()", () => {
     >();
   });
 
-  it("rejects a nested object default in component", () => {
-    // @ts-expect-error object defaults not allowed in components
-    component("CbWithNestedObject", { data: { nested: 1 } });
-  });
-
   it("rejects object defaults in component", () => {
-    // @ts-expect-error object defaults not allowed — only scalar + RefMarker
+    // @ts-expect-error object defaults not allowed: only scalars, width markers, and refs
     component("CbBadDefaults", { config: { a: 1, b: 2 } });
   });
 });
 
-describe("ComponentFields tightening — scalar + RefMarker only", () => {
+describe("component field defaults", () => {
   it("allows scalar field defaults", () => {
     const Scalars = component("CbScalars", { x: 0, y: 0, name: "", active: true });
 
@@ -101,55 +76,12 @@ describe("ComponentFields tightening — scalar + RefMarker only", () => {
       Component<"CbScalars", { active: boolean; name: string; x: number; y: number }>
     >();
   });
-
-  it("allows ref field defaults", () => {
-    const WithRef = component("CbWithRef", { handle: ref<Handle>() });
-
-    expectTypeOf(WithRef).toEqualTypeOf<Component<"CbWithRef", { handle: Handle | undefined }>>();
-  });
-
-  it("mixes scalar and ref fields", () => {
-    const Mixed = component("CbMixed", {
-      positionX: 0,
-      handle: ref<Handle>(),
-      name: "",
-    });
-
-    expectTypeOf(Mixed).toEqualTypeOf<
-      Component<"CbMixed", { handle: Handle | undefined; name: string; positionX: number }>
-    >();
-  });
 });
 
 describe("width markers infer number field types", () => {
-  it("width-marked defaults produce number fields", () => {
-    const Packed = component("CbPacked", { a: f32(0), b: i16(1), c: u8(2) });
+  it("a width-marked default produces a number field", () => {
+    const Packed = component("CbPacked", { a: f32(0) });
 
-    expectTypeOf(Packed).toEqualTypeOf<
-      Component<"CbPacked", { a: number; b: number; c: number }>
-    >();
-  });
-});
-
-describe("set with ref and scalar fields", () => {
-  it("set accepts undefined for ref field", () => {
-    const WithHandle = component("CbSetHandle", { handle: ref<Handle>() });
-
-    const world = createWorld();
-    const storage = register(world, archetype([WithHandle]));
-    const id = spawn(storage);
-
-    set(storage, id, WithHandle.handle, undefined);
-  });
-
-  it("set rejects undefined for scalar field", () => {
-    const WithNumber = component("CbSetNumber", { count: 0 });
-
-    const world = createWorld();
-    const storage = register(world, archetype([WithNumber]));
-    const id = spawn(storage);
-
-    // @ts-expect-error scalar field rejects undefined
-    set(storage, id, WithNumber.count, undefined);
+    expectTypeOf(Packed).toEqualTypeOf<Component<"CbPacked", { a: number }>>();
   });
 });

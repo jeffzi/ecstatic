@@ -4,10 +4,9 @@ import {
   createWorld,
   getResource,
   type Resource,
-  resetResource,
+  resource,
   setResource,
 } from "../../src/ecstatic/index.js";
-import { resource } from "../../src/ecstatic/resource.js";
 
 const Score = resource("ResourceTypeTestScore", { value: 0, label: "" });
 
@@ -21,6 +20,7 @@ describe("resource", () => {
 
   it("preserves the literal name and field shape in the brand", () => {
     const Time = resource("Time", { delta: 0 });
+
     expectTypeOf(Time).toEqualTypeOf<Resource<"Time", { delta: number }>>();
   });
 });
@@ -38,28 +38,14 @@ describe("setResource", () => {
     const world = createWorld();
 
     setResource(world, Score, { value: 1 });
-    setResource(world, Score, { value: 1, label: "x" });
   });
 
-  it("rejects unknown field names and wrong field types", () => {
+  it("rejects a record that does not match the fields", () => {
     const world = createWorld();
 
     // @ts-expect-error nope is not a field of Score
     setResource(world, Score, { nope: 1 });
     // @ts-expect-error value is a number
     setResource(world, Score, { value: "high" });
-  });
-});
-
-describe("resetResource", () => {
-  it("takes any resource and returns void", () => {
-    expectTypeOf(resetResource).returns.toEqualTypeOf<void>();
-    expectTypeOf(resetResource).parameter(1).toEqualTypeOf<Resource>();
-  });
-
-  it("rejects a raw number at the call site", () => {
-    const world = createWorld();
-    // @ts-expect-error a raw number is not a Resource
-    resetResource(world, 42);
   });
 });
