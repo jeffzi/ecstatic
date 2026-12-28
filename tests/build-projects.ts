@@ -1,7 +1,13 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
+import { packageBin } from "./package-bin.js";
+
 const ROOT = join(import.meta.dirname, "..");
+
+/** What the build and `npm pack` read beside the build's projects; `node_modules` is linked, not copied. */
+const PACKAGE_INPUTS = ["package.json", ".gitignore", "tsconfig.json", "src"];
 
 /** An item of a task's `cmds` list, whatever its form. */
 const LIST_ITEM = /^ +- *(.*)$/u;
@@ -70,4 +76,25 @@ export function buildProjects(root = ROOT): string[] {
   const commands = buildCommands(taskfile).filter((command) => !REMOVE_DIST.test(command));
   if (commands.length === 0) throw new Error("Taskfile.yml has no build task");
   return projectsOf(commands);
+}
+
+/**
+ * Copies the package into `dir` and builds it there as `task build` does, so a test never touches
+ * the repository's own `dist/`.
+ *
+ * @param dir - An existing empty directory.
+ * @throws Error when a file cannot be copied, the build task cannot be read, or a compile fails.
+ */
+export function buildPackageCopy(dir: string): void {
+  const projects = buildProjects();
+  for (const input of [...PACKAGE_INPUTS, ...projects]) {
+    cpSync(join(ROOT, input), join(dir, input), { recursive: true });
+  }
+  symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"), "junction");
+  for (const project of projects) {
+    execFileSync(process.execPath, [packageBin("typescript", "tsc"), "-p", project], {
+      cwd: dir,
+      stdio: "pipe",
+    });
+  }
 }

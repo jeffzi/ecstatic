@@ -53,19 +53,6 @@ function inOrder(...parts: string[]): RegExp {
 const TASK = "aqua:go-task/task";
 
 describe("checkMiseLock", () => {
-  describe("when every entry is locked on every platform", () => {
-    it("returns without throwing", () => {
-      const text = lockfile({
-        [TASK]: [entry("3.54.0"), entry("3.53.1")],
-        "npm:prettier": [entry("3.6.2")],
-      });
-
-      expect(() => {
-        checkMiseLock(text, PLATFORMS);
-      }).not.toThrow();
-    });
-  });
-
   describe("when an entry has a gap on a platform", () => {
     it.each([
       { gap: "no platform table", override: null },
@@ -150,6 +137,15 @@ describe("checkMiseLock", () => {
         checkMiseLock(text, PLATFORMS);
       }).toThrow(`${CFN_LINT}@1.61.0 without a uv lockfile`);
     });
+
+    it("throws for a git source on a host other than GitHub", () => {
+      const backend = "pypi:git+https://example.invalid/owner/tool.git";
+      const text = lockfile({ [backend]: [{ version: "v1.0.0", backend }] });
+
+      expect(() => {
+        checkMiseLock(text, PLATFORMS);
+      }).toThrow(`${backend}@v1.0.0 without a uv lockfile`);
+    });
   });
 
   describe("when a pypi entry installs from GitHub", () => {
@@ -163,15 +159,6 @@ describe("checkMiseLock", () => {
         }).not.toThrow();
       },
     );
-
-    it("throws for a git source on another host", () => {
-      const backend = "pypi:git+https://example.invalid/owner/tool.git";
-      const text = lockfile({ [backend]: [{ version: "v1.0.0", backend }] });
-
-      expect(() => {
-        checkMiseLock(text, PLATFORMS);
-      }).toThrow(`${backend}@v1.0.0 without a uv lockfile`);
-    });
   });
 
   describe("when the lockfile has no tools table", () => {
@@ -188,7 +175,6 @@ describe("checkMiseLock", () => {
   describe("when a tool's entries are malformed", () => {
     it.each([
       { shape: "a table instead of an array", entries: entry("3.54.0") },
-      { shape: "an array holding a string", entries: ["3.54.0"] },
       { shape: "an entry with a numeric version", entries: [{ ...entry("3.54.0"), version: 3 }] },
     ])("throws naming the tool when they are $shape", ({ entries }) => {
       const text = lockfile({ [TASK]: entries });

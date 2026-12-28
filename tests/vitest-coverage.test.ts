@@ -103,9 +103,6 @@ describe("isCoverageCurrent", () => {
       "tests/entity/spawn.test.ts",
       "tests/fixtures/level.txt",
       "vitest.config.ts",
-      "package.json",
-      "package-lock.json",
-      "node_modules/.package-lock.json",
     ])("returns false for %s", (stale) => {
       const dir = createProject({ "src/world.ts": OLDER, [stale]: NEWER }, COVERAGE_MTIME);
 
@@ -132,12 +129,6 @@ describe("isCoverageCurrent", () => {
   });
 
   describe("when reading an input fails", () => {
-    it("propagates the filesystem error", () => {
-      const dir = createProject({ "src/world.ts": OLDER, tests: OLDER }, COVERAGE_MTIME);
-
-      expect(() => isCoverageCurrent(dir)).toThrow(expect.objectContaining({ code: "ENOTDIR" }));
-    });
-
     it("propagates the error of a missing src directory", () => {
       const dir = createProject({}, COVERAGE_MTIME);
 

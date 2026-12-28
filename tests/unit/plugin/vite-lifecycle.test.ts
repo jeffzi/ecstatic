@@ -555,6 +555,24 @@ describe("ecstatic() for Vite", () => {
   });
 
   it(
+    "keeps rewriting through one instance after another over the same project closed",
+    async () => {
+      const closing = await startPlugin(root, ecstatic());
+      onTestFinished(() => closing.close());
+      const remaining = await startPlugin(root, ecstatic());
+      onTestFinished(() => remaining.close());
+
+      await closing.close();
+      const result = await remaining.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
+
+      expect(result).toStrictEqual(
+        expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
+      );
+    },
+    SPAWN_TIMEOUT_MS,
+  );
+
+  it(
     "fails the module being transformed, naming the exit, when the compiler process died before it",
     async () => {
       const before = await runningProcesses();

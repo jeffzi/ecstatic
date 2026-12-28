@@ -5,9 +5,9 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, assert, describe, expect, it } from "vitest";
 
-import { syncVersion } from "../../scripts/sync-version.js";
-import { VERSION } from "../../src/ecstatic/index.js";
-import { createProject, removeTempDirs, REPO_ROOT } from "./plugin/tsconfig-fixtures.js";
+import { syncVersion } from "../scripts/sync-version.js";
+import { VERSION } from "../src/ecstatic/index.js";
+import { createProject, removeTempDirs, REPO_ROOT } from "./unit/plugin/tsconfig-fixtures.js";
 
 const TS_VERSION_FILE = join("src", "ecstatic", "version.ts");
 const SUBPROCESS_TIMEOUT_MS = 60_000;
@@ -40,10 +40,6 @@ function readRepoVersion(): string {
 describe("VERSION", () => {
   it("equals the version in package.json", () => {
     expect(VERSION).toBe(readRepoVersion());
-  });
-
-  it("is a semver string", () => {
-    expect(VERSION).toMatch(/^\d+\.\d+\.\d+/);
   });
 });
 

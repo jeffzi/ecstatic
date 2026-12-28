@@ -8,16 +8,12 @@ import { normalizePath } from "vite";
 import { afterAll, assert, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 import type createPlugin from "../../../src/plugin/vite.js";
-import { buildProjects } from "../../build-projects.js";
-import { packageBin } from "../../package-bin.js";
+import { buildPackageCopy } from "../../build-projects.js";
 import { SPAWN_TIMEOUT_MS } from "../optimizer/project.js";
 import { createProject, REPO_ROOT, removeTempDirs } from "./tsconfig-fixtures.js";
 import { startPlugin } from "./vite-host.js";
 
 const BUILD_TIMEOUT_MS = 120_000;
-const TSC = packageBin("typescript", "tsc");
-/** What the build and `npm pack` read beside the build's projects, copied so neither touches the repository's own tree. */
-const COPIED_SOURCES = ["package.json", ".gitignore", "tsconfig.json", "src"];
 /** The packed tarball declares these as optional peers and does not bundle them, so the consumer project links them from the repository's node_modules. */
 const CONSUMER_PEERS = ["typescript", "vite"];
 const CONSUMER_FILE = "app/main.ts";
@@ -113,14 +109,7 @@ describe("built package", () => {
 
   beforeAll(() => {
     buildDir = createProject({});
-    const projects = buildProjects();
-    for (const source of [...COPIED_SOURCES, ...projects]) {
-      cpSync(join(REPO_ROOT, source), join(buildDir, source), { recursive: true });
-    }
-    symlinkSync(join(REPO_ROOT, "node_modules"), join(buildDir, "node_modules"), "junction");
-    for (const project of projects) {
-      execFileSync(process.execPath, [TSC, "-p", project], { cwd: buildDir, stdio: "pipe" });
-    }
+    buildPackageCopy(buildDir);
     const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
       cwd: buildDir,
       encoding: "utf8",
