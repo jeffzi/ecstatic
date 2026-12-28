@@ -177,8 +177,14 @@ export function querySources(
   const relMap = world.reverseMap.get(rel);
   /* istanbul ignore next */
   if (relMap === undefined) throw new Error("invariant: relation not in reverse map");
+  // While a single storage has ever sourced the relation, its matcher and view resolve once and the
+  // loop reads them from locals. Otherwise sources interleave across archetypes.
   const sole = soleStorage(relMap);
-  querySourcesFiltered(bucket, sole, filter, callback);
+  if (sole !== false && sole !== undefined) {
+    querySourcesFilteredSole(bucket, sole, filter, callback);
+  } else {
+    querySourcesFilteredMulti(bucket.entries(), undefined, filter, callback);
+  }
 }
 
 function querySourcesUnfiltered(bucket: SourceBucket, callback: (view: EachView) => void): void {
@@ -217,32 +223,6 @@ function querySourcesUnfiltered(bucket: SourceBucket, callback: (view: EachView)
  */
 function isTrivialMatcher(matcher: Matcher): boolean {
   return matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0;
-}
-
-/**
- * Dispatch the filtered walk: when the single-storage flag holds a storage, the matcher and view
- * resolve once and the loop reads them from locals — the fast path. Otherwise sources interleave
- * across archetypes and per-storage state is cached behind a storage-identity compare.
- *
- * @param bucket - Live source bucket for the target, walked in insertion order.
- * @param sole - The relation's single-storage flag as read before the walk: a `Storage` while
- *   one storage has ever sourced the relation, `false` once sources span several, `undefined`
- *   before the first insert.
- * @param filter - Component-array `{all}` shorthand or `{all?, any?, none?}` descriptor,
- *   resolved per storage.
- * @param callback - Invoked with the pooled view bound to each matching source row.
- */
-function querySourcesFiltered(
-  bucket: SourceBucket,
-  sole: Storage | false | undefined,
-  filter: readonly ComponentDescriptor[] | EachFilter,
-  callback: (view: EachView) => void,
-): void {
-  if (sole !== false && sole !== undefined) {
-    querySourcesFilteredSole(bucket, sole, filter, callback);
-  } else {
-    querySourcesFilteredMulti(bucket.entries(), undefined, filter, callback);
-  }
 }
 
 function querySourcesFilteredSole(
@@ -349,9 +329,7 @@ function enterStorage(
   state.skipStorage = false;
   state.skipMatchCheck = isTrivialMatcher(matcher);
   state.matcher = matcher;
-  if (state.acquired !== undefined) {
-    releaseView(state.acquired);
-  }
+  releaseIfAcquired(state.acquired);
   state.acquired = storage;
   state.bound = acquireView(storage);
 }

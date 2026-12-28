@@ -20,6 +20,7 @@ import type { EachFilter } from "../filter.js";
 import { resolveFilter } from "../filter.js";
 import type { Matcher } from "../matcher.js";
 import type { FieldColumn, Storage } from "../world.js";
+import type { AllNames } from "./optional-types.js";
 import type { IsTagFields } from "./spawn.js";
 
 /**
@@ -77,17 +78,11 @@ type PropertyOf<T, K extends PropertyKey> = K extends keyof T ? T[K] : unknown;
  * Shapes a view type by a filter: `all` members are promoted (the
  * `undefined` arm removed), `none` members are removed from the view
  * entirely, and `any` members stay optional. A bare component array is
- * shorthand for `{all}`. Distributive over view unions.
+ * shorthand for `{all}`. Distributive over view unions and filter unions.
  */
-export type ViewApplyFilter<V, F> = F extends readonly ComponentDescriptor[]
-  ? ViewApplyFilterImpl<V, F[number], never>
-  : ViewApplyFilterImpl<
-      V,
-      F extends { readonly all: readonly (infer All extends ComponentDescriptor)[] } ? All : never,
-      F extends { readonly none: readonly (infer None extends ComponentDescriptor)[] }
-        ? None
-        : never
-    >;
+export type ViewApplyFilter<V, F> = F extends unknown
+  ? ViewApplyFilterImpl<V, FilterAllComps<F>, FilterNoneComps<F>>
+  : never;
 
 /** All-axis component union of a filter (array shorthand included). */
 type FilterAllComps<F> = F extends readonly ComponentDescriptor[]
@@ -109,12 +104,7 @@ type FilterNoneComps<F> = F extends {
  */
 type CanMatchFilter<A, F> = ArchetypeDescriptor extends A
   ? true
-  : [
-        Exclude<
-          ComponentName<FilterAllComps<F>>,
-          ComponentName<ComponentsOf<A>[number] | OptionalsOf<A>[number]>
-        >,
-      ] extends [never]
+  : [Exclude<ComponentName<FilterAllComps<F>>, AllNames<A>>] extends [never]
     ? [Extract<ComponentName<FilterNoneComps<F>>, ComponentName<ComponentsOf<A>[number]>>] extends [
         never,
       ]

@@ -8,7 +8,7 @@ import {
   makeThroughputWorld,
   parseGeneration,
 } from "../../benchmarks/helpers.js";
-import { entityGen } from "../../src/ecstatic/entity-id.js";
+import { entityGen } from "../entity-generation.js";
 import { liveValues } from "./fixtures.js";
 
 /** A generation above 1, low enough that aging a slot twice gives another generation. */

@@ -17,43 +17,25 @@ const seenNames = new Map<string, Record<string, unknown>>();
 /** Module-level sentinel for reference field markers, compared by identity */
 const REF_SENTINEL: Record<string, never> = {};
 
-const F32_MARKER = Symbol("f32");
-const F64_MARKER = Symbol("f64");
-const I32_MARKER = Symbol("i32");
-const I16_MARKER = Symbol("i16");
-const I8_MARKER = Symbol("i8");
-const U32_MARKER = Symbol("u32");
-const U16_MARKER = Symbol("u16");
-const U8_MARKER = Symbol("u8");
-
-type WidthMarkerType =
-  | typeof F32_MARKER
-  | typeof F64_MARKER
-  | typeof I32_MARKER
-  | typeof I16_MARKER
-  | typeof I8_MARKER
-  | typeof U32_MARKER
-  | typeof U16_MARKER
-  | typeof U8_MARKER;
-
 /** Opaque marker returned by the width constructors (f32, i32, etc.), carrying the selected storage width and the wrapped value. */
 export interface WidthMarker {
-  readonly __ecstatic_width_marker: WidthMarkerType;
+  readonly __ecstatic_width_marker: NumericColumnCtor;
   readonly value: number;
 }
 
 /**
  * Shape check for WidthMarker, the object a width constructor returns.
  *
- * @param v - Candidate field default. Only the two marker keys are checked; the sentinel
- *   behind `__ecstatic_width_marker` is not verified here.
- * @returns Whether `v` is an object carrying a `__ecstatic_width_marker` key and a numeric `value`.
+ * @param v - Candidate field default. An object that carries the marker keys without a
+ *   constructor is no marker, so it is rejected as an object default.
+ * @returns Whether `v` is an object holding a constructor and a numeric `value`.
  */
 function isWidthMarker(v: unknown): v is WidthMarker {
   return (
     v !== null &&
     typeof v === "object" &&
     "__ecstatic_width_marker" in v &&
+    typeof v.__ecstatic_width_marker === "function" &&
     "value" in v &&
     typeof v.value === "number"
   );
@@ -67,7 +49,7 @@ function isWidthMarker(v: unknown): v is WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function f32(value: number): WidthMarker {
-  return { __ecstatic_width_marker: F32_MARKER, value };
+  return { __ecstatic_width_marker: Float32Array, value };
 }
 
 /**
@@ -78,7 +60,7 @@ export function f32(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function f64(value: number): WidthMarker {
-  return { __ecstatic_width_marker: F64_MARKER, value };
+  return { __ecstatic_width_marker: Float64Array, value };
 }
 
 /**
@@ -89,7 +71,7 @@ export function f64(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function i32(value: number): WidthMarker {
-  return { __ecstatic_width_marker: I32_MARKER, value };
+  return { __ecstatic_width_marker: Int32Array, value };
 }
 
 /**
@@ -100,7 +82,7 @@ export function i32(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function i16(value: number): WidthMarker {
-  return { __ecstatic_width_marker: I16_MARKER, value };
+  return { __ecstatic_width_marker: Int16Array, value };
 }
 
 /**
@@ -111,7 +93,7 @@ export function i16(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function i8(value: number): WidthMarker {
-  return { __ecstatic_width_marker: I8_MARKER, value };
+  return { __ecstatic_width_marker: Int8Array, value };
 }
 
 /**
@@ -122,7 +104,7 @@ export function i8(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function u32(value: number): WidthMarker {
-  return { __ecstatic_width_marker: U32_MARKER, value };
+  return { __ecstatic_width_marker: Uint32Array, value };
 }
 
 /**
@@ -133,7 +115,7 @@ export function u32(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function u16(value: number): WidthMarker {
-  return { __ecstatic_width_marker: U16_MARKER, value };
+  return { __ecstatic_width_marker: Uint16Array, value };
 }
 
 /**
@@ -144,7 +126,7 @@ export function u16(value: number): WidthMarker {
  * @returns A fresh marker object; `component()` unwraps it to `value` and records the column width.
  */
 export function u8(value: number): WidthMarker {
-  return { __ecstatic_width_marker: U8_MARKER, value };
+  return { __ecstatic_width_marker: Uint8Array, value };
 }
 
 /** TypedArray constructors selectable as numeric SoA columns. */
@@ -157,38 +139,6 @@ export type NumericColumnCtor =
   | typeof Uint32Array
   | typeof Uint16Array
   | typeof Uint8Array;
-
-/**
- * Map a width sentinel to the TypedArray constructor of its column.
- *
- * @param marker - Sentinel read from a WidthMarker's `__ecstatic_width_marker` key.
- * @returns The constructor the world instantiates for that field's column; the same constructor
- *   reference on every call.
- * @throws If the sentinel is none of the eight module symbols. Only a forged marker object reaches
- *   this, since `isWidthMarker` does not verify the sentinel.
- */
-function getColumnCtorForMarker(marker: WidthMarkerType): NumericColumnCtor {
-  switch (marker) {
-    case F32_MARKER:
-      return Float32Array;
-    case F64_MARKER:
-      return Float64Array;
-    case I32_MARKER:
-      return Int32Array;
-    case I16_MARKER:
-      return Int16Array;
-    case I8_MARKER:
-      return Int8Array;
-    case U32_MARKER:
-      return Uint32Array;
-    case U16_MARKER:
-      return Uint16Array;
-    case U8_MARKER:
-      return Uint8Array;
-    default:
-      throw new Error("unknown width marker");
-  }
-}
 
 /**
  * Select the default TypedArray column constructor for an unmarked scalar default.
@@ -226,19 +176,14 @@ const INTERNAL_KEY_PREFIX = "__ecstatic_";
  *   use it.
  * @param ownerName - Name of the component or resource declaring the field.
  * @param fieldName - Candidate field name.
- * @throws If `fieldName` is not a string.
  * @throws If `fieldName` does not match the ASCII identifier pattern.
  * @throws If `fieldName` is `__proto__`, or starts with `__ecstatic_` in a component.
  */
 export function validateFieldName(
   kind: "component" | "resource",
   ownerName: string,
-  fieldName: unknown,
-): asserts fieldName is string {
-  if (typeof fieldName !== "string") {
-    throw new Error(`${kind} field names must be strings: ${ownerName}`);
-  }
-
+  fieldName: string,
+): void {
   if (!FIELD_NAME_PATTERN.test(fieldName)) {
     throw new Error(
       `${kind} field name must be a valid ASCII identifier (^[A-Za-z_][A-Za-z0-9_]*$): ${ownerName}.${fieldName}`,
@@ -309,7 +254,6 @@ interface FieldPlan {
  *   with the constructor {@link defaultColumnCtor} picks.
  * @throws If `defaultValue` is an object other than a marker, arrays included: object defaults are
  *   not supported, the field has to be declared with `ref<T>()` and initialized per entity.
- * @throws Whatever {@link getColumnCtorForMarker} throws for a forged width marker.
  */
 function classifyFieldDefault(defaultValue: unknown): FieldPlan {
   if (defaultValue === REF_SENTINEL) {
@@ -320,7 +264,7 @@ function classifyFieldDefault(defaultValue: unknown): FieldPlan {
     return {
       value: defaultValue.value,
       isReference: false,
-      columnCtor: getColumnCtorForMarker(defaultValue.__ecstatic_width_marker),
+      columnCtor: defaultValue.__ecstatic_width_marker,
     };
   }
 
@@ -341,7 +285,7 @@ function classifyFieldDefault(defaultValue: unknown): FieldPlan {
  * @param defaults - Field defaults already checked by {@link validateFields}; field names are not
  *   re-validated here. Declaration order is irrelevant, fields are sorted by UTF-16 code unit.
  * @returns A fresh descriptor that is not in the registry; the caller decides whether to keep it
- *   ({@link resolveExisting} discards it after comparing shapes).
+ *   ({@link resolveDescriptor} discards it when an equal one is registered).
  * @throws Whatever {@link classifyFieldDefault} throws for an unsupported default.
  */
 function descriptorFromDefaults(
@@ -409,86 +353,63 @@ const SHAPE_ARRAY_KEYS = [
   "__ecstatic_column_ctor",
 ] as const;
 
-function arraysIdentical(a: unknown[], b: unknown[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-function shapeArraysMatch(
-  existing: Record<string, unknown>,
-  incoming: Record<string, unknown>,
-): boolean {
-  for (const key of SHAPE_ARRAY_KEYS) {
-    if (!structurallyEqual(existing[key], incoming[key])) return false;
-  }
-  return true;
-}
-
-function relationMetadataMatch(
-  existing: Record<string, unknown>,
-  options?: CreateDescriptorOptions,
-): boolean {
-  const existingIsRelation = existing["isRelation"] === true;
-  const incomingIsRelation = options?.isRelation === true;
-  if (existingIsRelation !== incomingIsRelation) return false;
-  if (!existingIsRelation) return true;
-  const existingConstraints = existing["constraints"];
-  const incomingConstraints = options?.constraints ?? [];
-  if (!Array.isArray(existingConstraints)) return false;
-  return arraysIdentical(existingConstraints, incomingConstraints);
-}
-
 /**
- * Decide whether a re-declaration may reuse an already registered descriptor.
+ * Compare the relation metadata of two descriptors of one name.
  *
  * @param existing - Descriptor currently in the registry.
- * @param incoming - Throwaway descriptor built from the new declaration.
- * @param options - Relation metadata of the new declaration; `undefined` means a plain component.
- * @returns Whether field names, default values, reference flags, and column constructors match by
- *   `structurallyEqual`, and the relation flag and constraints match by `===`.
+ * @param incoming - Descriptor built from the new declaration.
+ * @returns Whether both are plain components, or both are relations listing the same constraint
+ *   descriptors in the same order.
  */
-function shapesEqual(
+function constraintsMatch(
   existing: Record<string, unknown>,
   incoming: Record<string, unknown>,
-  options?: CreateDescriptorOptions,
 ): boolean {
-  return shapeArraysMatch(existing, incoming) && relationMetadataMatch(existing, options);
-}
-
-/** Relation metadata: compared against a registered descriptor, stored on a new one. */
-export interface CreateDescriptorOptions {
-  readonly isRelation?: true;
-  readonly constraints?: ComponentDescriptor[];
+  const existingConstraints = existing["constraints"];
+  const incomingConstraints = incoming["constraints"];
+  // Only a relation holds an array here: a component's own field of that name is a field descriptor.
+  if (!Array.isArray(existingConstraints) || !Array.isArray(incomingConstraints)) {
+    return Array.isArray(existingConstraints) === Array.isArray(incomingConstraints);
+  }
+  return (
+    existingConstraints.length === incomingConstraints.length &&
+    existingConstraints.every((comp, i) => comp === incomingConstraints[i])
+  );
 }
 
 /**
- * Look up `name` in the idempotent registry.
+ * Resolve a declaration against the registry without changing it.
  *
- * @param name - Component name to look up.
- * @param defaults - Validated field defaults of the new declaration; a throwaway descriptor is
- *   built from them for the shape comparison.
- * @param options - Relation metadata of the new declaration; `undefined` means a plain component.
- * @returns The registered descriptor when its shape matches, or `undefined` when the name is
- *   unregistered. The registry is never modified.
- * @throws If the name is registered with a different shape.
- * @throws Whatever {@link descriptorFromDefaults} throws for an unsupported default; only reached
- *   when the name is already registered.
+ * @param name - Registry key; any string is accepted, it is not validated.
+ * @param rawFields - Field defaults as passed by the caller; validated here.
+ * @param constraints - Components a relation's target must have, copied onto the descriptor;
+ *   omitted for a plain component.
+ * @returns The registered descriptor when `name` already has one of the same shape, otherwise a new
+ *   descriptor the caller registers.
+ * @throws If `name` is registered with a different shape.
+ * @throws Whatever {@link validateFields} throws for a malformed `rawFields`.
+ * @throws Whatever {@link descriptorFromDefaults} throws for an unsupported default.
  */
-function resolveExisting(
+function resolveDescriptor(
   name: string,
-  defaults: Record<string, unknown>,
-  options?: CreateDescriptorOptions,
-): Record<string, unknown> | undefined {
-  const existing = seenNames.get(name);
-  if (existing === undefined) {
-    return undefined;
+  rawFields: unknown,
+  constraints?: readonly ComponentDescriptor[],
+): Record<string, unknown> {
+  const incoming = descriptorFromDefaults(name, validateFields(name, rawFields));
+  if (constraints !== undefined) {
+    incoming["isRelation"] = true;
+    incoming["constraints"] = [...constraints];
   }
 
-  const incoming = descriptorFromDefaults(name, defaults);
-  if (!shapesEqual(existing, incoming, options)) {
+  const existing = seenNames.get(name);
+  if (existing === undefined) {
+    return incoming;
+  }
+
+  const shapesEqual =
+    SHAPE_ARRAY_KEYS.every((key) => structurallyEqual(existing[key], incoming[key])) &&
+    constraintsMatch(existing, incoming);
+  if (!shapesEqual) {
     throw new Error(`component shape conflict: ${name}`);
   }
   return existing;
@@ -498,35 +419,18 @@ function resolveExisting(
  * Shared descriptor-construction path for component() and relation().
  *
  * @param name - Registry key; any string is accepted, it is not validated.
- * @param rawFields - Field defaults as passed by the caller; validated here.
- * @param options - Present for relations only. `isRelation` and `constraints` are compared against an
- *   already registered descriptor, or stored on a newly built one, which keeps its own copy of the
- *   array.
+ * @param rawFields - Field defaults as passed by the caller.
+ * @param constraints - Components a relation's target must have; omitted for a plain component.
  * @returns The registered descriptor for `name`: the existing one on an equal-shape
  *   re-declaration, otherwise the newly built one, registered before it is returned.
- * @throws Whatever {@link validateFields} throws for a malformed `rawFields`.
- * @throws Whatever {@link resolveExisting} throws for a shape conflict.
- * @throws Whatever {@link descriptorFromDefaults} throws for an unsupported default.
+ * @throws Whatever {@link resolveDescriptor} throws for an invalid or conflicting declaration.
  */
 export function createDescriptor(
   name: string,
   rawFields: unknown,
-  options?: CreateDescriptorOptions,
+  constraints?: readonly ComponentDescriptor[],
 ): Record<string, unknown> {
-  const defaults = validateFields(name, rawFields);
-
-  const existing = resolveExisting(name, defaults, options);
-  if (existing !== undefined) {
-    return existing;
-  }
-
-  const descriptor = descriptorFromDefaults(name, defaults);
-
-  if (options?.isRelation === true) {
-    descriptor["isRelation"] = true;
-    descriptor["constraints"] = [...(options.constraints ?? [])];
-  }
-
+  const descriptor = resolveDescriptor(name, rawFields, constraints);
   seenNames.set(name, descriptor);
   return descriptor;
 }
@@ -588,35 +492,16 @@ export function components<T extends Record<string, Record<string, FieldDefault>
   [K in keyof T]: keyof T[K] extends never
     ? Tag<K & string>
     : Component<K & string, { [F in keyof T[K]]: InferFieldValue<T[K][F]> }>;
-} {
-  const result: Record<string, unknown> = {};
-  const newDescriptors = new Map<string, Record<string, unknown>>();
-
-  // Validate all components before registering any names (atomic).
-  // Already-registered names with equal shape resolve to the existing descriptor;
-  // shape conflicts throw before any new name is registered.
-  for (const name in defs) {
-    const defaults = validateFields(name, defs[name]);
-    const existing = resolveExisting(name, defaults);
-
-    if (existing !== undefined) {
-      result[name] = existing;
-    } else {
-      newDescriptors.set(name, descriptorFromDefaults(name, defaults));
-    }
-  }
-
-  for (const [name, descriptor] of newDescriptors) {
+};
+export function components(defs: Record<string, Record<string, unknown>>): unknown {
+  // Every declaration is resolved before any name is registered, so a throw registers nothing.
+  const descriptors = Object.entries(defs).map(
+    ([name, fields]) => [name, resolveDescriptor(name, fields)] as const,
+  );
+  for (const [name, descriptor] of descriptors) {
     seenNames.set(name, descriptor);
-    result[name] = descriptor;
   }
-
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- opaque type return
-  return result as unknown as {
-    [K in keyof T]: keyof T[K] extends never
-      ? Tag<K & string>
-      : Component<K & string, { [F in keyof T[K]]: InferFieldValue<T[K][F]> }>;
-  };
+  return Object.fromEntries(descriptors);
 }
 
 /**

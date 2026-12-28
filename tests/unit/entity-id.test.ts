@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   assertEntityIndex,
-  entityGen,
   entityIndex,
   initialEntityId,
   MAX_GEN,
   MAX_INDEX,
   OVERFLOW_MSG,
 } from "../../src/ecstatic/entity-id.js";
+import { entityGen } from "../entity-generation.js";
 
 describe("generational IDs", () => {
   it("keeps the id at the highest index and generation below 2^30", () => {

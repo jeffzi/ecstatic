@@ -90,15 +90,15 @@ function cloneContents(
  *
  * @param value - Any value, including `null` and `undefined`.
  * @param name - Resource the value belongs to, named in the error.
- * @param path - Containers being copied around `value`, or `undefined` when `value` is the field
- *   value itself. The set is created at the first container, so copying a primitive allocates
+ * @param path - Containers being copied around `value`, omitted when `value` is the field value
+ *   itself. The set is created at the first container, so copying a primitive allocates
  *   nothing.
  * @returns A fresh container when `value` is one of the copied kinds, otherwise `value` itself. An
  *   object held twice yields two copies.
  *
  * @throws If a container holds itself through record values, array elements, or `Map` values
  */
-function cloneUnknown(value: unknown, name: string, path: Set<object> | undefined): unknown {
+function cloneUnknown(value: unknown, name: string, path?: Set<object>): unknown {
   if (typeof value !== "object" || value === null) {
     return value;
   }
@@ -120,20 +120,6 @@ function cloneUnknown(value: unknown, name: string, path: Set<object> | undefine
   const copy = cloneContents(value, name, currentPath);
   currentPath.delete(value);
   return copy;
-}
-
-/**
- * Deep copy of a resource field value. See `cloneUnknown` for what is copied and what is shared.
- *
- * @param value - Field value to copy; its declared type is preserved because the copy mirrors the input's shape.
- * @param name - Resource the value belongs to, named in the error.
- * @returns The copy, typed as the input so it can be stored or returned in its place.
- *
- * @throws If `value` contains itself; see `cloneUnknown`
- */
-function cloneValue<T>(value: T, name: string): T {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the clone preserves the input's shape
-  return cloneUnknown(value, name, undefined) as T;
 }
 
 /**
@@ -174,7 +160,7 @@ export function resource<N extends string, T extends object>(name: N, defaults: 
   // Object.entries widens the declared shape to an indexable record without a cast
   for (const [field, value] of Object.entries(defaults)) {
     validateFieldName("resource", name, field);
-    defaultsRecord[field] = cloneValue(value, name);
+    defaultsRecord[field] = cloneUnknown(value, name);
   }
 
   const id = nextResourceId;
@@ -226,7 +212,7 @@ function fillFromDefaults(data: Record<string, unknown>, meta: ResourceMeta): vo
     const field = fields[i];
     /* istanbul ignore next */
     if (field === undefined) throw new Error("invariant: field index out of bounds");
-    data[field] = cloneValue(defaults[field], meta.name);
+    data[field] = cloneUnknown(defaults[field], meta.name);
   }
 }
 
@@ -294,7 +280,7 @@ export function setResource<R extends Resource>(
     const value = values[key];
     if (value === undefined) continue;
     // Only an object can fail to clone, so only an object pays for the name lookup.
-    data[key] = typeof value === "object" ? cloneValue(value, getResourceMeta(res).name) : value;
+    data[key] = typeof value === "object" ? cloneUnknown(value, getResourceMeta(res).name) : value;
   }
 }
 

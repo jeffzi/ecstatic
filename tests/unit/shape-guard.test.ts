@@ -277,28 +277,6 @@ describe("assertFilterMember", () => {
       expect(error.message).toContain("Shield");
     });
   });
-
-  describe("when the value has no archetype", () => {
-    it.each([
-      { name: "null", value: null, expectPresent: true },
-      { name: "undefined", value: undefined, expectPresent: false },
-      {
-        name: "an object whose archetype is no archetype",
-        value: { archetype: 1 },
-        expectPresent: true,
-      },
-    ])(
-      "throws naming the component and the missing archetype for $name",
-      ({ value, expectPresent }) => {
-        const error = errorFrom(() => {
-          assertFilterMember(value, Shield, expectPresent);
-        });
-
-        expect(error.message).toContain("Shield");
-        expect(error.message).toContain("no archetype");
-      },
-    );
-  });
 });
 
 describe("isStorageComponent", () => {

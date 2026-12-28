@@ -35,7 +35,8 @@ import {
 
 /** Opens every case file: the runtime API, the shared archetypes and components, and the values the cases use. */
 const PRELUDE = `import { archetype, component, createWorld, each, getStorage, register, type Storage, type World } from "../../src/ecstatic/index.js";
-import type { ArchetypeDescriptor, ComponentDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ArchetypeDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import { Enemy, Hull, Linked, Ship } from "../archetypes.js";
 import { Position } from "../position.js";
 import { Velocity } from "../components.js";

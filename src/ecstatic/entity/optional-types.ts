@@ -7,7 +7,7 @@
 import type { ArchetypeDescriptor, ComponentsOf, OptionalsOf } from "../archetype.js";
 import type { ComponentDescriptor, ComponentFields, ComponentName } from "../component.js";
 import type { SoAColumns, Storage } from "../world.js";
-import type { IsTagFields, OptionalSpawnValue } from "./spawn.js";
+import type { IsTagFields, OptionalSpawnValue, SpawnOverrides } from "./spawn.js";
 
 /** Archetype captured by a storage's type parameter (wide for a bare Storage). */
 export type ArchetypeOfStorage<S> = S extends Storage<infer A> ? A : ArchetypeDescriptor;
@@ -99,7 +99,7 @@ type PlainOptionalsOf<A> = Exclude<
  * untyped record for a bare storage.
  */
 export type OptionalOverridesFor<A extends ArchetypeDescriptor> = ArchetypeDescriptor extends A
-  ? Record<string, Record<string, unknown> | boolean>
+  ? SpawnOverrides
   : [PlainOptionalsOf<A>] extends [never]
     ? never
     : {

@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { ComponentDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import {
   Archetype,
   type ComponentsOf,

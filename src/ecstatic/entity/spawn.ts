@@ -573,12 +573,11 @@ export function spawnMany(
   const overrides = isOutBuffer ? undefined : overridesOrOut;
   const outBuffer = isOutBuffer ? overridesOrOut : out;
 
+  const result = outBuffer ?? [];
+
   if (count === 0) {
-    if (outBuffer !== undefined) {
-      outBuffer.length = 0;
-      return outBuffer;
-    }
-    return [];
+    result.length = 0;
+    return result;
   }
 
   assertBatchCapacity(storage.world, count);
@@ -598,7 +597,6 @@ export function spawnMany(
   // be committed first.
   storage.n = denseEnd;
 
-  const result = outBuffer ?? [];
   fillBatch(storage, count, heldBase, result);
 
   return result;

@@ -108,11 +108,7 @@ export function reverseInsert(
 
   const sole = relMap.get(SINGLE_STORAGE_KEY);
   if (sole !== storage) {
-    if (sole === undefined) {
-      relMap.set(SINGLE_STORAGE_KEY, storage);
-    } else {
-      relMap.set(SINGLE_STORAGE_KEY, false);
-    }
+    relMap.set(SINGLE_STORAGE_KEY, sole === undefined ? storage : false);
   }
 
   let targetMap = sourceBucket(relMap, targetIndex);

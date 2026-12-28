@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { entityGen } from "../../src/ecstatic/entity-id.js";
+import { entityGen } from "../entity-generation.js";
 import { packageBin } from "../package-bin.js";
 import { REPO_ROOT, withTempProject } from "../unit/plugin/tsconfig-fixtures.js";
 import { chromiumRequired } from "./chromium.js";

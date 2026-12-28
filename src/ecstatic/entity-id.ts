@@ -145,16 +145,3 @@ export function initialEntityId(index: number): EntityId {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- branded type boundary
   return (MAX_INDEX + index) as EntityId;
 }
-
-/**
- * Extract the generation counter from a packed ID (cold path: debug/display only).
- * Hot paths use full-ID comparison (`generations[index] === id`) instead.
- *
- * @param id - Packed entity id; typed as a raw number so an occupied slot's generation-table entry
- *   can be passed without a brand. A free slot's entry is negative: negate it first.
- * @returns The generation in `[0, MAX_GEN)`; issued ids start at 1, so 0 identifies the
- *   "no entity" sentinel.
- */
-export function entityGen(id: number): number {
-  return Math.floor(id / MAX_INDEX);
-}

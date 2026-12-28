@@ -172,7 +172,7 @@ export function relation(
     }
   }
 
-  const descriptor = createDescriptor(name, defaults, { isRelation: true, constraints });
+  const descriptor = createDescriptor(name, defaults, constraints);
 
   // Idempotent path: descriptor already has target from a prior registration
   if (!("target" in descriptor)) {

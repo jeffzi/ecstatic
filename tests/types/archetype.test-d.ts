@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import type { ArchetypeDescriptor, ComponentDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ArchetypeDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import { archetype, createWorld, register } from "../../src/ecstatic/index.js";
 import { Health, Position, Velocity } from "./_fixtures.js";
 

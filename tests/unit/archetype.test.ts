@@ -64,8 +64,6 @@ describe("archetype", () => {
 
       const arch = archetype([A], [B, C]);
 
-      expect(arch.optionalBits.get("ArchTestBits_B")).toBe(1);
-      expect(arch.optionalBits.get("ArchTestBits_C")).toBe(2);
       expect(arch.optionalBitLookup.get(B)).toBe(1);
       expect(arch.optionalBitLookup.get(C)).toBe(2);
     });

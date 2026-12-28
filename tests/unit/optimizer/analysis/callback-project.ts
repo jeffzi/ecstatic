@@ -45,7 +45,8 @@ declare const s: any;
  * tag Stunned.
  */
 export const VIEW_PRELUDE = `import { archetype, component, createWorld, each, getStorage, register, spawn, type Storage, type World } from "../../src/ecstatic/index.js";
-import type { ArchetypeDescriptor, ComponentDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ArchetypeDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import { Enemy, Hull, Linked, Ship } from "../archetypes.js";
 import { Position } from "../position.js";
 import { Velocity } from "../components.js";

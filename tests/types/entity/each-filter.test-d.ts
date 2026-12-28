@@ -1,5 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest";
 
+import type { EachView, ViewApplyFilter } from "../../../src/ecstatic/entity/each.js";
 import type { QueryFilter } from "../../../src/ecstatic/index.js";
 import { archetype, createWorld, each, register } from "../../../src/ecstatic/index.js";
 import { OnFire, Position, Shield, Stunned, Velocity } from "../_fixtures.js";
@@ -44,6 +45,16 @@ describe("each filter typing", () => {
     each(storage, Shield, () => {});
     // @ts-expect-error the empty tuple is not a valid filter
     each(storage, [], () => {});
+  });
+
+  it("shapes the view by each member of a union of filters", () => {
+    type View = EachView<typeof storage.archetype>;
+    type All = { all: [typeof Shield] };
+    type None = { none: [typeof Stunned] };
+
+    expectTypeOf<ViewApplyFilter<View, All | None>>().toEqualTypeOf<
+      ViewApplyFilter<View, All> | ViewApplyFilter<View, None>
+    >();
   });
 
   it("distributes promotion and removal over a multi-storage union", () => {

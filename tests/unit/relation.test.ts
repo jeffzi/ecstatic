@@ -94,6 +94,14 @@ describe("relation", () => {
     }).toThrow("RelSpec_SharedNsReverse");
   });
 
+  it("errors when relation name collides with existing component name", () => {
+    component("RelSpec_SharedNs");
+
+    expect(() => {
+      relation("RelSpec_SharedNs");
+    }).toThrow("RelSpec_SharedNs");
+  });
+
   it("does not register the name when the target-reserved error throws", () => {
     expect(() => {
       // @ts-expect-error target is a reserved relation field name
@@ -112,16 +120,23 @@ describe("idempotent relation registration", () => {
     expect(second).toBe(first);
   });
 
-  it("throws on shape conflict when constraint lists differ", () => {
-    const { IdempotentRelSpec_C1, IdempotentRelSpec_C2 } = components({
+  describe("when the constraint lists differ", () => {
+    const { IdempotentRelSpec_C1: C1, IdempotentRelSpec_C2: C2 } = components({
       IdempotentRelSpec_C1: { a: 0 },
       IdempotentRelSpec_C2: { b: 0 },
     });
-    relation("IdempotentRelSpec_ConstraintConflict", [IdempotentRelSpec_C1]);
 
-    expect(() => {
-      relation("IdempotentRelSpec_ConstraintConflict", [IdempotentRelSpec_C2]);
-    }).toThrow("IdempotentRelSpec_ConstraintConflict");
+    it.each<{ change: string; name: string; first: Component[]; second: Component[] }>([
+      { change: "swaps a component", name: "IdempotentRelSpec_Swap", first: [C1], second: [C2] },
+      { change: "adds a component", name: "IdempotentRelSpec_Add", first: [], second: [C1] },
+      { change: "drops a component", name: "IdempotentRelSpec_Drop", first: [C1], second: [] },
+    ])("throws when the re-declaration $change", ({ name, first, second }) => {
+      relation(name, first);
+
+      expect(() => {
+        relation(name, second);
+      }).toThrow(name);
+    });
   });
 
   it("throws on shape conflict when relation fields differ", () => {

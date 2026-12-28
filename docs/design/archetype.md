@@ -67,7 +67,6 @@ Storage
 ├── despawnClear, hasDespawnClear         // ref columns cleared on despawn (GC release)
 ├── hasOptionalData: boolean              // some optional carries data fields
 ├── relationTargetColumns, relationDescriptors, relationOptionalBits, relationN
-├── hasRelations: boolean                 // archetype carries any relation
 ├── componentByName: Map<string, Descriptor>
 ├── componentLookup: Set<Descriptor>
 ├── optionalBitLookup: Map<Descriptor, number>    // optional descriptor → bit (0..31)
@@ -260,7 +259,6 @@ interface WorldState {
   nextIndex: number; // next fresh sparse index
   resources: Map<number, Record<string, unknown>>; // resource ID → data record
   relations: RelationDescriptor[]; // relations registered in this world
-  hasAnyRelations: boolean; // true once any registered archetype carries a relation
   reverseMap: Map<ComponentDescriptor, RelationReverseMap>; // relation → reverse index
   maxTargetIndex: number; // highest target index with a reverse entry (−1 = none)
   queryEpoch: number; // bumped by register/destroyWorld; validates cached query resolutions
