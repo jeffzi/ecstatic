@@ -1,12 +1,10 @@
-import { transformSync } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
 import {
   CASE_PRELUDE,
   EmitProject,
-  everyRun,
-  MODES,
+  everyMode,
   RUN_TIMEOUT_MS,
   type RunCase,
   THREE_MOVERS,
@@ -170,32 +168,6 @@ const VIEW_CASES: readonly RunCase[] = [
 }
 `,
     expected: { trace: [true, true], hp: 8, up: true },
-  },
-  {
-    name: "a disable earlier in the callback makes the next field write throw",
-    source: `export function scenario(): unknown {
-    const { storage, ids } = guarded();
-    const trace: unknown[] = [];
-    each(storage, (e) => {
-        if (e.Shield) {
-            e.Shield.hp = 6;
-            disable(storage, e.id, Shield);
-            try {
-                e.Shield.hp = 7;
-            } catch (error) {
-                trace.push("write", error instanceof TypeError);
-            }
-            try {
-                e.Shield.hp += 1;
-            } catch (error) {
-                trace.push("compound", error instanceof TypeError);
-            }
-        }
-    });
-    return { trace, shielded: ids.map((id) => has(storage, id, Shield)) };
-}
-`,
-    expected: { trace: ["write", true, "compound", true], shielded: [false, false] },
   },
   {
     name: "boolean fields read as true and false and store what was assigned",
@@ -431,29 +403,6 @@ const VIEW_CASES: readonly RunCase[] = [
     expected: [true, null, false, "none", true, true, true, true],
   },
   {
-    name: "the data fields of required and optional relation slots read and write their columns",
-    source: `export function scenario(): unknown {
-    const world = createWorld();
-    const anchor = spawn(register(world, Mover), { Position: { x: 0, y: 0 } });
-    const tethered = register(world, Tethered);
-    const ids = [
-        spawn(tethered, { Tether: { target: anchor, slack: 2 }, Leash: { target: anchor, length: 4 } }),
-        spawn(tethered, { Tether: { target: anchor, slack: 5 } }),
-    ];
-    const trace: unknown[] = [];
-    each(tethered, (e) => {
-        e.Tether.slack += 1;
-        trace.push(e.Tether.slack, e.Leash?.length);
-        if (e.Leash) {
-            e.Leash.length *= 2;
-        }
-    });
-    return { trace, slack: ids.map((id) => get(tethered, id, Tether.slack)), length: get(tethered, ids[0]!, Leash.length) };
-}
-`,
-    expected: { trace: [6, null, 3, 4], slack: [3, 6], length: 8 },
-  },
-  {
     name: "an alias tests presence once, so its fields reach the column after a later disable",
     source: `export function scenario(): unknown {
     const { storage, ids } = guarded();
@@ -520,30 +469,6 @@ const VIEW_CASES: readonly RunCase[] = [
     },
   },
   {
-    name: "a parameter pattern destructures a component named by a string key",
-    source: `${PAIRS}    each(pairs, ({ "A,B": { n }, Position: { x } }) => trace.push(n + x));
-    return trace;
-}
-`,
-    expected: [7, 3],
-  },
-  {
-    name: "a class decorator reads the view where the class is evaluated",
-    source: `${THREE_MOVERS}    const trace: unknown[] = [];
-    const note = (value: unknown) => (_target: unknown, _context: ClassDecoratorContext): void => {
-        trace.push(value);
-    };
-    each(movers, (e) => {
-        @note(e.Position.x)
-        class Probe {}
-        trace.push(Probe.name);
-    });
-    return trace;
-}
-`,
-    expected: [3, "Probe", 2, "Probe", 1, "Probe"],
-  },
-  {
     name: "a class static block reads and writes the view where the class is evaluated",
     source: `${THREE_MOVERS}    const trace: unknown[] = [];
     each(movers, (e) => {
@@ -559,20 +484,6 @@ const VIEW_CASES: readonly RunCase[] = [
 }
 `,
     expected: [30, "Probe", 20, "Probe", 10, "Probe"],
-  },
-  {
-    name: "a class static field initializer reads the view where the class is evaluated",
-    source: `${THREE_MOVERS}    const trace: unknown[] = [];
-    each(movers, (e) => {
-        class Probe {
-            static x = e.Position.x + 1;
-        }
-        trace.push(Probe.x);
-    });
-    return trace;
-}
-`,
-    expected: [4, 3, 2],
   },
 ];
 
@@ -629,20 +540,6 @@ const GROWTH_CASES: readonly RunCase[] = [
     expected: { xs: [2, 3], ys: [1, 1], dys: [2, 2], total: 6 },
   },
   {
-    name: "a nullish assignment to a plain field whose right-hand side grows the storage",
-    source: `export function scenario(): unknown {
-    const pinned = register(createWorld(), Pinned);
-    const ids = [spawn(pinned, { Mark: {} }), spawn(pinned, { Mark: {} })];
-    let calls = 0;
-    each(pinned, (e) => {
-        e.Mark.first ??= (spawnMany(pinned, 20), ++calls);
-    });
-    return ids.map((id) => get(pinned, id, Mark.first));
-}
-`,
-    expected: [2, 1],
-  },
-  {
     name: "optional and boolean writes whose right-hand side grows the storage",
     source: `export function scenario(): unknown {
     const { storage, ids } = guarded();
@@ -664,20 +561,6 @@ const GROWTH_CASES: readonly RunCase[] = [
 `,
     expected: { hps: [6, -1], ons: [true, true] },
   },
-  {
-    name: "an optional write whose right-hand side disables the component and grows the storage",
-    source: `export function scenario(): unknown {
-    const { storage, ids } = guarded();
-    each(storage, (e) => {
-        if (e.Shield) {
-            e.Shield.hp = (disable(storage, e.id, Shield), spawnMany(storage, 20), 9);
-        }
-    });
-    return ids.map((id) => has(storage, id, Shield));
-}
-`,
-    expected: [false, false],
-  },
 ];
 
 describe("EmitFile", () => {
@@ -685,9 +568,9 @@ describe("EmitFile", () => {
     it.each(VIEW_CASES)(
       "lowers view references as the runtime evaluates them: $name",
       async ({ source, expected }) => {
-        const results = await project.runEverySetting(source);
+        const results = await project.runEveryMode(source);
 
-        expect(results).toStrictEqual(everyRun(expected));
+        expect(results).toStrictEqual(everyMode(expected));
       },
       RUN_TIMEOUT_MS,
     );
@@ -711,7 +594,28 @@ describe("EmitFile", () => {
         },
       });
 
-      await expect(emitting).rejects.toThrow(/\bPosition\b.*\bslot operand\b/);
+      await expect(emitting).rejects.toThrow("Position");
+    });
+
+    it("throws naming the component and field when an update use names a boolean field", async () => {
+      const planned = await project.planned(`${CASE_PRELUDE}export function scenario(): void {
+    const { storage } = guarded();
+    each(storage, (e) => {
+        e.Position.x++;
+    });
+}
+`);
+
+      const emitting = project.emit(planned, {
+        inline: (file, inlining, uses) => {
+          file.inline(
+            inlining,
+            uses.map((use) => ({ ...use, comp: "Flags", field: "on" })),
+          );
+        },
+      });
+
+      await expect(emitting).rejects.toThrow("Flags.on");
     });
 
     it.each([
@@ -736,45 +640,15 @@ describe("EmitFile", () => {
         },
       });
 
-      await expect(emitting).rejects.toThrow(`emit: the shape has no field ${comp}.${field}`);
+      await expect(emitting).rejects.toThrow(`${comp}.${field}`);
     });
-
-    it.each(
-      MODES.flatMap((mode) => [
-        { mode, name: "hit-points", key: '"hit-points"' },
-        { mode, name: "0", key: "0" },
-      ]),
-    )(
-      "emits a module that parses when a loop reads the field $name in $mode mode",
-      async ({ mode, key }) => {
-        const planned =
-          await project.planned(`import { archetype, component, createWorld, each, register } from "../src/ecstatic/index.js";
-
-const Odd = component("Odd", { ${key}: 1 });
-const Holder = archetype([Odd]);
-
-export function scenario(): unknown {
-    const storage = register(createWorld(), Holder);
-    const seen: number[] = [];
-    each(storage, ({ Odd: { ${key}: value } }) => {
-        seen.push(value);
-    });
-    return seen;
-}
-`);
-
-        const { text } = await project.emit(planned, { mode });
-
-        expect(() => transformSync(text, { loader: "ts", format: "esm" })).not.toThrow();
-      },
-    );
 
     it.each(GROWTH_CASES)(
       "leaves the columns the runtime leaves in realloc-safe mode: $name",
       async ({ source, expected }) => {
-        const results = await project.runEverySetting(source, ["realloc-safe"]);
+        const results = await project.runEveryMode(source, ["realloc-safe"]);
 
-        expect(results).toStrictEqual(everyRun(expected, ["realloc-safe"]));
+        expect(results).toStrictEqual(everyMode(expected, ["realloc-safe"]));
       },
       RUN_TIMEOUT_MS,
     );

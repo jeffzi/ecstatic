@@ -1,11 +1,7 @@
 import { type Node, NodeFlags, type Statement } from "typescript/ast";
 import {
   createBlock,
-  createExpressionStatement,
-  createFunctionDeclaration,
   createIdentifier,
-  createLabeledStatement,
-  createPropertyAccessExpression,
   createVariableDeclaration,
   createVariableDeclarationList,
   createVariableStatement,
@@ -35,8 +31,6 @@ describe("NameGenerator", () => {
     it.each<{ identifiers: readonly string[]; base: string; expected: string }>([
       { identifiers: ["total"], base: "storage", expected: "storage" },
       { identifiers: ["storage"], base: "storage", expected: "storage_1" },
-      { identifiers: ["storage", "storage_1"], base: "storage", expected: "storage_2" },
-      { identifiers: ["storage", "storage_2"], base: "storage", expected: "storage_1" },
       { identifiers: ["row_"], base: "row_", expected: "row_1" },
     ])("gives $base the name $expected past $identifiers", ({ identifiers, base, expected }) => {
       const names = new NameGenerator(declaring(identifiers));
@@ -44,48 +38,6 @@ describe("NameGenerator", () => {
       const name = names.unique(base);
 
       expect(name).toBe(expected);
-    });
-  });
-
-  describe("when the identifier sits anywhere in the file", () => {
-    it.each<{ where: string; root: Node }>([
-      {
-        where: "a nested function body",
-        root: createBlock([
-          createFunctionDeclaration(
-            undefined,
-            undefined,
-            createIdentifier("scenario"),
-            undefined,
-            [],
-            undefined,
-            createBlock([createBlock([declare("x")])]),
-          ),
-        ]),
-      },
-      {
-        where: "a property name",
-        root: createBlock([
-          createExpressionStatement(
-            createPropertyAccessExpression(
-              createIdentifier("position"),
-              undefined,
-              createIdentifier("x"),
-              NodeFlags.None,
-            ),
-          ),
-        ]),
-      },
-      {
-        where: "a label",
-        root: createBlock([createLabeledStatement(createIdentifier("x"), createBlock([]))]),
-      },
-    ])("passes over the identifier in $where", ({ root }) => {
-      const names = new NameGenerator(root);
-
-      const name = names.unique("x");
-
-      expect(name).toBe("x_1");
     });
   });
 

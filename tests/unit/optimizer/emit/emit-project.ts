@@ -363,13 +363,14 @@ export class EmitProject {
 
   /**
    * Runs the scenario of `source`, opened by {@link CASE_PRELUDE}, on the runtime and through its
-   * rewrite in each mode.
+   * rewrite in each of `modes`.
    *
    * @param source - The case file's text after the prelude, exporting a `scenario` function.
+   * @param modes - The modes the rewrite runs in.
    * @returns The scenario's result keyed by `runtime` and by mode.
    */
-  async runEveryMode(source: string): Promise<unknown> {
-    return this.run(await this.#emitModes(source, MODES));
+  async runEveryMode(source: string, modes: readonly Mode[] = MODES): Promise<unknown> {
+    return this.run(await this.#emitModes(source, modes));
   }
 
   /**

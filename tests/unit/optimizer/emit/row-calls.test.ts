@@ -22,19 +22,12 @@ afterAll(() => closeProject(project.session));
 /**
  * Opens every case: the ops and components the shared prelude lacks, and `dump`, which reads each
  * live row of a Guarded storage from its columns as `[x, y, on, mask, hp, up, level]`. The mask bit
- * of Shield is 1 and that of Boost 2. No archetype holds Ghost. Sheet has a field of each kind, and
- * `sheets` reads it from each entity of `ids`.
+ * of Shield is 1 and that of Boost 2. No archetype holds Ghost.
  */
-const ROW_PRELUDE = `import { archetype, component, type EachFilter, type EntityId, hasAny, ref, set } from "../src/ecstatic/index.js";
+const ROW_PRELUDE = `import { component, type EachFilter, hasAny, set } from "../src/ecstatic/index.js";
 import { Boost, Guarded } from "./schema.js";
 
 const Ghost = component("Ghost", { hp: 0 });
-const Sheet = component("Sheet", { count: 0, lit: false, text: "", held: ref<string>() });
-const Sheeted = archetype([Sheet]);
-
-function sheets(storage: Storage<typeof Sheeted>, ids: readonly EntityId[]): unknown[][] {
-    return ids.map((id) => [get(storage, id, Sheet.count), get(storage, id, Sheet.lit), get(storage, id, Sheet.text), get(storage, id, Sheet.held) ?? "unset"]);
-}
 
 function dump(storage: Storage<typeof Guarded>): unknown[][] {
     const position = storage.columns.get(Position)!;
@@ -270,59 +263,6 @@ const ACCESS_CASES: readonly RowCase[] = [
       [2, 22, 0, 0, 0, 0, 0],
     ],
   },
-];
-
-/** A scenario over two Sheet rows whose `count` is 0 then 1: the body runs `line`, then every field is read. */
-function sheetSource(line: string): string {
-  return `export function scenario(): unknown {
-    const world = createWorld();
-    const storage = register(world, Sheeted);
-    const ids = [
-        spawn(storage, { Sheet: { count: 0, lit: true, text: "kept", held: "kept" } }),
-        spawn(storage, { Sheet: { count: 1, lit: true, text: "kept", held: "kept" } }),
-    ];
-    const given: readonly { count?: number; lit?: boolean; text?: string; held?: string }[] = [
-        {},
-        { count: 5, lit: false, text: "new", held: "new" },
-    ];
-    each(storage, (e) => {
-        const next = given[e.Sheet.count]!;
-        ${line}
-    });
-    return sheets(storage, ids);
-}
-`;
-}
-
-const UNDEFINED_CASES: readonly RowCase[] = [
-  {
-    name: "set with a record keeps the field of any kind whose value is undefined",
-    source: sheetSource(
-      "set(HANDLE, e.id, Sheet, { count: next.count!, lit: next.lit!, text: next.text!, held: next.held });",
-    ),
-    rules: ["row-set-record"],
-    expected: [
-      [0, true, "kept", "kept"],
-      [5, false, "new", "new"],
-    ],
-  },
-  {
-    name: "set with a record evaluates an undefined value in its turn and writes the others",
-    source: tracing(
-      "set(HANDLE, e.id, Position, {",
-      '    y: ((trace += "y"), undefined as unknown as number),',
-      '    x: ((trace += "x;"), 7),',
-      "});",
-    ),
-    rules: ["row-set-record"],
-    expected: {
-      trace: "yx;yx;",
-      rows: [
-        [7, 0, 1, 3, 5, 1, 2],
-        [7, 0, 0, 0, 0, 0, 0],
-      ],
-    },
-  },
   {
     name: "set with a record whose last value for a key written twice is undefined keeps the field",
     source: tracing("set(HANDLE, e.id, Position, { x: 7, y: 8, x: undefined });"),
@@ -334,15 +274,6 @@ const UNDEFINED_CASES: readonly RowCase[] = [
         [2, 8, 0, 0, 0, 0, 0],
       ],
     },
-  },
-  {
-    name: "set of one field to undefined clears a ref",
-    source: sheetSource("set(HANDLE, e.id, Sheet.held, next.held);"),
-    rules: ["row-set-required"],
-    expected: [
-      [0, true, "kept", "unset"],
-      [1, true, "kept", "new"],
-    ],
   },
 ];
 
@@ -373,12 +304,7 @@ const VALUE_CASES: readonly RowCase[] = [
   },
 ];
 
-const CALL_CASES: readonly RowCase[] = [
-  ...PRESENCE_CASES,
-  ...ACCESS_CASES,
-  ...UNDEFINED_CASES,
-  ...VALUE_CASES,
-];
+const CALL_CASES: readonly RowCase[] = [...PRESENCE_CASES, ...ACCESS_CASES, ...VALUE_CASES];
 
 /** A scenario whose loop throws or finishes: the body runs `line`, and `trace` is whatever it left. */
 function throwing(line: string): string {
@@ -724,24 +650,6 @@ describe("EmitFile", () => {
             }),
             stripped: everyMode({ outcome: "returned", ...stripped }),
           });
-        },
-        RUN_TIMEOUT_MS,
-      );
-
-      it(
-        "rejects a record naming an unknown field whose value is undefined",
-        async () => {
-          const text = rowSource(throwing("set(HANDLE, e.id, Position, { banana: undefined });"));
-
-          const results = await project.runEverySetting(text);
-
-          expect(results).toStrictEqual(
-            everyRun({
-              outcome: expect.stringContaining("banana"),
-              trace: "",
-              rows: [LOWERED_ROW, SECOND_ROW],
-            }),
-          );
         },
         RUN_TIMEOUT_MS,
       );

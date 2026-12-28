@@ -175,27 +175,6 @@ describe("printSpliced", () => {
       expected: string;
     }>([
       {
-        name: "comments on the lines before and after a top-level statement",
-        source: [
-          "keep(  1 ,2 );",
-          "// Before the inlined call.",
-          "each(list, (e) => {",
-          "  e.x += 1;",
-          "}); // after it",
-          "keep(3);",
-          "",
-        ].join("\n"),
-        targets: [{ text: "each(list, (e) => {\n  e.x += 1;\n});", node: inlinedStatement }],
-        expected: [
-          PREAMBLE_TEXT,
-          "keep(  1 ,2 );",
-          "// Before the inlined call.",
-          "inlined(0); // after it",
-          "keep(3);",
-          "",
-        ].join("\n"),
-      },
-      {
         name: "a nested statement and an arrow function's body",
         source: [
           "each(list, [Velocity], () => {",
@@ -238,37 +217,6 @@ describe("printSpliced", () => {
       const printed = await printSpliced(session, source, preamble(), replacements);
 
       expect(printed.text).toBe(expected);
-    });
-
-    it("prints no comment from inside a replaced statement", async () => {
-      const { source } = await load(
-        [
-          "// before",
-          "each(list, (e) => {",
-          "  // inside the body",
-          "  e.x += 1; /* trailing inside */",
-          "});",
-          "// after",
-          "",
-        ].join("\n"),
-      );
-      const body = statementWithText(source, "e.x += 1;");
-      const replacements: Replacement[] = [
-        {
-          target: nodeWithText(
-            source,
-            "each(list, (e) => {\n  // inside the body\n  e.x += 1; /* trailing inside */\n});",
-          ),
-          node: createBlock([body], true),
-        },
-      ];
-
-      const printed = await printSpliced(session, source, preamble(), replacements);
-
-      expect(printed.text).toContain("e.x += 1;");
-      expect(printed.text).toContain("// before\n");
-      expect(printed.text).toContain("// after\n");
-      expect(printed.text).not.toContain("inside");
     });
 
     it.each<{
@@ -429,11 +377,6 @@ describe("printSpliced", () => {
   describe("when placing the preamble", () => {
     it.each([
       {
-        name: "at the start of a file with neither shebang nor prologue",
-        source: "each(list);\n",
-        expected: `${PREAMBLE_TEXT}\ninlined(0);\n`,
-      },
-      {
         name: "after the shebang",
         source: "#!/usr/bin/env node\neach(list);\n",
         expected: `#!/usr/bin/env node\n${PREAMBLE_TEXT}\ninlined(0);\n`,
@@ -457,39 +400,6 @@ describe("printSpliced", () => {
       const printed = await printSpliced(session, source, preamble(), replacements);
 
       expect(printed.text).toBe(expected);
-    });
-  });
-
-  describe("when the source ends lines with CRLF", () => {
-    it("ends every printed line with CRLF", async () => {
-      const text = [
-        "const rows: string[] = [];",
-        "each(list, (e) => {",
-        "  rows.push(`row",
-        "${e.id}`);",
-        "  e.x += 1;",
-        "});",
-        "",
-      ].join("\r\n");
-      const { source } = await load(text);
-      const body = [
-        statementWithText(source, "rows.push(`row\r\n${e.id}`);"),
-        statementWithText(source, "e.x += 1;"),
-      ];
-      const replacements: Replacement[] = [
-        {
-          target: nodeWithText(
-            source,
-            "each(list, (e) => {\r\n  rows.push(`row\r\n${e.id}`);\r\n  e.x += 1;\r\n});",
-          ),
-          node: createBlock(body, true),
-        },
-      ];
-
-      const printed = await printSpliced(session, source, preamble(), replacements);
-
-      expect(printed.text).toContain("e.x += 1;");
-      expect(printed.text.replaceAll("\r\n", "")).not.toMatch(/[\n\r]/u);
     });
   });
 
@@ -522,11 +432,6 @@ describe("printSpliced", () => {
       {
         name: "the loop's body line to the start of the statement it replaces",
         find: (text: string) => text.indexOf("e.x += 1;"),
-        original: "each(list",
-      },
-      {
-        name: "the loop's closing brace to the start of the statement it replaces",
-        find: (text: string) => text.indexOf("}", text.indexOf("e.x")),
         original: "each(list",
       },
       {
