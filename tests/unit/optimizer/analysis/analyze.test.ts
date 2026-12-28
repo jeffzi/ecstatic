@@ -63,8 +63,8 @@ const RUNTIME_CASE = "app/runtime-case.ts";
 
 /** Opens every receiver case file: the runtime under each name a call reaches it by, and a storage. */
 const RECEIVER_PRELUDE = `import * as ecs from "../src/ecstatic/index.js";
-import { each, type Storage } from "../src/ecstatic/index.js";
-import { Ship } from "./ecs.js";
+import { createWorld, each, type Storage } from "../src/ecstatic/index.js";
+import { Position, Ship } from "./ecs.js";
 import { runtime } from "./reexport.js";
 declare const s: Storage<Ship>;
 declare const maybe: typeof ecs | undefined;
@@ -72,9 +72,15 @@ declare function load(): typeof ecs;
 const held = ecs;
 `;
 
+/** The arguments {@link RECEIVER_PRELUDE} lets a call of each iterating op pass. */
+const RECEIVER_ARGUMENTS = {
+  each: "s, () => {}",
+  query: "createWorld(), [Position], () => {}",
+} as const;
+
 /** Opens every runtime case file: the runtime API and the shared archetypes. */
-const RUNTIME_PRELUDE = `import { createWorld, each, register, type Storage } from "../src/ecstatic/index.js";
-import { Enemy, Position, Ship } from "./ecs.js";
+const RUNTIME_PRELUDE = `import { createWorld, each, query, register, type Storage } from "../src/ecstatic/index.js";
+import { Enemy, Position, Ship, Stunned, Velocity } from "./ecs.js";
 `;
 
 const ECS_SOURCE = `import { Archetype, archetype, component } from "../src/ecstatic/index.js";
@@ -274,7 +280,7 @@ const viaParenthesizedArrow = (v: any) => (each(v, () => {}));
       typeError: "query takes three arguments",
       expected: ["ARG_COUNT"],
     },
-    { name: "query with three arguments", call: "query(s, [], () => {})", expected: [] },
+    { name: "query with three arguments", call: "query(s, [] as const, () => {})", expected: [] },
     {
       name: "another op with any count",
       call: "has(1)",
@@ -384,6 +390,10 @@ each(s, (e) => {
   var count = e.Position.x;
   visit(count);
 });
+query(createWorld(), { all: [Position, Velocity], any: [Stunned] }, (e) => {
+  e.Position.x += e.Velocity.dx;
+  visit(e.Stunned);
+});
 `,
     });
     const roots = new PackageRoots();
@@ -445,7 +455,12 @@ each(s, (e) => {
     }).toStrictEqual({ op: "each", ...expected });
   });
 
-  it.each<{ name: string; callee: string; expected: Reason[] }>([
+  it.each<{
+    name: string;
+    op?: keyof typeof RECEIVER_ARGUMENTS;
+    callee: string;
+    expected: Reason[];
+  }>([
     { name: "a namespace import", callee: "ecs.each", expected: [] },
     { name: "a parenthesized namespace import", callee: "(ecs).each", expected: [] },
     { name: "a non-null-asserted namespace import", callee: "ecs!.each", expected: [] },
@@ -471,15 +486,24 @@ each(s, (e) => {
       callee: "each?.",
       expected: ["OP_NOT_REWRITTEN"],
     },
-  ])("records whether an each call has no rewrite through $name", async ({ callee, expected }) => {
-    const { sites } = await analyzeServed(RUNTIME_CASE, {
-      [RUNTIME_CASE]: `${RECEIVER_PRELUDE}${callee}(s, () => {});\n`,
-    });
+    {
+      name: "a variable holding the namespace, for a query",
+      op: "query",
+      callee: "held.query",
+      expected: ["OP_NOT_REWRITTEN"],
+    },
+  ])(
+    "records whether an iterating call has no rewrite through $name",
+    async ({ op = "each", callee, expected }) => {
+      const { sites } = await analyzeServed(RUNTIME_CASE, {
+        [RUNTIME_CASE]: `${RECEIVER_PRELUDE}${callee}(${RECEIVER_ARGUMENTS[op]});\n`,
+      });
 
-    expect(sites.map(({ op, reasons }) => ({ op, reasons }))).toStrictEqual([
-      { op: "each", reasons: expected },
-    ]);
-  });
+      expect(sites.filter((site) => site.op === op).map(({ reasons }) => reasons)).toStrictEqual([
+        expected,
+      ]);
+    },
+  );
 
   it.each<{ name: string; file: string; texts: Record<string, string> }>([
     {

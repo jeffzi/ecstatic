@@ -17,7 +17,7 @@ export interface SlotInfo {
 /**
  * What the shapes hold under a view key. With no shape resolved, every key reads as a data slot.
  *
- * @param shapes - The site's resolved shapes.
+ * @param shapes - The shapes the site's view is read against.
  * @param comp - The key.
  * @returns The slot, or undefined when some shape holds no component of that name or the shapes
  *   disagree on whether it is a tag.
@@ -44,7 +44,7 @@ export function slotInfo(shapes: readonly ArchShape[], comp: string): SlotInfo |
  * @param access - The access to read.
  * @param onView - Whether the access's receiver, past parentheses and non-null assertions, is the
  *   view.
- * @param shapes - The site's resolved shapes.
+ * @param shapes - The shapes the site's view is read against.
  * @returns The key, or undefined when `access` reads no view key.
  */
 export function viewKey(

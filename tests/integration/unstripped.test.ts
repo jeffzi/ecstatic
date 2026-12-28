@@ -26,6 +26,7 @@ import {
 import { flattenSites } from "../unit/optimizer/sites.js";
 import { REPO_ROOT } from "../unit/plugin/tsconfig-fixtures.js";
 import {
+  NO_COMPONENT_GUARDS,
   NO_FILTER_GUARDS,
   NO_SHAPE_GUARDS,
   runtimeDebug,
@@ -66,9 +67,11 @@ const FLAGS_MODULE = "app/flags.ts";
 
 /**
  * A module whose inlined loops guard the iterated storage, in `trail` a spawn into another storage,
- * and in `seek` the elements of a literal filter.
+ * in `seek` the elements of a literal filter, and in `visit` two components of each matched storage.
  */
-const INLINED_SOURCE = `import { archetype, component, each, spawn, type Storage } from "../src/ecstatic/index.js";
+const INLINED_SOURCE = `import {
+  archetype, component, type createWorld, each, query, spawn, type Storage,
+} from "../src/ecstatic/index.js";
 
 const Position = component("Position", { x: 0, y: 0 });
 const Mark = component("Mark", { at: 0 });
@@ -93,6 +96,12 @@ export function seek(movers: Storage<typeof Mover>): void {
     e.Position.x += 1;
   });
 }
+
+export function visit(world: ReturnType<typeof createWorld>): void {
+  query(world, [Position, Mark], (e) => {
+    e.Position.x += e.Mark.at;
+  });
+}
 `;
 
 /** The `src/ecstatic/debug.ts` the rejecting cases compare gates with. */
@@ -114,6 +123,9 @@ const GATED_GUARD = `(${CHECKER_GATE}) && ${BARE_GUARD}`;
 const FILTER_LIST =
   "(ecstatic_internal.assertFilterMember(storage, element, true), ecstatic_internal.assertFilterMember(storage, element, false))";
 
+const COMPONENT_CALL =
+  'ecstatic_internal.assertComponentShape(storage, "Position", "c8:Position{1:x=n,1:y=n}")';
+
 const NOT_ENABLED_CALL = 'ecstatic_internal.throwNotEnabled("Shield")';
 
 const STORAGE_COMPONENT_CALL = 'ecstatic_internal.isStorageComponent(storage, "Shield", held)';
@@ -122,7 +134,7 @@ const STORAGE_COMPONENT_CALL = 'ecstatic_internal.isStorageComponent(storage, "S
 const EXPRESSION_CALLS = [NOT_ENABLED_CALL, STORAGE_COMPONENT_CALL];
 
 /** A call of every guard but the shape guard. */
-const UNSHAPED_CALLS = [FILTER_LIST, ...EXPRESSION_CALLS];
+const UNSHAPED_CALLS = [FILTER_LIST, COMPONENT_CALL, ...EXPRESSION_CALLS];
 
 /** The test module the rejecting cases write their outputs as. */
 const REJECTED_MODULE = "tests/unit/a.test.ts";
@@ -445,6 +457,10 @@ describe("unstrippedProblems", () => {
         name: "a loop gated by a const of the block around it",
         guard: `{ const debug = (${CHECKER_GATE}); for (;;) { debug && ${NOT_ENABLED_CALL}; } }`,
       },
+      {
+        name: "a loop gated by a const declared after others in one statement",
+        guard: `{ const { n } = storage, held = n, debug = (${CHECKER_GATE}); for (;;) { debug && (${COMPONENT_CALL}, ${COMPONENT_CALL}); } }`,
+      },
     ])("reports nothing for a guard in $name", async ({ guard }) => {
       const problems = await guardProblems(guard);
 
@@ -500,7 +516,12 @@ describe("unstrippedProblems", () => {
       {
         name: "a guard with no gate",
         outputs: { [REJECTED_MODULE]: guardedModule("", BARE_GUARD) },
-        expected: [`${REJECTED_MODULE}:4: the shape guard runs without a DEBUG gate`],
+        expected: [withoutGate("shape guard")],
+      },
+      {
+        name: "a component guard with no gate",
+        outputs: { [REJECTED_MODULE]: guardedModule("", `${GATED_GUARD} ${COMPONENT_CALL};`) },
+        expected: [withoutGate("component-shape guard")],
       },
       {
         name: "a guard gated by another identifier",
@@ -615,6 +636,21 @@ describe("unstrippedProblems", () => {
 
       expect(problems).toStrictEqual([gatedOtherwise(gate, "not-enabled guard")]);
     });
+
+    it.each([
+      {
+        name: "a const declared beside one holding the initializer",
+        guard: `{ const debug = enabled, checks = (${CHECKER_GATE}); debug && ${COMPONENT_CALL}; }`,
+      },
+      {
+        name: "a reassigned let declared beside others",
+        guard: `{ let held = storage, debug = (${CHECKER_GATE}); debug = true; debug && ${COMPONENT_CALL}; }`,
+      },
+    ])("names a component guard gated by $name", async ({ guard }) => {
+      const problems = await guardProblems(guard);
+
+      expect(problems).toStrictEqual([gatedOtherwise("debug", "component-shape guard")]);
+    });
   });
 
   describe("when a conditional's test leaves a guard without a gate", () => {
@@ -677,13 +713,24 @@ describe("unstrippedProblems", () => {
     });
   });
 
-  describe("when no test module holds a filter-element guard", () => {
-    it("reports it has no filter-element guard to check", async () => {
-      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, EXPRESSION_CALLS)}`;
+  describe("when no test module holds a guard of another kind", () => {
+    it.each([
+      {
+        kind: "filter-element guard",
+        others: [COMPONENT_CALL, ...EXPRESSION_CALLS],
+        expected: NO_FILTER_GUARDS,
+      },
+      {
+        kind: "component-shape guard",
+        others: [FILTER_LIST, ...EXPRESSION_CALLS],
+        expected: NO_COMPONENT_GUARDS,
+      },
+    ])("reports it has no $kind to check", async ({ others, expected }) => {
+      const guards = `${GATED_GUARD} ${gatedCalls(CHECKER_GATE, others)}`;
 
       const problems = await checkerProblems({ [REJECTED_MODULE]: guardedModule("", guards) });
 
-      expect(problems).toStrictEqual([NO_FILTER_GUARDS]);
+      expect(problems).toStrictEqual([expected]);
     });
   });
 });

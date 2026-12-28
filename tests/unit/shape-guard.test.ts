@@ -4,6 +4,7 @@ import { type ArchetypeDescriptor, archetype } from "../../src/ecstatic/archetyp
 import { type ComponentDescriptor, component, ref, u8 } from "../../src/ecstatic/component.js";
 import { relation } from "../../src/ecstatic/relation.js";
 import {
+  assertComponentShape,
   assertFilterMember,
   assertShape,
   isStorageComponent,
@@ -28,6 +29,9 @@ const Rocket = component("Rocket\u{1F680}");
 // A different descriptor that shares Shield's name.
 const ShieldCopy = component("ShieldCopy", { hp: 0 });
 asMutableDescriptor(ShieldCopy).__ecstatic_name = "Shield";
+// A descriptor that shares Shield's name but not its field kinds.
+const TextShield = component("TextShield", { hp: "" });
+asMutableDescriptor(TextShield).__ecstatic_name = "Shield";
 
 /** Registers `arch` in a fresh world and returns its storage. */
 function storageOf(arch: ArchetypeDescriptor): Storage {
@@ -219,6 +223,69 @@ describe("assertShape", () => {
       expect(error.message).toBe(
         "ecstatic: shape guard expected c1:A{}|, got a value with no archetype",
       );
+    });
+  });
+});
+
+describe("assertComponentShape", () => {
+  describe("when the storage's component agrees with the key", () => {
+    it("returns", () => {
+      const storage = storageOf(archetype([Position, Shield]));
+
+      expect(() => {
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=n}");
+      }).not.toThrow();
+    });
+  });
+
+  describe("when the storage does not hold the component", () => {
+    it("returns", () => {
+      const storage = storageOf(archetype([Position], [Boost]));
+
+      expect(() => {
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=n}");
+      }).not.toThrow();
+    });
+  });
+
+  describe("when the storage's component differs from the key", () => {
+    it("throws naming both shapes for an optional component", () => {
+      const storage = storageOf(archetype([Position], [Shield]));
+
+      const error = errorFrom(() => {
+        assertComponentShape(storage, "Shield", "c6:Shield{2:hp=p}");
+      });
+
+      expect(error.message).toContain("expected c6:Shield{2:hp=p}");
+      expect(error.message).toContain("got c6:Shield{2:hp=n}");
+    });
+  });
+
+  describe("when the same component matched another key before", () => {
+    it("throws naming both shapes", () => {
+      const storage = storageOf(archetype([Shield]));
+      assertComponentShape(storage, "Shield", "c6:Shield{2:hp=n}");
+
+      const error = errorFrom(() => {
+        assertComponentShape(storage, "Shield", "c6:Shield{}");
+      });
+
+      expect(error.message).toContain("expected c6:Shield{}");
+      expect(error.message).toContain("got c6:Shield{2:hp=n}");
+    });
+  });
+
+  describe("when a same-named component of another storage matched the key before", () => {
+    it("throws naming the differing component's shape", () => {
+      const key = "c6:Shield{2:hp=n}";
+      assertComponentShape(storageOf(archetype([Shield])), "Shield", key);
+      const other = storageOf(archetype([TextShield]));
+
+      const error = errorFrom(() => {
+        assertComponentShape(other, "Shield", key);
+      });
+
+      expect(error.message).toContain("{2:hp=p}");
     });
   });
 });

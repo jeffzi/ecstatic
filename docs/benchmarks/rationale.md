@@ -39,13 +39,13 @@ multiplier: 4N background entities plus N tracked entities. The motivations:
   entirely in cache — the access benchmarks measure the resolve chain, and a toy-sized world would
   hide most of its cost.
 
-**Iteration and in-loop benchmarks use bare worlds.** Entity and batch benchmarks need the populated
-world because structural operations behave differently under memory pressure. Iteration benchmarks
-strip out the idle background population to isolate per-entity throughput from world-size effects.
-Every entity in an iteration world belongs to a storage its benchmark iterates. The frame benchmark
-iterates the background storage as one of its nine storages. The in-loop benchmarks time an
-operation on the entity an `each()` pass is visiting, so their world holds only the storage that
-pass iterates.
+**Iteration, in-loop, and query benchmarks use bare worlds.** Entity and batch benchmarks need the
+populated world because structural operations behave differently under memory pressure. Iteration
+benchmarks strip out the idle background population to isolate per-entity throughput from world-size
+effects. Every entity in an iteration world belongs to a storage its benchmark iterates. The frame
+benchmark iterates the background storage as one of its nine storages. The in-loop benchmarks time
+an operation on the entity an `each()` pass is visiting, so their world holds only the storage that
+pass iterates. The query benchmarks register only storages their query visits.
 
 **Warmup.** repset runs untimed warmup samples before it times any, so the measured body reflects
 the engine's steady state rather than one-time optimization and inline-cache warmup costs. Warmup
@@ -73,6 +73,11 @@ helpers in `benchmarks/helpers.ts`. Which helper depends on what the body does:
 - **World-consuming bodies** change the population. `manualBench` sets `setupPerCall`, so every call
   gets a fresh world: repset builds it before the call and destroys it after, both outside the
   clock. Each call starts from identical state.
+- **Bodies that use up a world without changing its population** time work a world does only once
+  for the same input. They take `manualBench` too, since a second call in the same world could skip
+  that work. [`cache_cold`](specifications/query.md#cache_cold) is the only one: it times the first
+  resolution of a query target in a world, and a second call that passed the same target object
+  would find the cached one.
 
 repset runs its own warmup; the suite adds none and forces no garbage collection. The suite passes
 no body to an engine hook such as Bun's `noInline`. repset also times an empty body, and it fails a
@@ -144,6 +149,19 @@ storage form of `get` keep their runtime call. Each operation comes in a storage
 form because the two find the storage by different routes. The group runs in a bare world: the pass
 and the operation touch one storage, and an idle background population would only add noise.
 
+**Queries vary the number of storages and the form of the target.** A `query()` resolves its target
+to the storages that match, enters each one, then runs the row loop that `each()` runs. The
+iteration benchmarks already cover the row loop, so the [query benchmarks](specifications/query.md)
+keep the body to one field read and the number of rows fixed, and vary what `query()` adds. The
+number of storages, from 1 to 20, prices the work done per storage and a callback that meets a view
+of another hidden class in each one. The form of the target decides whether the runtime resolves on
+every call: it caches a resolution by the identity of the target object, so an array literal in the
+call never finds one and a constant does. A literal over a local binding is a form of its own,
+because it has to be built where the call stands. [`cache_cold`](specifications/query.md#cache_cold)
+holds the first resolution in place whatever the form, and
+[`helper_call`](specifications/query.md#helper_call) adds a call to the body, the workload that
+keeps compiled code from holding a column in a local.
+
 **No add/remove component benchmarks.** ecstatic archetypes are static — component lists are fixed
 at definition time. There are no archetype transitions and no runtime component mutation. This
 eliminates an entire benchmark category that most ECS suites require.
@@ -183,9 +201,11 @@ ecstatic by itself: read each one against its iteration twin. The
 
 ## Omissions
 
-| Omitted                        | Reason                                                                                                      |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Component add/remove           | Static archetypes — no runtime component mutation                                                           |
-| Entity-count sweeps            | Every benchmark runs at `DEFAULT_N`; scaling curves belong to a profiling pass, not to regression detection |
-| Match-ratio variants           | `each()` visits every row of the storage it is given — there is no partial-match path to vary               |
-| Multi-component `each` scaling | Covered by the `soa_*` family, which varies field count on one component with no dispatch difference        |
+| Omitted                         | Reason                                                                                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Component add/remove            | Static archetypes — no runtime component mutation                                                                                                                                                     |
+| Entity-count sweeps             | Every benchmark runs at `DEFAULT_N`; scaling curves belong to a profiling pass, not to regression detection. The query group varies the number of storages and keeps N fixed                          |
+| Match-ratio variants            | A filtered `each()` tests one flag per row, and a row that matches costs what an unfiltered one does, so the ratio only sets how many rows run the body                                               |
+| Multi-component `each` scaling  | Covered by the `soa_*` family, which varies field count on one component with no dispatch difference                                                                                                  |
+| Filtered queries                | A target that needs a row test runs the matcher loop a filtered `each()` runs; the group prices what `query()` adds around either loop, resolving the target and entering the storages                |
+| Storages a query does not match | A resolution leaves them out, so a cached one pays nothing for them; one that lacks a component of the target's `all` list is dropped at the first it lacks, before the work a matching storage takes |

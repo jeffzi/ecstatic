@@ -60,6 +60,16 @@ export function isAnonymousObjectSymbol(symbol: CheckerSymbol | undefined): bool
 }
 
 /**
+ * Whether a symbol is a module or a namespace.
+ *
+ * @param symbol - The symbol; undefined when a name resolves to none.
+ * @returns Whether it is one.
+ */
+export function isModule(symbol: CheckerSymbol | undefined): symbol is CheckerSymbol {
+  return symbol !== undefined && (symbol.flags & SymbolFlags.ValueModule) !== 0;
+}
+
+/**
  * The identity of `type` within its program, the same for every object that stands for it.
  *
  * @param type - Type to identify.

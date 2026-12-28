@@ -1440,6 +1440,36 @@ exports[`every registered benchmark > many/spawn_with_data has the recorded effe
 ]
 `;
 
+exports[`every registered benchmark > query/across_5arch builds the recorded world > built world 1`] = `
+[
+  [
+    200,
+    0,
+    0,
+  ],
+  [
+    200,
+    0,
+    0,
+  ],
+  [
+    200,
+    0,
+    0,
+  ],
+  [
+    200,
+    0,
+    0,
+  ],
+  [
+    200,
+    0,
+    0,
+  ],
+]
+`;
+
 exports[`every registered benchmark > reference/inlined_frame builds the recorded world > built world 1`] = `
 [
   [

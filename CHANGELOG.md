@@ -9,31 +9,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Add the `ecstatic/vite` plugin, which compiles an eligible single-storage `each()` call with an
-  inline callback, and most entity operations on the current entity inside it, into direct column
-  access
+- Add the `ecstatic/vite` plugin, which compiles eligible `each()` and `query()` calls, and most
+  component operations inside an `each()`, into direct column access at build time
 
 ### Changed
 
-- Reject every `Object.prototype` member name (`__proto__`, `constructor`, `toString`, and the rest)
-  as a component name in `archetype()` and `Archetype()`, alongside the other names reserved on
-  archetypes
-- Reject two distinct component descriptors that share a name in `archetype()` and `Archetype()`, as
-  when two installed copies of the package each declare it; the second used to replace the first
-- Make a view's `id`, field, and optional-slot accessors enumerable, so `Object.keys`,
-  `JSON.stringify`, and spread see a view's fields and slots as they see its required components
+- **Breaking:** Require TypeScript 7.1 or a later 7.x, and Vite 8, wherever either is installed next
+  to ecstatic, even in an app that does not use `ecstatic/vite`. npm refuses to install other
+  versions: move TypeScript and Vite into these ranges, or install with `--legacy-peer-deps`
+- **Breaking:** Keep a field's current value when the record passed to `set` holds `undefined` for
+  it, instead of overwriting it. To clear a ref field, use the single-field form:
+  `set(storage, id, Comp.field, undefined)`
+- **Breaking:** Reject every `Object.prototype` member name (`__proto__`, `constructor`, `toString`,
+  and the rest) as a component name in `archetype()` and `Archetype()`. Rename any component that
+  uses one
+- **Breaking:** Reject two different components with the same name in `archetype()` and
+  `Archetype()`, instead of letting the second replace the first. This can happen when two copies of
+  ecstatic are installed and each declares a component with that name
+- Include a view's `id`, component fields, and optional components in `Object.keys`,
+  `JSON.stringify`, and spread, which used to leave them out
 
 ### Fixed
 
-- Run a getter in a values record once in `enable`, `enableMany`, `link`, and `setResource`, and
-  read each relation override (its record, `target`, and fields) once in `spawn` and `spawnMany`, so
-  a getter that returns a different value on a second read no longer loses its write, and a
-  checked-mode spawn links the target it validated
-- Keep a field value whose getter grows the storage (by spawning into it) in `enable`, `enableMany`,
-  `link`, and `spawn`; the write used to land in the replaced column and the field read its default
-- Reject a `spawn` past the entity index limit before running any getter on its overrides
-- Keep a field's current value when the record passed to `set` holds `undefined` for it, as `spawn`,
-  `enable`, and `link` do; to clear a ref, pass `undefined` to the single-field form
+- Keep the values passed to `set`, `enable`, `enableMany`, `link`, `setResource`, `spawn`, and
+  `spawnMany` when a getter in the record spawns an entity or returns a different value on a second
+  read
+- Keep those values, and the link made by `link`, when a getter in the record despawns another
+  entity, except in `enableMany` without an ID list
+- Throw, while debug checks are active, when a getter in the record passed to `set`, `enable`,
+  `link`, or `enableMany` with an ID list despawns the entity being written
+- Leave no partly built entity behind when `spawn` throws, and leave the component disabled when a
+  getter makes `enable` throw
+- Keep an archetype's components unchanged when the array passed to `archetype()` or `Archetype()`
+  is modified afterwards
 
 ## [0.5.0] - 2026-10-16
 
@@ -43,14 +51,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Return the existing registration from `component()`, `components()`, `relation()`, and
-  `resource()` when re-declared with an equal shape instead of throwing
+- Return the existing registration instead of throwing when `component()`, `components()`,
+  `relation()`, or `resource()` re-declares a name with an equal shape
 - **Breaking:** Read the debug opt-out from a bare `NDEBUG` global define instead of
   `process.env.NDEBUG`. Set `define: { NDEBUG: "true" }` in esbuild/Vite, or, without a bundler, set
   `globalThis.NDEBUG = true` before the package is first imported
-- **Breaking:** Lower the entity ceiling to 1,048,576 entities per world (was 16,777,216) and the
-  generations per slot to 1,023 (was 536,870,911), so a dead ID matches a live entity again once its
-  slot has been recycled 1,023 times
+- **Breaking:** Lower the limits to 1,048,576 entities per world (was 16,777,216) and 1,023
+  generations per slot (was 536,870,911). A dead ID now matches a live entity again once its slot
+  has been recycled 1,023 times
 - Speed up `get`, `despawn`, and `alive` on recycled slots
 - Speed up view field access in `each` and `query` when components share field names
 
@@ -58,8 +66,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Stop package imports from failing at load time in browsers and bundlers
 - Stop `spawn` and `despawn` from allocating on V8 after a slot has been recycled many times
-- Stop a dead ID from passing as alive, and `despawn` from accepting it, while its slot sits empty
-  after a generation wrap
+- Stop `alive` and `despawn` from accepting a dead ID while its slot is empty after using all 1,023
+  generations
 
 ## [0.4.0] - 2026-08-10
 
@@ -67,11 +75,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Add resources: world-scoped singletons declared with `resource()` and accessed with
   `getResource()`, `setResource()`, and `resetResource()`
-- Add relations: `relation()` declares a reverse-indexed link between entities, maintained with
-  `link()`/`unlink()` and read with `getTarget()`
-- Add birth links: `spawn`/`spawnMany` seed a required relation's link at spawn time
-- Add reverse relation queries: `querySources()`, `getSources()`, `hasSources()`, and
-  `countSources()` read the entities linked to a target
+- Add relations: links between entities declared with `relation()`, set at spawn or with
+  `link()`/`unlink()`, and read from either end with `getTarget()` or `querySources()`,
+  `getSources()`, `hasSources()`, and `countSources()`
 - Add class-declared archetypes: extend `Archetype(…)` to give an archetype a name that appears in
   types
 - Add archetype-typed entity IDs: `EntityId<Ship>` and `With<Position>` check relation targets and

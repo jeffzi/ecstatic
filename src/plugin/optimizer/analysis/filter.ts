@@ -48,7 +48,7 @@ export interface FilterReading {
 const AXES: ReadonlySet<string> = new Set(FILTER_AXES);
 
 /** A literal filter's element, before its node is registered. */
-interface LiteralElement {
+export interface LiteralElement {
   readonly axis: FilterAxis;
   readonly node: Expression;
 }
@@ -124,12 +124,12 @@ function isAxis(key: string): key is FilterAxis {
 /**
  * The elements of a filter whose syntax is literal at every level, in source order.
  *
- * @param filter - The filter argument.
+ * @param filter - The filter argument of an `each` call, or the target of a `query` call.
  * @returns Each element with its axis, a bare array's in `all`, or undefined when the filter is not
  *   an array literal or an object literal of axes each written as `key: [ … ]`, or holds a spread
  *   or an omitted element.
  */
-function literalElements(filter: Expression): LiteralElement[] | undefined {
+export function literalElements(filter: Expression): LiteralElement[] | undefined {
   if (isArrayLiteralExpression(filter)) return axisElements("all", filter.elements);
   if (!isObjectLiteralExpression(filter)) return undefined;
   const seen = new Set<FilterAxis>();

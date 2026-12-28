@@ -25,6 +25,7 @@ import {
   createComputedPropertyName,
   createConditionalExpression,
   createElementAccessExpression,
+  createExpressionStatement,
   createIdentifier,
   createKeywordExpression,
   createNumericLiteral,
@@ -270,6 +271,20 @@ export function debugGate(debug: Expression): Expression {
  */
 export function debugGated(gate: Expression, check: Expression): Expression {
   return binary(gate, SyntaxKind.AmpersandAmpersandToken, check);
+}
+
+/**
+ * Checks that run in order, only where the runtime's `DEBUG` holds.
+ *
+ * @param gate - The gate, as {@link debugGated} takes it.
+ * @param checks - The checks, first to last.
+ * @returns `gate && (first, ..., last);`, or no statement without checks.
+ */
+export function debugChecks(gate: Expression, checks: readonly Expression[]): Statement[] {
+  const rest = [...checks];
+  const last = rest.pop();
+  if (last === undefined) return [];
+  return [createExpressionStatement(debugGated(gate, commaList(...rest, last)))];
 }
 
 /**

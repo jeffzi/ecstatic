@@ -17,8 +17,12 @@ Entity, access, and batch benchmarks run against a **pre-populated world** holdi
 - `N` **tracked** entities (Position, Velocity; optional Alive declared, not enabled): targets of
   the benchmark operation
 
-Iteration and in-loop benchmarks use a **bare world** (no idle background population: every entity
-belongs to a storage the benchmark iterates) to isolate the pass from world-size effects.
+Iteration, in-loop, and query benchmarks use a **bare world** (no idle background population: every
+entity belongs to a storage the benchmark iterates) to isolate the pass from world-size effects.
+
+A query benchmark's world registers 1, 5, 10 or 20 storages and splits `N` entities evenly across
+them. Each storage holds `Position` plus a filler component of its own, so every one is a distinct
+archetype that a `Position` query matches.
 
 The world builder shuffles the `tracked` ID array (Fisher-Yates) after creation, so walking
 `tracked` in order does not walk storage rows in order. Storage rows stay in insertion order. The
@@ -46,8 +50,9 @@ All components and tags used across the suite, organized by category.
 
 Tracked and Background name the two archetypes of the [pre-populated world](#world-population).
 Generic and Field scaling belong to the archetypes the [iteration benchmarks](iteration.md) and
-their [reference twins](reference.md) build, and appear nowhere else. `Shield` is the data-carrying
-optional of `tagArch`, which [`frame`](iteration.md#frame), its twin
+their [reference twins](reference.md) build, and appear nowhere else. The fillers belong to the
+archetypes of the [query benchmarks](query.md), and no benchmark reads them. `Shield` is the
+data-carrying optional of `tagArch`, which [`frame`](iteration.md#frame), its twin
 [`inlined_frame`](reference.md#inlined_frame), the [in-loop benchmarks](in-loop.md), and the
 allocation gate run over.
 
@@ -59,6 +64,7 @@ allocation gate run over.
 | Background    | `Aggro`                 | (0-field, optional)                      |
 | Generic       | `A`, `B`, `C`, `D`, `E` | `{v}` each                               |
 | Field scaling | `F1`, `F2`, `F5`, `F10` | 1/2/5/10 fields (`{a}` through `{a..j}`) |
+| Query filler  | `Filler0` to `Filler19` | `{v}` each                               |
 | Optional data | `Shield`                | `{hp}` (optional)                        |
 
 The `F*` components back the `soa_*` benchmarks, named for the structure-of-arrays layout ecstatic

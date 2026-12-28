@@ -6,6 +6,7 @@ import type {
   NodeID,
   Op,
   Position,
+  QueryTarget,
   Reason,
   Site,
 } from "../../../src/plugin/optimizer/facts.js";
@@ -16,9 +17,15 @@ export function eachOver(shape: ArchShape, cb: Callback): Site {
   return { ...statement("each", cb), shapes: [shape] };
 }
 
+/** A `query` site over `target` running `cb`, yet to be {@link placed}. */
+export function queryOver(target: QueryTarget, cb: Callback): Site {
+  return { ...statement("query", cb), target };
+}
+
 /** The hoisted inlining over `shape` of the each call `call` at `offset`, every list empty. */
 export function inliningOver(shape: ArchShape, call: NodeID, offset: number): EachInlining {
   return {
+    op: "each",
     call,
     pos: at(offset),
     shape,
@@ -52,6 +59,7 @@ export function callback(overrides: Partial<Callback> = {}): Callback {
     async: false,
     generator: false,
     ndebugBound: false,
+    taggedTemplate: false,
     ...overrides,
   };
 }

@@ -1,0 +1,84 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site;
+// rewrite-applies: mode-realloc-safe
+// rewrite-applies: query-target-hoisted
+// rewrite-applies: component-guard
+// rewrite-applies: storage-presence
+import {
+  archetype,
+  component,
+  createWorld,
+  get,
+  query,
+  register,
+  spawn,
+  spawnMany,
+} from "ecstatic";
+
+const Spot = component("KelpSpot", { x: 0 });
+const Leaf = component("KelpLeaf", { size: 0 });
+
+/**
+ * Runs a pass over a literal of module-level components in a body with a hazard point, which compiles
+ * realloc-safe. Leaf is required in one storage and optional in another, and the pass spawns past the
+ * capacity of both, which replaces their columns and the flags of the matcher; the rows it adds are
+ * not visited, and every write lands in the columns growth put in place.
+ *
+ * @returns What the pass visited, the Leaf size of each row it visited, and the row counts.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const always = register(world, archetype([Spot, Leaf]));
+  const sometimes = register(world, archetype([Spot], [Leaf]));
+  const ids = [
+    spawn(always, { KelpSpot: { x: 1 }, KelpLeaf: { size: 1 } }),
+    spawn(always, { KelpSpot: { x: 2 }, KelpLeaf: { size: 2 } }),
+    spawn(sometimes, { KelpSpot: { x: 3 }, KelpLeaf: { size: 3 } }),
+    spawn(sometimes, { KelpSpot: { x: 5 }, KelpLeaf: { size: 5 } }),
+  ];
+  spawn(sometimes, { KelpSpot: { x: 6 } });
+  const grown: number[] = [];
+
+  {
+      const resolved = ecstatic_internal.resolveQueryTarget(world, site ??= [Spot, Leaf]), storages = resolved.storages, matchers = resolved.matchers, debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+      for (let s = 0; s < storages.length; s++) {
+          const storage = storages[s], matcher = matchers[s];
+          debug && (ecstatic_internal.assertComponentShape(storage, "KelpSpot", "c8:KelpSpot{1:x=n}"), ecstatic_internal.assertComponentShape(storage, "KelpLeaf", "c8:KelpLeaf{4:size=n}"));
+          const n_1 = storage.n;
+          if (n_1 > 0) {
+              const KelpSpotComponent = storage.componentByName.get("KelpSpot"), KelpLeafComponent = storage.componentByName.get("KelpLeaf");
+              const KelpSpotBit = storage.optionalBitLookup.get(KelpSpotComponent) ?? 0, KelpLeafBit = storage.optionalBitLookup.get(KelpLeafComponent) ?? 0;
+              const KelpSpotRecord = storage.KelpSpot, KelpLeafRecord = storage.KelpLeaf;
+              let present, value, present_1, value_1;
+              if (matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0) {
+                  for (let i = n_1 - 1; i >= 0; i--) {
+                      grown.push(((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i]);
+                      if (((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i] === 2)
+                          spawnMany(always, 40, { KelpSpot: { x: 7 } });
+                      if (((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i] === 5)
+                          spawnMany(sometimes, 40, { KelpSpot: { x: 8 } });
+                      (present_1 = (KelpLeafBit === 0 || ((storage.mask[i] & KelpLeafBit) !== 0)), value_1 = (present_1 ? KelpLeafRecord.size : void 0)[i], value_1 = value_1 + (10), (present_1 ? KelpLeafRecord.size : void 0)[i] = value_1);
+                  }
+              }
+              else {
+                  for (let i = n_1 - 1; i >= 0; i--) {
+                      if (matcher.matched[i] !== 0) {
+                          grown.push(((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i]);
+                          if (((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i] === 2)
+                              spawnMany(always, 40, { KelpSpot: { x: 7 } });
+                          if (((KelpSpotBit === 0 || ((storage.mask[i] & KelpSpotBit) !== 0)) ? KelpSpotRecord.x : void 0)[i] === 5)
+                              spawnMany(sometimes, 40, { KelpSpot: { x: 8 } });
+                          (present = (KelpLeafBit === 0 || ((storage.mask[i] & KelpLeafBit) !== 0)), value = (present ? KelpLeafRecord.size : void 0)[i], value = value + (10), (present ? KelpLeafRecord.size : void 0)[i] = value);
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return {
+    grown,
+    sizes: ids.map((id) => get(world, id, Leaf.size)),
+    rows: [always.n, sometimes.n],
+  };
+}

@@ -325,7 +325,7 @@ describe("ecstatic() for Vite", () => {
       await expect(transforming).rejects.toThrow(
         `${viteId(HANDED_FILE)}:${line}:${column}: ecstatic: The each() call cannot be optimized (the callback is async)`,
       );
-      await expect(transforming).rejects.toThrow("archetype shape is not known statically");
+      await expect(transforming).rejects.toThrow("component list are not known statically");
     });
 
     it("fails the transform of a module with an INTERNAL bail", async () => {

@@ -11,7 +11,12 @@ import { createEmitFile, type EmitFile } from "../../../../src/plugin/optimizer/
 import type { NodeID, Site, ViewUse } from "../../../../src/plugin/optimizer/facts.js";
 import type { FoldedFilter } from "../../../../src/plugin/optimizer/fold.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
-import { type EachInlining, type Mode, plan } from "../../../../src/plugin/optimizer/plan.js";
+import {
+  type EachInlining,
+  type Inlining,
+  type Mode,
+  plan,
+} from "../../../../src/plugin/optimizer/plan.js";
 import type { Session } from "../../../../src/plugin/optimizer/session.js";
 import { packageBin } from "../../../package-bin.js";
 import {
@@ -167,16 +172,26 @@ function caseStem(rel: string): string {
 }
 
 /**
- * The `index`th inlining of `planned`.
+ * The inlined each calls of `planned`.
  *
  * @param planned - The planned case.
- * @param index - Position in the plan's rewrites.
+ * @returns The each calls the plan turns into loops, in plan order.
+ */
+export function eachRewrites(planned: PlannedCase): EachInlining[] {
+  return planned.rewrites.filter((inlining) => inlining.op === "each");
+}
+
+/**
+ * The `index`th inlined each call of `planned`.
+ *
+ * @param planned - The planned case.
+ * @param index - Position among the inlined each calls.
  * @returns The inlining at that position.
- * @throws Error when the plan has fewer rewrites.
+ * @throws Error when the plan has fewer inlined each calls.
  */
 export function rewriteAt(planned: PlannedCase, index: number): EachInlining {
-  const inlining = planned.rewrites[index];
-  if (inlining === undefined) throw new Error(`${planned.rel} plans no inlining ${index}`);
+  const inlining = eachRewrites(planned)[index];
+  if (inlining === undefined) throw new Error(`${planned.rel} plans no each inlining ${index}`);
   return inlining;
 }
 
@@ -208,7 +223,7 @@ export const early = total();
  * @param entry - The entry module's text.
  * @returns The entry module's path relative to `app/`.
  */
-export function writeCycle(root: string, dir: string, entry: string): string {
+function writeCycle(root: string, dir: string, entry: string): string {
   mkdirSync(projectPath(root, dir), { recursive: true });
   writeFileSync(projectPath(root, `${dir}/entry.ts`), entry);
   writeFileSync(projectPath(root, `${dir}/partner.ts`), CYCLE_PARTNER_SOURCE);
@@ -221,8 +236,8 @@ export interface PlannedCase {
   readonly rel: string;
   readonly source: SourceFile;
   readonly table: NodeTable;
-  /** The plan's inlined sites, in plan order. */
-  readonly rewrites: readonly EachInlining[];
+  /** The plan's inlined calls, in plan order. */
+  readonly rewrites: readonly Inlining[];
   /** The view uses of each inlined call's callback. */
   readonly uses: ReadonlyMap<NodeID, readonly ViewUse[]>;
 }
@@ -240,9 +255,9 @@ export interface EmitOptions {
   /** The runtime root whose `DEBUG` the preamble copies; the project's own by default. */
   readonly root?: string;
   /** Emits each inlining into the file in place of a plain `inline` call. */
-  readonly inline?: (file: EmitFile, inlining: EachInlining, uses: readonly ViewUse[]) => void;
+  readonly inline?: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => void;
   /** Passed to {@link createEmitFile}. */
-  readonly beforeCommit?: (inlining: EachInlining) => void;
+  readonly beforeCommit?: (inlining: Inlining) => void;
 }
 
 /** Maps the call of every site in `sites`, at any depth, to the view uses of its callback. */
@@ -299,7 +314,7 @@ export class EmitProject {
     const { sites, table } = await analyze(view.checker, source, new PackageRoots());
     const { bails, rewrites } = plan(sites);
     if (rewrites.length === 0) {
-      throw new Error(`${rel}: the plan rewrites no site; bails ${JSON.stringify(bails)}`);
+      throw new Error(`${rel}: the plan rewrites no call; bails ${JSON.stringify(bails)}`);
     }
     return { rel, source, table, rewrites, uses: viewUses(sites) };
   }
@@ -383,6 +398,29 @@ export class EmitProject {
   ): Promise<{ checked: unknown; stripped: unknown }> {
     const [checked, stripped] = await Promise.all([this.run(modules), this.run(modules, true)]);
     return { checked, stripped };
+  }
+
+  /**
+   * Plans and emits the cycle whose entry module is `entry`, writes it and its emitted rewrite as the
+   * project directories `${dir}-runtime` and `${dir}-rewritten`, and runs both with the checks on and
+   * stripped.
+   *
+   * @param dir - The prefix of the two directories' names.
+   * @param entry - The entry module's text.
+   * @returns The planned case, the emitted text, and each setting's result keyed by `runtime` and
+   *   `rewritten`.
+   */
+  async runCycle(
+    dir: string,
+    entry: string,
+  ): Promise<{ planned: PlannedCase; text: string; checked: unknown; stripped: unknown }> {
+    const planned = await this.planned(entry);
+    const { text } = await this.emit(planned);
+    const modules = {
+      runtime: writeCycle(this.root, `${dir}-runtime`, entry),
+      rewritten: writeCycle(this.root, `${dir}-rewritten`, text),
+    };
+    return { planned, text, ...(await this.runSettings(modules)) };
   }
 
   /**

@@ -14,7 +14,7 @@ import { createIdentifier, createPrefixUnaryExpression } from "typescript/ast/fa
 import { isCallExpression, isExpression } from "typescript/ast/is";
 import { visitNode } from "typescript/ast/visitor";
 
-import type { Field, NamedComponent, NodeID, RowCall } from "../facts.js";
+import type { ArchShape, Field, NamedComponent, NodeID, RowCall } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { PlannedRowCall } from "../plan.js";
 import {
@@ -44,13 +44,16 @@ import {
   type Visit,
 } from "./expressions.js";
 import type { Lowering } from "./lowering.js";
+import { presenceBits } from "./presence.js";
 
 /** What the rewrites of one loop's row calls are built from. */
 export interface RowCallParts {
   readonly table: NodeTable;
-  /** The calls the plan rewrites; undefined when there is none. */
-  readonly planned: readonly PlannedRowCall[] | undefined;
+  /** The calls the plan rewrites. */
+  readonly planned: readonly PlannedRowCall[];
   readonly lowering: Lowering;
+  /** The shape of the iterated storage. */
+  readonly shape: ArchShape;
   /** The name of the file's namespace import of the internal entry. */
   readonly namespace: string;
 }
@@ -138,7 +141,7 @@ export class RowCalls {
     this.#parts = parts;
     this.#lowering = parts.lowering;
     this.#planned = new Map(
-      parts.planned?.map((planned) => [
+      parts.planned.map((planned) => [
         tableNode(parts.table, planned.call.node, "row call", isCallExpression),
         planned,
       ]),
@@ -244,7 +247,10 @@ export class RowCalls {
     const lowering = this.#lowering;
     const components = site.components.map((component) => operands.component(component));
     const held = components.map(({ local }) => createIdentifier(local));
-    const bits = lowering.presenceBits(components.map(({ name }) => name));
+    const bits = presenceBits(
+      this.#parts.shape,
+      components.map(({ name }) => name),
+    );
     if (site.argument === "component") {
       lowering.note("row-has");
       return { components, args: held, row: decode(maskBits(lowering.rowMask(), bits)) };
@@ -392,8 +398,8 @@ export class RowCalls {
   #whenEnabled({ name }: HeldComponent, access: Expression): Expression {
     const lowering = this.#lowering;
     if (!lowering.isOptional(name)) return access;
-    const { namespace } = this.#parts;
-    const bit = maskBits(lowering.rowMask(), lowering.presenceBits([name]));
+    const { namespace, shape } = this.#parts;
+    const bit = maskBits(lowering.rowMask(), presenceBits(shape, [name]));
     const disabled = debugGated(lowering.debugHolds(), isZero(bit));
     return conditional(
       disabled,

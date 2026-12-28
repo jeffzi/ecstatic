@@ -33,8 +33,10 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
   SHAPE_UNRESOLVED: {
     code: 99_910,
     category: "strict",
-    text: "the storage's archetype shape is not known statically",
-    hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
+    text: "the components of the storage or component list are not known statically",
+    hint:
+      "Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component list in the " +
+      "call, as a literal of module-level components such as `[A, B]`.",
   },
   STORAGES_DYNAMIC: {
     code: 99_912,
@@ -93,6 +95,12 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
     category: "warning",
     text: "`NDEBUG` is declared in scope at the call",
     hint: "Rename the declaration; the optimized loop's debug check reads the global `NDEBUG`.",
+  },
+  CALLBACK_TAGGED_TEMPLATE: {
+    code: 99_922,
+    category: "strict",
+    text: "the callback holds a tagged template, which the optimized loop would duplicate",
+    hint: "Move the tagged template into a function declared outside the callback.",
   },
   ARG_COUNT: {
     category: "silent",

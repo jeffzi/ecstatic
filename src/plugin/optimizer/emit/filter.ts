@@ -30,10 +30,9 @@ import type { Rule } from "./catalog.js";
 import {
   assignTo,
   binary,
-  commaList,
   constStatement,
+  debugChecks,
   debugGate,
-  debugGated,
   declaration,
   elementAt,
   keyword,
@@ -49,65 +48,46 @@ import type { NameGenerator } from "./names.js";
 /** The base name of each local a pass adds to hold its call-site slot and matcher. */
 export const MATCHER_LOCALS = { site: "site", matcher: "matcher", matched: "matched" } as const;
 
-/** The base name of each local a filtered loop adds. */
-export const FILTER_LOCALS = {
-  element: "element",
-  ...MATCHER_LOCALS,
-} as const;
-
 /**
  * The keys of the call-site slot a filtered loop caches its resolution in: the storage it resolved
  * against, the filter value it resolved (a non-literal filter only), and the matcher it got.
  */
 export const SLOT = { storage: "s", filter: "f", matcher: "m" } as const;
 
+/** What decides which rows of a storage a loop visits. */
+export interface RowSelection {
+  /**
+   * The row loops of one storage. A {@link RowFilter} takes its matcher first, through
+   * {@link RowFilter.matcher}.
+   *
+   * @param row - The name of the row index.
+   * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
+   *   every row.
+   * @returns The pass's hoisted statements and its loop, or the branch between the unfiltered and
+   *   filtered loops for a matcher resolved at runtime.
+   * @throws Error when a filter resolved at runtime has its matcher read before it is resolved.
+   */
+  loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[];
+}
+
 /** What a loop reads from its filter's pass, whether the filter is folded or resolved at runtime. */
-export interface RowFilter {
+export interface RowFilter extends RowSelection {
   /** Whether the pass leaves no row the loop could visit, so the loop runs no row loop at all. */
   readonly skips: boolean;
   /** The file-level slot the pass caches its resolution in, once its matcher has been read. */
   readonly site: string | undefined;
-  /** The base names of the locals the pass adds to a loop. */
-  readonly locals: readonly string[];
   /** The statements evaluating the filter into the temps the loop reads it from. */
   temps(): Statement[];
   /** The `DEBUG` check of the filter's elements against the storage; none for a pass without one. */
   guard(storage: string): Statement[];
   /**
    * Resolves the filter against the storage into the pass's matcher, which the pass caches in its
-   * call site's slot. Call it before {@link RowFilter.hoists} and {@link RowFilter.rowTest}, which
-   * read the matcher it takes.
+   * call site's slot. Call it before {@link RowSelection.loops}, which reads the matcher it takes.
    *
    * @param storage - The name of the loop's storage local.
    * @returns The statements resolving the filter into the matcher.
    */
   matcher(storage: string): Statement[];
-  /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call. Call
-   * it after {@link RowFilter.matcher} and before {@link RowFilter.rowTest}, which reads the local.
-   *
-   * @returns The statement, or none in realloc-safe mode.
-   */
-  hoists(): Statement[];
-  /**
-   * The test a row must pass to be visited. Call it after {@link RowFilter.matcher} and
-   * {@link RowFilter.hoists}.
-   *
-   * @param row - The name of the row index.
-   * @returns The test, or `undefined` when the loop visits every row.
-   */
-  rowTest(row: string): Expression | undefined;
-  /**
-   * The row loops of the call. Call it after {@link RowFilter.matcher}.
-   *
-   * @param row - The name of the row index.
-   * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
-   *   every row.
-   * @returns The pass's hoisted statements and its loop, or the branch between the unfiltered and
-   *   filtered loops for a filter resolved at runtime.
-   * @throws Error when a filter resolved at runtime has its matcher read before it is resolved.
-   */
-  loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[];
   /**
    * The row count read and the loops, gated on the filter's resolution. Call it after
    * {@link RowFilter.matcher}.
@@ -118,6 +98,17 @@ export interface RowFilter {
    */
   gated(counted: Statement[]): Statement[];
 }
+
+/** The pass of a loop without a filter, which adds nothing and visits every row. */
+export const NO_FILTER: RowFilter = {
+  skips: false,
+  site: undefined,
+  temps: () => [],
+  guard: () => [],
+  matcher: () => [],
+  loops: (_row, rowLoop) => [rowLoop(undefined)],
+  gated: (counted) => counted,
+};
 
 /**
  * The statement that fills a call-site slot on its first run.
@@ -143,14 +134,10 @@ interface TakenSlot {
   readonly slot: (key: string) => Expression;
 }
 
-/**
- * The names a pass gives its call-site slot, its matcher local, and the local its matcher's row
- * flags are hoisted into, once the pass has taken them.
- */
+/** The names a pass gives its call-site slot and its matcher local, once the pass has taken them. */
 export class MatcherSlot {
   #site: string | undefined;
   #matcher: string | undefined;
-  #matched: string | undefined;
 
   /** The name of the slot's file-level variable, once {@link MatcherSlot.take} has run. */
   get site(): string | undefined {
@@ -162,11 +149,6 @@ export class MatcherSlot {
     return this.#matcher;
   }
 
-  /** The name of the local the row flags are hoisted into, once {@link MatcherSlot.hoists} ran. */
-  get matched(): string | undefined {
-    return this.#matched;
-  }
-
   /**
    * Chooses the names of the slot and of the matcher local, in that order.
    *
@@ -174,26 +156,11 @@ export class MatcherSlot {
    * @returns The two names and a reader of the slot's members.
    */
   take(names: NameGenerator): TakenSlot {
-    const site = names.unique(MATCHER_LOCALS.site);
-    const matcher = names.unique(MATCHER_LOCALS.matcher);
+    const site = names.local(MATCHER_LOCALS.site);
+    const matcher = names.local(MATCHER_LOCALS.matcher);
     this.#site = site;
     this.#matcher = matcher;
     return { site, matcher, slot: (key) => member(createIdentifier(site), key) };
-  }
-
-  /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call.
-   *
-   * @param mode - The loop's mode.
-   * @param names - The generator the local's name is drawn from.
-   * @returns The statement, or none in realloc-safe mode or before {@link MatcherSlot.take} has run.
-   */
-  hoists(mode: Mode, names: NameGenerator): Statement[] {
-    const matcher = this.#matcher;
-    if (matcher === undefined || mode !== "hoisted") return [];
-    const matched = names.unique(MATCHER_LOCALS.matched);
-    this.#matched = matched;
-    return [constStatement([declaration(matched, matcherFlags(matcher))])];
   }
 }
 
@@ -219,7 +186,6 @@ interface ElementTemp {
 
 /** The statements and reads a literal filter adds to one inlined loop. */
 export class FilterPass implements RowFilter {
-  readonly locals: readonly string[] = Object.values(FILTER_LOCALS);
   readonly #parts: FilterParts;
   /** The elements in source order, which is the order the runtime call evaluates them in. */
   readonly #elements: readonly ElementTemp[];
@@ -238,7 +204,7 @@ export class FilterPass implements RowFilter {
     }));
     this.#elements = located
       .toSorted((a, b) => a.value.pos - b.value.pos)
-      .map(({ value, present }) => ({ value, present, temp: names.unique(FILTER_LOCALS.element) }));
+      .map(({ value, present }) => ({ value, present, temp: names.local("element") }));
     parts.applied.add(`filter-${filter.fold.kind}`);
     if (this.#elements.length > 0) parts.applied.add("filter-element-guard");
   }
@@ -285,9 +251,7 @@ export class FilterPass implements RowFilter {
         keyword(present ? SyntaxKind.TrueKeyword : SyntaxKind.FalseKeyword),
       ]),
     );
-    const last = checks.pop();
-    if (last === undefined) return [];
-    return [createExpressionStatement(debugGated(debugGate(debug), commaList(...checks, last)))];
+    return debugChecks(debugGate(debug), checks);
   }
 
   /**
@@ -326,38 +290,18 @@ export class FilterPass implements RowFilter {
   }
 
   /**
-   * In hoisted mode, the statement reading the matcher's row flags into a local once per call: a
-   * hoisted body never grows the storage, and `enable` and `disable` write into that same array.
-   *
-   * @returns The statement, or none in realloc-safe mode or without a matcher.
-   */
-  hoists(): Statement[] {
-    return this.#slot.hoists(this.#parts.mode, this.#parts.names);
-  }
-
-  /**
-   * The test a row must pass to be visited, which reads the row's flag when the loop reaches it:
-   * in realloc-safe mode through the matcher, whose `matched` growth replaces.
-   *
-   * @param row - The name of the row index.
-   * @returns `matched[i] !== 0`, or `undefined` when the loop visits every row.
-   */
-  rowTest(row: string): Expression | undefined {
-    const matcher = this.#slot.matcher;
-    if (matcher === undefined) return undefined;
-    return rowFlagTest(matcher, this.#slot.matched, row);
-  }
-
-  /**
-   * The row loop under the matcher's row test, after the hoisted statement it reads.
+   * The row loop under the matcher's row test, as {@link flaggedRows} builds it.
    *
    * @param row - The name of the row index.
    * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
    *   every row.
-   * @returns The hoisted statement, if any, and the row loop.
+   * @returns The hoisted statement, if any, and the row loop, which visits every row without a
+   *   matcher.
    */
   loops(row: string, rowLoop: (rowTest: Expression | undefined) => Statement): Statement[] {
-    return [...this.hoists(), rowLoop(this.rowTest(row))];
+    const { matcher } = this.#slot;
+    if (matcher === undefined) return [rowLoop(undefined)];
+    return flaggedRows({ ...this.#parts, matcher, row }, rowLoop);
   }
 
   /**
@@ -387,30 +331,39 @@ export class FilterPass implements RowFilter {
   }
 }
 
-/**
- * The test a row must pass to be visited under a matcher, reading the row's flag when the loop
- * reaches it.
- *
- * @param matcher - The name of the matcher local.
- * @param matched - The name of the local the matcher's flags are hoisted into, or `undefined` to read
- *   them through the matcher, whose `matched` growth replaces.
- * @param row - The name of the row index.
- * @returns `matched[i] !== 0`.
- */
-export function rowFlagTest(matcher: string, matched: string | undefined, row: string): Expression {
-  const flags = matched === undefined ? matcherFlags(matcher) : createIdentifier(matched);
-  const flag = elementAt(flags, createIdentifier(row));
-  return binary(flag, SyntaxKind.ExclamationEqualsEqualsToken, numeric("0"));
+/** What {@link flaggedRows} reads a row's flag through. */
+export interface FlaggedRows {
+  /** The name of the matcher local. */
+  readonly matcher: string;
+  /** The name of the row index. */
+  readonly row: string;
+  readonly mode: Mode;
+  readonly names: NameGenerator;
 }
 
 /**
- * A matcher's row flags.
+ * The row loop over the rows a matcher flags, reading a row's flag when the loop reaches it. In
+ * hoisted mode the flags are read into a local once per storage: a hoisted body never grows the
+ * storage, and `enable` and `disable` write into that same array. In realloc-safe mode they are read
+ * through the matcher, whose `matched` growth replaces.
  *
- * @param matcher - The name of the matcher local.
- * @returns `matcher.matched`.
+ * @param rows - The matcher and row index, the loop's mode, and the generator of its names.
+ * @param rowLoop - Builds a row loop from the test a row must pass.
+ * @returns The statement hoisting the flags, in hoisted mode, and the loop testing
+ *   `matched[i] !== 0`.
  */
-function matcherFlags(matcher: string): Expression {
-  return member(createIdentifier(matcher), "matched");
+export function flaggedRows(
+  { matcher, row, mode, names }: FlaggedRows,
+  rowLoop: (rowTest: Expression) => Statement,
+): Statement[] {
+  const matched = member(createIdentifier(matcher), "matched");
+  const loop = (flags: Expression): Statement => {
+    const flag = elementAt(flags, createIdentifier(row));
+    return rowLoop(binary(flag, SyntaxKind.ExclamationEqualsEqualsToken, numeric("0")));
+  };
+  if (mode !== "hoisted") return [loop(matched)];
+  const local = names.local(MATCHER_LOCALS.matched);
+  return [constStatement([declaration(local, matched)]), loop(createIdentifier(local))];
 }
 
 /**

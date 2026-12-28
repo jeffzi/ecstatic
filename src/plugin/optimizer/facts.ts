@@ -148,7 +148,10 @@ export interface Site {
   readonly reasons: readonly Reason[];
   /** The ecstatic sites inside this call's callback, in source order. */
   readonly nested: readonly Site[];
-  /** One shape for a single storage, one per element for an array literal of storages. */
+  /**
+   * One shape for a single storage, one per element for an array literal of storages. Empty for a
+   * `query`, whose storages are known only at run time: its components are in `target`.
+   */
   readonly shapes: readonly ArchShape[];
   /**
    * The files whose edit can change how the site is rewritten, sorted and without duplicates: those
@@ -167,6 +170,11 @@ export interface Site {
   readonly context: StmtContext;
   /** The filter argument of an `each` call that passes one; undefined on every other site. */
   readonly filter?: Filter | undefined;
+  /**
+   * The target argument of a `query` call; undefined on every other site, and on a `query` that keeps
+   * its runtime form for its callee or its argument count.
+   */
+  readonly target?: QueryTarget | undefined;
   /** Set for an `each` call whose storages argument is an array literal, whatever its length. */
   readonly arrayLiteral: boolean;
 }
@@ -214,6 +222,30 @@ export interface NonLiteralFilter {
 
 /** The filter argument of an `each` call. */
 export type Filter = LiteralFilter | NonLiteralFilter;
+
+/** An axis whose components a `query` callback can read from its view. */
+export type QueryAxis = Exclude<FilterAxis, "none">;
+
+/** A component a `query` target names, with the axis naming it. */
+export interface QueryComponent extends Component {
+  /** `all` when both axes name the component. */
+  readonly axis: QueryAxis;
+}
+
+/** The target argument of a `query` call. */
+export interface QueryTarget {
+  /**
+   * Whether the target is a literal whose value is the same on every call: an array literal, or an
+   * object literal of axes each written as `key: [ … ]`, whose every element, those of `none`
+   * included, reads a module-level `const` or class, by name or as a member of a namespace import.
+   */
+  readonly hoistable: boolean;
+  /**
+   * The components of the `all` axis, then those only the `any` axis names, each once and in axis
+   * order; undefined when the target's type does not pin them. A component of `none` is not listed.
+   */
+  readonly components: readonly QueryComponent[] | undefined;
+}
 
 /**
  * Adds a declaration file to a site, keeping its list sorted and free of duplicates.
@@ -293,6 +325,12 @@ export interface Callback {
    * inlined loop's shape guard reads `NDEBUG` at the call, so such a declaration would capture it.
    */
   readonly ndebugBound: boolean;
+  /**
+   * Whether the callback holds a tagged template, in its body or a parameter default, nested
+   * functions and classes included. Each place a tagged template is written passes its tag one
+   * strings object, so a loop that writes the body twice would pass two.
+   */
+  readonly taggedTemplate: boolean;
 }
 
 /**
@@ -632,7 +670,7 @@ export function compareCodeUnits(a: string, b: string): number {
  * @returns `c` (or `r` for a relation), the length-prefixed name, then `{…}` holding each field as
  *   `<length>:<name>=<kind>`, the fields sorted by name.
  */
-function componentKey(component: Component): string {
+export function componentKey(component: Component): string {
   const fields = component.fields
     .toSorted((x, y) => compareCodeUnits(x.name, y.name))
     .map((field) => `${field.name.length}:${field.name}=${FIELD_KIND_CODES[field.kind]}`);
@@ -680,6 +718,7 @@ export const REASONS = [
   "UNSUPPORTED_ASSIGNMENT",
   "INTERNAL",
   "NDEBUG_BOUND",
+  "CALLBACK_TAGGED_TEMPLATE",
   "ARG_COUNT",
   "NOT_STATEMENT",
   "OP_NOT_REWRITTEN",

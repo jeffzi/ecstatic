@@ -28,7 +28,6 @@ import {
   type RuntimeFilterForm,
 } from "../../../src/plugin/optimizer/plan.js";
 import {
-  at,
   bailAt,
   callback,
   eachOver,
@@ -402,6 +401,14 @@ describe("plan", () => {
         spawnTargets: spawns,
       },
       {
+        name: "unfiltered body holding a tagged template, which is emitted once",
+        site: statement("each", viewCallback({ taggedTemplate: true })),
+        mode: "hoisted",
+        continues: [],
+        varToLet: [],
+        spawnTargets: [],
+      },
+      {
         name: "body spawning into another shape beside a hazard point, which drops its targets",
         site: statement("each", viewCallback({ spawnTargets: spawns, hazards: [7] })),
         mode: "realloc-safe",
@@ -418,9 +425,7 @@ describe("plan", () => {
 
         expect(result).toStrictEqual({
           bails: [],
-          rewrites: [
-            { call: 3, pos: at(40), shape: MOVER_SHAPE, mode, continues, varToLet, spawnTargets },
-          ],
+          rewrites: [{ ...inlinedAt(3, 40), mode, continues, varToLet, spawnTargets }],
         });
       },
     );
@@ -447,6 +452,11 @@ describe("plan", () => {
         name: "a body with a hazard point is inlined realloc-safe",
         site: shieldedEach(viewCallback({ hazards: [7] })),
         want: { bails: [], rewrites: [inlined("realloc-safe")] },
+      },
+      {
+        name: "a body holding a tagged template is inlined, as it is emitted once",
+        site: shieldedEach(viewCallback({ taggedTemplate: true })),
+        want: { bails: [], rewrites: [inlined("hoisted")] },
       },
       {
         name: "a recorded reason bails with it",
@@ -531,6 +541,32 @@ describe("plan", () => {
 
       expect(result).toStrictEqual(want);
     });
+
+    it.each<{ name: string; site: Site; want: PlanResult }>([
+      {
+        name: "with its own reason when nothing else keeps it",
+        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true })),
+        want: { bails: [bailAt(3, 40, "CALLBACK_TAGGED_TEMPLATE")], rewrites: [] },
+      },
+      {
+        name: "with NDEBUG_BOUND when NDEBUG is declared in scope",
+        site: runtimeEachAt("object", viewCallback({ taggedTemplate: true, ndebugBound: true })),
+        want: { bails: [bailAt(3, 40, "NDEBUG_BOUND")], rewrites: [] },
+      },
+      {
+        name: "silently when it holds an inlined each",
+        site: runtimeEachAt(
+          "object",
+          viewCallback({ taggedTemplate: true }),
+          eachAt(4, 60, viewCallback()),
+        ),
+        want: { bails: [bailAt(3, 40, "OP_NOT_REWRITTEN")], rewrites: [inlinedAt(4, 60)] },
+      },
+    ])("keeps the runtime call of a callback holding a tagged template $name", ({ site, want }) => {
+      const result = plan([site]);
+
+      expect(result).toStrictEqual(want);
+    });
   });
 
   describe("when NDEBUG is declared in scope at an eligible each call", () => {
@@ -585,11 +621,6 @@ describe("plan", () => {
         name: "each with an unsupported non-literal filter",
         site: filteredBy(eachAt(2, 20, bound), UNSUPPORTED_FILTER),
         want: bailAt(2, 20, "OP_NOT_REWRITTEN"),
-      },
-      {
-        name: "query",
-        site: placed(statement("query", bound), 2, 20),
-        want: bailAt(2, 20, "OP_NOT_REWRITTEN", "query"),
       },
     ])("reports the reason it would report without the declaration: $name", ({ site, want }) => {
       const result = plan([site]);
@@ -675,11 +706,6 @@ describe("plan", () => {
           shapes: [MOVER_SHAPE, STATUE_SHAPE],
         },
         want: notRewritten,
-      },
-      {
-        name: "query with an escaping view reference",
-        site: placed(statement("query", cb), 2, 20),
-        want: bailAt(2, 20, "OP_NOT_REWRITTEN", "query"),
       },
     ])("bails silently unless a filtered each escapes: $name", ({ site, want }) => {
       const result = plan([site]);

@@ -14,6 +14,12 @@ import type { Storage } from "./world.js";
  */
 const shapeKeys = new WeakMap<object, string>();
 
+/**
+ * Shape key of each component descriptor already checked. A descriptor never changes shape after
+ * creation, so its key is computed once and a warm call builds no string.
+ */
+const componentShapeKeys = new WeakMap<ComponentDescriptor, string>();
+
 /** Error-message tail shared by the guards that receive a value with no archetype. */
 const NO_ARCHETYPE_DETAIL = ", got a value with no archetype";
 
@@ -162,6 +168,32 @@ export function assertFilterMember(
   }
   if (arch.componentLookup.has(component) !== expectPresent) {
     throw filterGuardError(component, expectPresent, " in the storage's archetype");
+  }
+}
+
+/**
+ * Check that a storage's component has the shape an optimized call site was compiled against.
+ *
+ * Always checks: it has no `NDEBUG` gate, and must not gain one; the caller decides whether to
+ * invoke it.
+ *
+ * A storage that holds no component of that name passes: an absent component is not an error.
+ *
+ * @param storage - Storage whose required and optional components are consulted.
+ * @param name - Component name to look up.
+ * @param key - Shape key the optimizer computed for the component.
+ * @throws Error naming the expected and the actual component shape when they differ.
+ */
+export function assertComponentShape(storage: Storage, name: string, key: string): void {
+  const comp = storage.componentByName.get(name);
+  if (comp === undefined) return;
+  let actual = componentShapeKeys.get(comp);
+  if (actual === undefined) {
+    actual = componentShapeKey(comp);
+    componentShapeKeys.set(comp, actual);
+  }
+  if (actual !== key) {
+    throw new Error(`ecstatic: component guard expected ${key}, got ${actual}`);
   }
 }
 

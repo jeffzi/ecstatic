@@ -8,6 +8,7 @@ import {
   iterates,
   matchesArgCount,
   type NodeID,
+  type QueryTarget,
   type Reason,
   type Site,
 } from "../facts.js";
@@ -17,6 +18,7 @@ import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
 import { calleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
+import { readQueryTarget } from "./query-target.js";
 import { statementContext } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
 import { resolveShapes, type ShapeResolution } from "./shape.js";
@@ -81,7 +83,9 @@ interface Draft extends RecognizedCall {
   readonly nested: Draft[];
 }
 
-/** A site whose queries have all answered, its filter's and callback's nodes not yet registered. */
+/**
+ * A site whose queries have all answered, the nodes of its filter and callback not yet registered.
+ */
 interface PreparedSite {
   readonly site: Site;
   readonly registerFilter: (() => Filter) | undefined;
@@ -155,10 +159,11 @@ async function prepareTree(scope: CallbackScope, draft: Draft): Promise<Prepared
 const FILTERED_EACH_ARG_COUNT = 3;
 
 /**
- * Gathers the facts of one site: its argument count, whether an `each` keeps its runtime form for
- * its callee, how an `each` passes its storages and filter and what they resolve to, and the queries
- * its inline callback needs. Its declaration files leave out the file holding the call, and take in
- * those its callee, and that of every ecstatic call inside the callback, is read through.
+ * Gathers the facts of one site: its argument count, whether an iteration call keeps its runtime form
+ * for its callee, how an `each` passes its storages and filter and what they resolve to, how a `query`
+ * passes its target and which components the target names, and the queries its inline callback needs.
+ * Its declaration files leave out the file holding the call, and take in those its callee, and that
+ * of every ecstatic call inside the callback, is read through.
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
@@ -175,30 +180,30 @@ async function prepareSite(
   const pos = nodePosition(scope.file, call);
   const args = call.arguments;
   const mismatch = iterates(op) && !matchesArgCount(op, args.length);
-  const wellFormedEach = op === "each" && !mismatch;
-  const kept = wellFormedEach && !(await hasDroppableCallee(scope.checker, call));
-  // A call that keeps its runtime form never needs its shapes.
-  const storages = wellFormedEach && !kept ? args[0] : undefined;
-  const filterArg = args.length === FILTERED_EACH_ARG_COUNT ? args[1] : undefined;
-  const each = storages === undefined ? NO_EACH : await readEach(scope, storages, filterArg);
+  const kept = iterates(op) && !mismatch && !(await hasDroppableCallee(scope.checker, call));
+  // A call that keeps its runtime form never needs what its arguments resolve to.
+  const reading = mismatch || kept ? NO_READING : await readArguments(scope, draft);
   const reasons: Reason[] = mismatch ? ["ARG_COUNT"] : [];
   if (kept) reasons.push("OP_NOT_REWRITTEN");
-  if (each.reason !== undefined) reasons.push(each.reason);
+  if (reading.reason !== undefined) reasons.push(reading.reason);
   const site: Site = {
     callback: undefined,
     reasons,
     nested: [],
-    shapes: each.shapes,
-    declarationFiles: [...each.declarationFiles],
+    shapes: reading.shapes,
+    declarationFiles: [...reading.declarationFiles],
     root: draft.root,
     pos,
     call: draft.id,
     op,
     context: statementContext(call),
-    arrayLiteral: each.arrayLiteral,
+    arrayLiteral: reading.arrayLiteral,
+    target: reading.target,
   };
   const registerCallback =
-    draft.callback === undefined ? undefined : await prepareCallback(scope, site, draft.callback);
+    draft.callback === undefined
+      ? undefined
+      : await prepareCallback(scope, site, draft.callback, reading.target?.components);
   const consulted = new Set([
     ...site.declarationFiles,
     ...withNested(draft).flatMap(({ files }) => files),
@@ -206,7 +211,7 @@ async function prepareSite(
   consulted.delete(pos.file);
   return {
     site: { ...site, declarationFiles: [...consulted].toSorted() },
-    registerFilter: each.filter?.register,
+    registerFilter: reading.filter?.register,
     registerCallback,
   };
 }
@@ -216,28 +221,73 @@ function withNested(draft: Draft): Draft[] {
   return [draft, ...draft.nested.flatMap(withNested)];
 }
 
-/** What the storages and filter arguments of an `each` call resolve to. */
-interface EachReading extends ShapeResolution {
-  /** The filter argument's reading; undefined when the call passes none. */
+/** What the arguments of an `each` or `query` call, its callback left out, resolve to. */
+interface ArgumentsReading extends ShapeResolution {
+  /** The filter argument's reading; undefined when the call passes none, and for a `query`. */
   readonly filter: FilterReading | undefined;
-  /** The declaration files both readings consulted, sorted and without duplicates. */
+  /** The target argument; undefined for any call but a `query` whose arguments are read. */
+  readonly target: QueryTarget | undefined;
+  /** The declaration files every reading consulted, sorted and without duplicates. */
   readonly declarationFiles: readonly string[];
   readonly arrayLiteral: boolean;
 }
 
-/** The reading of a call that is no `each`, or one that keeps its runtime form. */
-const NO_EACH: EachReading = {
+/**
+ * The reading of a call whose arguments are not read: one that does not iterate, keeps its runtime
+ * form, or has a mismatched argument count.
+ */
+const NO_READING: ArgumentsReading = {
   shapes: [],
   reason: undefined,
   filter: undefined,
+  target: undefined,
   declarationFiles: [],
   arrayLiteral: false,
 };
 
 /**
+ * Reads the arguments of a call by its op.
+ *
+ * @param scope - The file, with the checker, root cache, and node table.
+ * @param draft - The draft of the call, whose argument count an overload of its op accepts.
+ * @returns The reading, {@link NO_READING} for an op that does not iterate.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
+ */
+async function readArguments(scope: CallbackScope, draft: Draft): Promise<ArgumentsReading> {
+  const args = draft.call.arguments;
+  const [first, second] = args;
+  if (draft.op === "each" && first !== undefined) {
+    const filter = args.length === FILTERED_EACH_ARG_COUNT ? second : undefined;
+    return await readEach(scope, first, filter);
+  }
+  if (draft.op === "query" && second !== undefined) return await readQuery(scope, second);
+  return NO_READING;
+}
+
+/**
+ * Reads the target of a `query` call.
+ *
+ * @param scope - The file, with the checker, root cache, and node table.
+ * @param targetArg - The call's target argument.
+ * @returns The target's reading, with `SHAPE_UNRESOLVED` when its type does not pin its components.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
+ */
+async function readQuery(scope: CallbackScope, targetArg: Expression): Promise<ArgumentsReading> {
+  const { target, declarationFiles } = await readQueryTarget(scope.checker, targetArg, scope.roots);
+  return {
+    ...NO_READING,
+    target,
+    reason: target.components === undefined ? "SHAPE_UNRESOLVED" : undefined,
+    declarationFiles,
+  };
+}
+
+/**
  * Resolves the storages and reads the filter of an `each` call.
  *
- * @param scope - The file, with the checker and node table.
+ * @param scope - The file, with the checker, root cache, and node table.
  * @param storages - The call's storages argument.
  * @param filterArg - The call's filter argument; undefined when it passes none.
  * @returns The storages' shapes or the reason they did not resolve, and the filter's reading,
@@ -249,7 +299,7 @@ async function readEach(
   scope: CallbackScope,
   storages: Expression,
   filterArg: Expression | undefined,
-): Promise<EachReading> {
+): Promise<ArgumentsReading> {
   const [resolution, filter] = await Promise.all([
     resolveShapes(scope.checker, storages, scope.roots),
     filterArg === undefined
@@ -263,14 +313,15 @@ async function readEach(
   return {
     ...resolution,
     filter,
+    target: undefined,
     declarationFiles: [...declarationFiles].toSorted(),
     arrayLiteral: isArrayLiteralExpression(storages),
   };
 }
 
 /**
- * Registers the filter and callback nodes of a prepared site, in that source order, then those of
- * its nested sites, depth-first.
+ * Registers the filter and the callback nodes of a prepared site, in that source order, then those
+ * of its nested sites, depth-first.
  *
  * @param prepared - The prepared site.
  * @returns The finished site.

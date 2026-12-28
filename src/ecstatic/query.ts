@@ -36,51 +36,64 @@ export type QueryView<All extends ComponentDescriptor, Any extends ComponentDesc
 
 /** Per-world resolution of one filter object, valid while the epoch matches. */
 interface ResolvedQuery {
-  epoch: number;
-  storages: Storage[];
-  matchers: Matcher[];
+  readonly epoch: number;
+  readonly storages: readonly Storage[];
+  readonly matchers: readonly Matcher[];
 }
 
-/** Normalized filter axes for query resolution. */
-interface FilterAxes {
-  readonly allIds: readonly ComponentDescriptor[];
-  readonly anyIds: readonly ComponentDescriptor[];
-  readonly noneIds: readonly ComponentDescriptor[];
-}
+/**
+ * What a query selects: a component array (`{all}` shorthand) or a filter object.
+ *
+ * Structurally widened from QueryFilter so the spread tuples of `query`'s generic overloads stay
+ * provably assignable; the overloads enforce non-emptiness.
+ */
+type QueryTarget =
+  | readonly ComponentDescriptor[]
+  | {
+      readonly all: readonly ComponentDescriptor[];
+      readonly any?: readonly ComponentDescriptor[];
+      readonly none?: readonly ComponentDescriptor[];
+    };
 
 /** Filter-object identity → per-world cached resolutions. */
 const QUERY_CACHE = new WeakMap<object, WeakMap<WorldState, ResolvedQuery>>();
 
 /**
- * Resolve (or reuse) the matching storages and matchers for a filter object
- * against a world. Stale entries (epoch mismatch after `register`/
- * `destroyWorld`) are re-resolved and replace the cached entry.
+ * Resolve (or reuse) the storages a query visits and the matcher each one is filtered with.
  *
- * @param state - World whose registered storages are searched and whose
- *   `queryEpoch` validates the cache entry.
- * @param target - The caller's filter object, used only as the cache identity
- *   key; a fresh literal per call never hits the cache.
- * @param filter - The already-normalized axes of `target`; resolution reads
- *   these, not `target`.
- * @returns The cached or freshly built resolution, with `storages[i]` paired
- *   to `matchers[i]`; the object is shared with later calls, so callers must
+ * Part of the runtime contract with the optimizer: generated code calls this in place of
+ * {@link query} and runs its own row loops, so it relies on the pairing by index, on the visiting
+ * order, on empty storages being included, and on the identity cache, all as `@returns` states them.
+ *
+ * @param world - World whose registered storages are searched; `register` and `destroyWorld`
+ *   invalidate its cached resolutions.
+ * @param target - Component array, treated as the `all` axis, or `{all, any?, none?}`. Its identity
+ *   is the cache key, so a fresh literal per call never hits the cache.
+ * @returns The resolution, with `storages[i]` paired to `matchers[i]`, in the order `query` visits
+ *   the storages (registration order). Empty storages are included, since they can fill up while
+ *   the resolution is cached; storages that can never match are left out. The same object is
+ *   returned for the same `target` and `world` until the world's storages change, so callers must
  *   not mutate it.
+ * @throws If the `all` axis (or component array) is empty
  */
-function resolveQuery(state: WorldState, target: object, filter: FilterAxes): ResolvedQuery {
+export function resolveQueryTarget(world: World, target: QueryTarget): ResolvedQuery {
+  const state: WorldState = world;
+
   let perWorld = QUERY_CACHE.get(target);
-  if (perWorld === undefined) {
-    perWorld = new WeakMap();
-    QUERY_CACHE.set(target, perWorld);
-  }
-  const cached = perWorld.get(state);
+  const cached = perWorld?.get(state);
   if (cached !== undefined && cached.epoch === state.queryEpoch) {
     return cached;
   }
 
+  const [allIds, anyIds, noneIds] = normalizeFilter(target);
+  if (allIds.length === 0) {
+    throw new Error(ERROR_QUERY_EMPTY);
+  }
+
   const storages: Storage[] = [];
   const matchers: Matcher[] = [];
-  for (const storage of findArchetypes(state, filter.allIds)) {
-    const matcher = resolveFilterMasks(storage, filter.allIds, filter.anyIds, filter.noneIds);
+  for (const storage of findArchetypes(state, allIds)) {
+    const matcher = resolveFilterMasks(storage, allIds, anyIds, noneIds);
     if (matcher === false) {
       continue;
     }
@@ -89,6 +102,10 @@ function resolveQuery(state: WorldState, target: object, filter: FilterAxes): Re
   }
 
   const resolved: ResolvedQuery = { epoch: state.queryEpoch, storages, matchers };
+  if (perWorld === undefined) {
+    perWorld = new WeakMap();
+    QUERY_CACHE.set(target, perWorld);
+  }
   perWorld.set(state, resolved);
   return resolved;
 }
@@ -133,36 +150,14 @@ export function query<
   },
   fn: (view: QueryView<All[number], Any[number]>) => void,
 ): void;
-export function query(
-  world: World,
-  // Structurally widened from QueryFilter so the generic overloads' spread
-  // tuples stay provably assignable; the overloads enforce non-emptiness.
-  target:
-    | readonly ComponentDescriptor[]
-    | {
-        readonly all: readonly ComponentDescriptor[];
-        readonly any?: readonly ComponentDescriptor[];
-        readonly none?: readonly ComponentDescriptor[];
-      },
-  fn: unknown,
-): void {
+export function query(world: World, target: QueryTarget, fn: unknown): void {
   if (typeof fn !== "function") {
     throw new Error("invalid query callback");
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the overloads type fn as a view callback; runtime views are EachView objects
   const callback = fn as (view: EachView) => void;
 
-  const state: WorldState = world;
-
-  const [allIds, anyIds, noneIds] = normalizeFilter(target);
-
-  if (allIds.length === 0) {
-    throw new Error(ERROR_QUERY_EMPTY);
-  }
-
-  const resolved = resolveQuery(state, target, { allIds, anyIds, noneIds });
-  const storages = resolved.storages;
-  const matchers = resolved.matchers;
+  const { storages, matchers } = resolveQueryTarget(world, target);
   for (let i = 0; i < storages.length; i++) {
     const storage = storages[i];
     /* istanbul ignore next */

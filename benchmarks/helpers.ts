@@ -14,6 +14,7 @@ import type { Benchmark } from "repset";
 import {
   bgArch,
   chainArch,
+  queryArchetypes,
   soa1Arch,
   soa2Arch,
   soa5Arch,
@@ -154,7 +155,7 @@ export function benchCreateWorld(opts: CreateOpts = {}): BenchCtx<typeof tracked
     }
   }
 
-  ageTrackedSlots(trackedStorage, GENERATION);
+  ageSlots(trackedStorage, n);
 
   const tracked: EntityId[] = [];
   for (let i = 1; i <= n; i++) {
@@ -172,20 +173,26 @@ export function benchCreateWorld(opts: CreateOpts = {}): BenchCtx<typeof tracked
 }
 
 /**
- * Make the next spawns into the storage come out at `generation`.
+ * Make the next `measured + DEFAULT_N` spawns into the storage's world come out at `GENERATION`.
  *
  * A slot's generation advances on despawn and a first spawn yields generation
- * 1, so `2 * DEFAULT_N` slots are spawned and despawned `generation - 1`
- * times and left on the freelist. Generation 1 takes no rounds: the storage
- * and the freelist are untouched, and the next spawns claim fresh slots.
+ * 1, so that many slots are spawned and despawned `GENERATION - 1` times and
+ * left on the freelist. Generation 1 takes no rounds: the storage and the
+ * freelist are untouched, and the next spawns claim fresh slots.
  *
- * @param storage - Tracked storage, holding no entities yet; it is left empty again.
- * @param generation - Generation the next spawns into `storage` must come out at; at least 1.
+ * The freelist belongs to the world and hands out the last freed slot first,
+ * so call this once per world, before spawning any measured entity: a second
+ * call would age the same slots past `GENERATION`.
+ *
+ * @param storage - Storage the slots are aged through, holding no entities yet; it is left empty
+ * again.
+ * @param measured - Number of measured entities the world will hold, across all its storages; the
+ * `DEFAULT_N` slots aged on top of them stay free for the benchmarks that spawn.
  */
-function ageTrackedSlots(storage: Storage<typeof trackedArch>, generation: number): void {
+function ageSlots(storage: Storage, measured: number): void {
   const ids: EntityId[] = [];
-  for (let round = 1; round < generation; round++) {
-    spawnMany(storage, 2 * DEFAULT_N, ids);
+  for (let round = 1; round < GENERATION; round++) {
+    spawnMany(storage, measured + DEFAULT_N, ids);
     despawnMany(storage, ids);
   }
 }
@@ -206,19 +213,44 @@ export function makeThroughputWorld(): BenchCtx<typeof trackedArch> {
 }
 
 /**
- * Build a world holding nothing but `DEFAULT_N` default-valued entities of one archetype.
+ * Build a world holding nothing but `DEFAULT_N` default-valued entities of one archetype, every one
+ * at `GENERATION`.
  *
  * @param arch - Archetype to register and spawn from; it must declare no required relation,
  * since every entity is spawned with no overrides.
  * @returns The world and the registered storage for `arch`; the caller owns the world and nothing
  * here releases it.
+ * @throws Error in checked mode when `arch` declares a required relation.
  */
 export function makeBareWorld<A extends AnyArchetype>(
   arch: A,
 ): { world: World; storage: Storage<A> } {
   const world = createWorld();
+  ageSlots(register(world, arch), DEFAULT_N);
   return { world, storage: registerDefaults(world, arch) };
 }
+
+/**
+ * Build a world whose only storages are the first `archCount` query archetypes, sharing
+ * `DEFAULT_N` default-valued entities evenly, every one at `GENERATION`.
+ *
+ * @param archCount - Number of storages the query visits, at most 20; it must divide `DEFAULT_N`.
+ * @returns The world; the caller owns it and nothing here releases it.
+ * @throws RangeError when `archCount` does not divide `DEFAULT_N`.
+ */
+export function makeQueryWorld(archCount: number): { world: World } {
+  const world = createWorld();
+  for (const [index, arch] of queryArchetypes.slice(0, archCount).entries()) {
+    const storage = register(world, arch);
+    if (index === 0) {
+      ageSlots(storage, DEFAULT_N);
+    }
+    spawnMany(storage, DEFAULT_N / archCount);
+  }
+  return { world };
+}
+
+const FRAME_STORAGES = 9;
 
 /** The frame world and its nine storages, each holding `DEFAULT_N` default-valued entities. */
 export interface FrameCtx {
@@ -236,7 +268,7 @@ export interface FrameCtx {
 
 /**
  * Build the world a frame of systems runs over: nine archetypes, `DEFAULT_N` default-valued
- * entities in each, and no other entity.
+ * entities in each, every one at `GENERATION`, and no other entity.
  *
  * Takes no entity count, for the same reason `benchCreateWorld` takes none: a frame benchmark and
  * its inlined twin must measure the same world.
@@ -246,6 +278,7 @@ export interface FrameCtx {
  */
 export function makeFrameWorld(): FrameCtx {
   const world = createWorld();
+  ageSlots(register(world, trackedArch), FRAME_STORAGES * DEFAULT_N);
   return {
     world,
     tracked: registerDefaults(world, trackedArch),
@@ -314,8 +347,11 @@ export function warmedBench<C extends { world: World }>(
 }
 
 /**
- * Describe a benchmark whose body consumes the world it runs against — spawning, despawning,
- * anything that leaves the population changed — so every timed call gets a freshly built world.
+ * Describe a benchmark whose body uses up the world it runs against, so every timed call gets a
+ * freshly built one. Most such bodies change the population, by spawning or despawning. A body can
+ * also use up a world whose population it leaves alone, when it times work a world does only once
+ * for the same input: `query/cache_cold` times a target's first resolution in a world, and a second
+ * call that passed the same target object would find the cached one.
  *
  * @param build - Produces a fresh context; repset calls it before every timed call, outside the
  * clock.

@@ -531,6 +531,11 @@ function buildColumns(arch: ArchetypeDescriptor): {
  * - **Filter resolution inputs are fixed.** `componentByName`, `componentLookup`,
  *   `optionalBitLookup`, and `optionalNotBitLookup` are set here and never change, so a filter
  *   resolves the same way for the storage's whole life.
+ * - **Presence by name.** Generated code that learns a storage only at runtime reads a component's
+ *   presence in it from its name. `componentByName` gives the descriptor the storage holds, or
+ *   `undefined` when it lacks the component. `optionalBitLookup` then gives the bit an entity's mask
+ *   carries for an optional component, or `undefined` for a required one, whose record always
+ *   exists: a required tag's is empty. An optional tag has no record.
  *
  * @param state - World the storage belongs to; its relation registry is updated.
  * @param arch - Archetype whose components get columns and aliases.

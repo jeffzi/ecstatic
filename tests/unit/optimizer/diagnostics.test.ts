@@ -90,8 +90,10 @@ describe("reason catalog", () => {
       id: "SHAPE_UNRESOLVED",
       code: 99_910,
       category: "strict",
-      text: "the storage's archetype shape is not known statically",
-      hint: "Type the storage as `Storage<typeof X>` or `Storage<X>`.",
+      text: "the components of the storage or component list are not known statically",
+      hint:
+        "Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component list in the " +
+        "call, as a literal of module-level components such as `[A, B]`.",
     });
   });
 
@@ -125,9 +127,10 @@ describe("bailDiagnostics", () => {
           shape,
           "error",
           99_910,
-          "ecstatic: The each() call cannot be optimized (the storage's archetype shape is not " +
-            "known statically). It compiles to the runtime call (strict mode). Type the storage " +
-            "as `Storage<typeof X>` or `Storage<X>`.",
+          "ecstatic: The each() call cannot be optimized (the components of the storage or " +
+            "component list are not known statically). It compiles to the runtime call (strict " +
+            "mode). Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component " +
+            "list in the call, as a literal of module-level components such as `[A, B]`.",
         ),
         diagnosticAt(
           storages,

@@ -15,7 +15,7 @@ import {
 import { bailDiagnostics } from "../../../src/plugin/optimizer/diagnostics.js";
 import type { EmitFile } from "../../../src/plugin/optimizer/emit/emit.js";
 import type { Position, ViewUse } from "../../../src/plugin/optimizer/facts.js";
-import type { Bail, EachInlining } from "../../../src/plugin/optimizer/plan.js";
+import type { Bail, Inlining } from "../../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
   type Rewriter,
@@ -198,6 +198,20 @@ export function tick(xColumn: number, row: number): void {
 }
 `;
 
+/** Imports and declares a world and a component. */
+const QUERY_PRELUDE = `import { component, createWorld, query } from "../src/ecstatic/index.js";
+
+const Spot = component("Spot", { x: 0 });
+declare const world: ReturnType<typeof createWorld>;
+
+`;
+
+/** An eligible `query` call. */
+const QUERY_CALL = `query(world, [Spot], (q) => {
+    q.Spot.x += 1;
+});
+`;
+
 const OWN_FIRST_FILE = "app/own-first.ts";
 const VENDORED_FIRST_FILE = "app/vendored-first.ts";
 const BROKEN_FILE = "app/broken.ts";
@@ -207,6 +221,7 @@ const NESTED_VENDOR_FILE = "app/nested-vendor.ts";
 const ASTRAL_FILE = "app/astral.ts";
 const BAILING_FILE = "app/bailing.ts";
 const NAMES_FILE = "app/names.ts";
+const QUERY_FILE = "app/query.ts";
 
 /** What the throwing seams throw. */
 const THROWN = "banana split";
@@ -233,6 +248,7 @@ function projectFiles(): Record<string, string> {
     [ASTRAL_FILE]: ASTRAL_SOURCE,
     [BAILING_FILE]: BAILING_SOURCE,
     [NAMES_FILE]: NAMES_SOURCE,
+    [QUERY_FILE]: QUERY_PRELUDE + QUERY_CALL,
   });
 }
 
@@ -321,7 +337,7 @@ function positionIn(text: string, index: number): { line: number; column: number
 /** Emits each inlining as the rewriter does, except that emitting the one at `target` throws. */
 function throwingEmitAt(target: Position): RewriteSeams {
   return {
-    inline: (file: EmitFile, inlining: EachInlining, uses: readonly ViewUse[]) => {
+    inline: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => {
       if (inlining.pos.offset === target.offset) throw new Error(THROWN);
       file.inline(inlining, uses);
     },
@@ -498,6 +514,19 @@ describe("createRewriter", () => {
             .map(path)
             .toSorted(),
         );
+      });
+    });
+
+    describe("when the module holds an eligible query", () => {
+      it("names query in the INTERNAL bail when emitting it throws", async () => {
+        const target = locate(path(QUERY_FILE), QUERY_PRELUDE + QUERY_CALL, "query(world");
+
+        const rewritten = await rewriteFile(QUERY_FILE, throwingEmitAt(target));
+
+        expect(rewritten.output).toBeUndefined();
+        expect(bailsOf(rewritten.bails).filter(({ op }) => op === "query")).toStrictEqual([
+          { op: "query", reason: "INTERNAL", pos: target, detail: THROWN },
+        ]);
       });
     });
 

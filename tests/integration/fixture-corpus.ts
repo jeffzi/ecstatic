@@ -46,6 +46,29 @@ export const FIXTURES = CORPUS_FILES.filter((file) => basename(file) === INPUT_F
   .map(fixtureOf)
   .toSorted();
 
+/** The fixture whose comments the harness cases feed their parsers. */
+export const SAMPLE_FIXTURE = "bail/sample";
+
+/**
+ * Reads every `.ts` file of `fixture`, held in `dir`, with `read`.
+ *
+ * @param fixture - The fixture whose files are read.
+ * @param dir - The directory that holds the fixture's files.
+ * @param read - Reads one file: the fixture, the file's name, and its text.
+ * @returns What `read` gave, in file order.
+ */
+export function readFixtureFiles<T>(
+  fixture: string,
+  dir: string,
+  read: (fixture: string, file: string, content: string) => T[],
+): T[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+    .map((entry) => entry.name)
+    .toSorted()
+    .flatMap((name) => read(fixture, name, readFileSync(join(dir, name), "utf8")));
+}
+
 /** Whether `fixture`'s golden exists and is byte-identical to its input: the input left as written. */
 function goldenCopiesInput(fixture: string): boolean {
   const golden = fixturePath(fixture, GOLDEN_FILE);

@@ -68,7 +68,7 @@ import {
 import { visitNode } from "typescript/ast/visitor";
 
 import { type NodeTable, tableNode } from "../nodes.js";
-import type { EachInlining } from "../plan.js";
+import type { Inlining } from "../plan.js";
 import { boundNames } from "../syntax.js";
 import { bodyRule, inDeadZone, inOwnCode, isCodeBoundary, outerReferences } from "./body-rules.js";
 import type { Rule } from "./catalog.js";
@@ -118,7 +118,7 @@ export interface TransplantParts {
   /** The node table of the file, which maps the inlining's node IDs. */
   readonly table: NodeTable;
   /** The inlining whose callback is transplanted. */
-  readonly inlining: EachInlining;
+  readonly inlining: Inlining;
   /** The inlined call. */
   readonly call: CallExpression;
   /** The body of the call's callback. */
@@ -277,9 +277,9 @@ export class Transplant {
    * @param callback - Its callback.
    * @param added - The base names of the bindings the loop adds.
    */
-  noteOuterReferences(call: CallExpression, callback: Node, added: readonly string[]): void {
+  noteOuterReferences(call: CallExpression, callback: Node, added: ReadonlySet<string>): void {
     for (const reference of outerReferences(callback)) {
-      if (added.includes(reference.text)) this.#applied.add("outer-binding");
+      if (added.has(reference.text)) this.#applied.add("outer-binding");
       if (
         inOwnCode(reference, callback, "outer-let-dead-zone") &&
         inDeadZone(reference.text, call)
