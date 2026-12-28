@@ -7,6 +7,7 @@ import {
   countSources,
   createWorld,
   despawn,
+  get,
   getSources,
   hasSources,
   link,
@@ -209,6 +210,27 @@ describe("querySources", () => {
     }).toThrow("invalid querySources callback");
   });
 
+  it.each([
+    { state: "stale", stale: true },
+    { state: "without sources", stale: false },
+  ])("throws on a non-function callback when the target is $state", ({ state, stale }) => {
+    const Rel = relation(`QuerySourcesBadFn ${state}`);
+    const world = createWorld();
+    const simple = register(world, archetype([QSSpec_Comp]));
+    register(world, archetype([QSSpec_Comp, Rel]));
+    const target = spawn(simple);
+    if (stale) despawn(simple, target);
+
+    expect(() => {
+      // @ts-expect-error the callback must be a function
+      querySources(world, Rel, target, 42);
+    }).toThrow("invalid querySources callback");
+    expect(() => {
+      // @ts-expect-error the callback must be a function
+      querySources(world, Rel, target, [QSSpec_Comp], 42);
+    }).toThrow("invalid querySources callback");
+  });
+
   it("visits nothing when every source has unlinked (empty bucket)", () => {
     const Rel = relation("QuerySourcesEmpty_Rel");
     const world = createWorld();
@@ -324,6 +346,27 @@ describe("querySources", () => {
     });
 
     expect(visited).toBe(2);
+  });
+
+  it("visits each source once when the callback re-links it to the same target", () => {
+    const Rel = relation("QuerySourcesRelink_Rel", [], { weight: 0 });
+    const world = createWorld();
+    const simple = register(world, archetype([QSSpec_Comp]));
+    const storage = register(world, archetype([QSSpec_Comp, Rel]));
+    const target = spawn(simple);
+    const source1 = spawn(storage, { QuerySourcesRelink_Rel: { target, weight: 1 } });
+    const source2 = spawn(storage, { QuerySourcesRelink_Rel: { target, weight: 2 } });
+
+    const visited: number[] = [];
+    querySources(world, Rel, target, (e) => {
+      if (visited.length === 10) throw new Error("the walk does not end");
+      visited.push(e.id);
+      link(world, e.id, Rel, target, { weight: e.QuerySourcesRelink_Rel.weight + 10 });
+    });
+
+    expect(visited).toStrictEqual([source1, source2]);
+    expect(get(storage, source1, Rel.weight)).toBe(11);
+    expect(get(storage, source2, Rel.weight)).toBe(12);
   });
 
   describe("when a callback adds a source mid-pass", () => {

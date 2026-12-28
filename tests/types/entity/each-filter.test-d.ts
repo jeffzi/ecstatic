@@ -17,6 +17,15 @@ describe("each filter typing", () => {
     });
   });
 
+  it("rejects an assignment to a slot the all filter promotes", () => {
+    each(storage, { all: [Shield, Stunned] }, (e) => {
+      // @ts-expect-error a promoted data slot is read-only — write its fields instead
+      e.Shield = { hp: 1 };
+      // @ts-expect-error a promoted tag slot is read-only
+      e.Stunned = true;
+    });
+  });
+
   it("removes none-filter components from the view", () => {
     each(storage, { none: [Stunned] }, (e) => {
       // @ts-expect-error Stunned is removed from the view by the none filter

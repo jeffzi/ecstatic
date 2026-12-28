@@ -47,4 +47,13 @@ describe("querySources view typing", () => {
       expectTypeOf(view.Shield.hp).toEqualTypeOf<number>();
     });
   });
+
+  it("rejects an assignment to a slot", () => {
+    querySources(world, DataRel, target, [Shield], (view) => {
+      // @ts-expect-error the relation's slot is read-only — write its fields instead
+      view.QSTd_Data = { weight: 1 };
+      // @ts-expect-error a required data slot is read-only — write its fields instead
+      view.Shield = { hp: 1 };
+    });
+  });
 });

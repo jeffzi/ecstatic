@@ -9,8 +9,10 @@ import {
   enable,
   get,
   query,
+  querySources,
   ref,
   register,
+  relation,
   set,
   spawn,
 } from "../../../src/ecstatic/index.js";
@@ -346,6 +348,56 @@ describe("view — optional accessors", () => {
       }
     });
     expect(hpOfFirst).toBe(7);
+  });
+});
+
+describe("view — read-only slots", () => {
+  const { ViewSlotPlace: Place } = components({ ViewSlotPlace: { x: 0, y: 0 } });
+  const { ViewSlotShield: Shield } = components({ ViewSlotShield: { hp: 50 } });
+  const { ViewSlotBurning: Burning } = components({ ViewSlotBurning: {} });
+  const Bond = relation("ViewSlotBond");
+
+  /** Assigns `value` to the view's slot `name`, past the read-only type. */
+  function assignSlot(view: object, name: string, value: unknown): void {
+    (view as Record<string, unknown>)[name] = value;
+  }
+
+  it.each([
+    { kind: "a required data slot", name: "ViewSlotPlace", value: { x: 7, y: 7 } },
+    { kind: "a required tag slot", name: "ViewSlotBurning", value: false },
+    { kind: "an optional slot", name: "ViewSlotShield", value: { hp: 7 } },
+  ])("rejects an assignment to $kind", ({ name, value }) => {
+    const storage = register(createWorld(), archetype([Place, Burning], [Shield]));
+    spawn(storage, { ViewSlotShield: {} });
+
+    expect(() => {
+      each(storage, (e) => {
+        assignSlot(e, name, value);
+      });
+    }).toThrow(TypeError);
+  });
+
+  it("rejects an assignment to a slot of a query view", () => {
+    const world = createWorld();
+    spawn(register(world, archetype([Place])));
+
+    expect(() => {
+      query(world, [Place], (e) => {
+        assignSlot(e, "ViewSlotPlace", { x: 7, y: 7 });
+      });
+    }).toThrow(TypeError);
+  });
+
+  it("rejects an assignment to a slot of a querySources view", () => {
+    const world = createWorld();
+    const target = spawn(register(world, archetype([Place])));
+    spawn(register(world, archetype([Place, Bond])), { ViewSlotBond: { target } });
+
+    expect(() => {
+      querySources(world, Bond, target, [Place], (e) => {
+        assignSlot(e, "ViewSlotPlace", { x: 7, y: 7 });
+      });
+    }).toThrow(TypeError);
   });
 });
 

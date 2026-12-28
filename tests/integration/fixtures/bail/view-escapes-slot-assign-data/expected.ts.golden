@@ -2,19 +2,22 @@ import { createWorld, each, register, spawn } from "ecstatic";
 
 import { Mover } from "../../schema.js";
 
-/** Replaces every row's required data slot with a plain record, then reads a field back through the view. */
+/** Assigns a required data slot, which is read-only and throws in strict code. */
 export function scenario(): unknown {
   const world = createWorld();
   const movers = register(world, Mover);
   spawn(movers, { Position: { x: 1, y: 0 } });
-  spawn(movers, { Position: { x: 2, y: 0 } });
-  const xs: number[] = [];
+  let thrown = "none";
 
-  // expect-diagnostic: 99918 VIEW_ESCAPES 3 `line 15, column 5: an assignment to a slot`
-  each(movers, (e) => {
-    e.Position = { x: e.Position.x * 10, y: 0 };
-    xs.push(e.Position.x);
-  });
+  try {
+    // expect-diagnostic: 99918 VIEW_ESCAPES 5 `line 16, column 7: an assignment to a slot`
+    each(movers, (e) => {
+      // @ts-expect-error -- assigning the read-only slot is the behavior under test
+      e.Position = { x: e.Position.x * 10, y: 0 };
+    });
+  } catch (error) {
+    thrown = error instanceof Error ? error.constructor.name : typeof error;
+  }
 
-  return { xs };
+  return { thrown };
 }

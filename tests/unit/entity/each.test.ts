@@ -278,6 +278,28 @@ describe("each — ops on the current entity", () => {
     }).toThrow(/EachTestArmor.*not enabled/u);
   });
 
+  it.each([
+    { label: "a pass", filter: {} },
+    { label: "a filtered pass", filter: { all: [Armor] as const } },
+  ])("$label that assigns a slot leaves later passes reading the columns", ({ filter }) => {
+    const { storage } = createArmored();
+    const readXs = (): number[] => {
+      const xs: number[] = [];
+      each(storage, filter, (e) => {
+        xs.push(e.EachTestPosition.x);
+      });
+      return xs;
+    };
+
+    expect(() => {
+      each(storage, filter, (view) => {
+        (view as { EachTestPosition: object }).EachTestPosition = { x: 99, y: 99 };
+      });
+    }).toThrow(TypeError);
+
+    expect(readXs()).toStrictEqual([4, 3, 2, 1]);
+  });
+
   it("a pass visits every entity once when some despawn themselves", () => {
     const { storage } = createArmored();
 

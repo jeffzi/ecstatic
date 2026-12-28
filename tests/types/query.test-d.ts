@@ -19,6 +19,17 @@ describe("query typing", () => {
     });
   });
 
+  it("rejects an assignment to a slot", () => {
+    query(world, { all: [Position, Stunned], any: [Shield] }, (e) => {
+      // @ts-expect-error a required data slot is read-only — write its fields instead
+      e.Position = { x: 1, y: 1 };
+      // @ts-expect-error a required tag slot is read-only
+      e.Stunned = true;
+      // @ts-expect-error an optional slot is read-only — write its fields instead
+      e.Shield = { hp: 1 };
+    });
+  });
+
   it("requires a non-empty all axis at compile time", () => {
     // @ts-expect-error query requires an all axis
     query(world, { any: [Shield] }, () => {});

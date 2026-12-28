@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 
 import { archetype } from "../../src/ecstatic/archetype.js";
 import { components, ref } from "../../src/ecstatic/component.js";
+import { MAX_GEN } from "../../src/ecstatic/entity-id.js";
 import { get, getTarget } from "../../src/ecstatic/entity/access.js";
 import { each } from "../../src/ecstatic/entity/each.js";
 import { link, unlink } from "../../src/ecstatic/entity/relation.js";
 import { spawn } from "../../src/ecstatic/entity/spawn.js";
-import { getSources, spawnMany } from "../../src/ecstatic/index.js";
+import { despawn, getSources, spawnMany } from "../../src/ecstatic/index.js";
 import { relation } from "../../src/ecstatic/relation.js";
 import { createWorld, register } from "../../src/ecstatic/world.js";
 import { despawnOnRead } from "./fixtures.js";
 
 const { RelSpec_Comp } = components({ RelSpec_Comp: { x: 0, y: 0 } });
+
+/** Despawns of one slot after which its next entity gets the first one's id again. */
+const GENERATIONS_PER_SLOT = MAX_GEN - 1;
 
 describe("link/unlink archetype guard", () => {
   it("link errors when relation not on archetype", () => {
@@ -115,7 +119,6 @@ describe("link value cloning", () => {
     configObj.enabled = false;
     configObj.timeout = 9999;
 
-    // Reference semantics: the stored value IS the caller's object
     const storedConfig = get(storage, sourceId, LinkRefTest.config);
     expect(storedConfig).toBe(configObj);
     expect(storedConfig?.enabled).toBe(false);
@@ -210,5 +213,48 @@ describe("link values reads", () => {
 
     expect(get(storage, sourceId, Rel.weight)).toBe(3);
     expect(get(storage, sourceId, Rel.kind)).toBe(4);
+  });
+});
+
+describe("link to the target the source already has", () => {
+  it.each([
+    { path: "optional relation", required: false },
+    { path: "required relation", required: true },
+  ])("$path keeps the source's place in getSources order", ({ path, required }) => {
+    const name = `LinkSameTarget ${path}`;
+    const Rel = relation(name);
+    const world = createWorld();
+    const targets = register(world, archetype([RelSpec_Comp]));
+    const sources = register(
+      world,
+      required ? archetype([RelSpec_Comp, Rel]) : archetype([RelSpec_Comp], [Rel]),
+    );
+    const target = spawn(targets);
+    const first = spawn(sources, { [name]: { target } });
+    const second = spawn(sources, { [name]: { target } });
+
+    link(world, first, Rel, target);
+
+    expect(getSources(world, Rel, target)).toStrictEqual([first, second]);
+  });
+
+  it("registers the source when the stored id was recycled by a new target", () => {
+    const Rel = relation("LinkRecycled_Rel");
+    const world = createWorld();
+    const targets = register(world, archetype([RelSpec_Comp]));
+    const sources = register(world, archetype([RelSpec_Comp, Rel]));
+    const deadTarget = spawn(targets);
+    const source = spawn(sources, { LinkRecycled_Rel: { target: deadTarget } });
+    let recycled = deadTarget;
+    for (let i = 0; i < GENERATIONS_PER_SLOT; i++) {
+      despawn(targets, recycled);
+      recycled = spawn(targets);
+    }
+    expect(recycled).toBe(deadTarget);
+    expect(getSources(world, Rel, recycled)).toStrictEqual([]);
+
+    link(world, source, Rel, recycled);
+
+    expect(getSources(world, Rel, recycled)).toStrictEqual([source]);
   });
 });

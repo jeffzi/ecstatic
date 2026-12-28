@@ -287,19 +287,19 @@ function keptFilteredCalls(modules: ReadonlyMap<string, RewrittenModule>): KeptC
 }
 
 /**
- * The kept call the one occurrence of a snippet opens in a repository file, which its plan bails on
- * as `OP_NOT_REWRITTEN`.
+ * The kept call the one occurrence of a snippet opens in a repository file.
  *
  * @param file - The slash-separated path of the file, relative to the repository.
  * @param snippet - The source text that opens the call.
+ * @param reason - Why the call's plan bails.
  * @returns The kept call, on the 1-based line where `snippet` starts.
  * @throws When `snippet` occurs in `file` zero times or more than once.
  */
-function keptCall(file: string, snippet: string): KeptCall {
+function keptCall(file: string, snippet: string, reason: KeptCall["reason"]): KeptCall {
   const text = readFileSync(join(REPO_ROOT, file), "utf8");
   if (text.split(snippet).length !== 2) throw new Error(`${file} must hold one ${snippet}`);
   const line = text.slice(0, text.indexOf(snippet)).split("\n").length;
-  return { file, line, reason: "OP_NOT_REWRITTEN" };
+  return { file, line, reason };
 }
 
 describe("createRewriter", () => {
@@ -324,11 +324,21 @@ describe("createRewriter", () => {
     }, REWRITE_TIMEOUT_MS);
 
     // The kept calls, sorted by file then line, each located by the source snippet that opens it:
-    // a number as the filter matches no filter form, and the outer call holds an inlined each.
+    // one callback assigns a view's slot, a number as the filter matches no filter form, and the
+    // outer call holds an inlined each.
     it("rewrites every filtered single-storage each with an inline callback but the kept ones", () => {
       const expected = [
-        keptCall("tests/unit/entity/each.test.ts", "each(storage, 42,"),
-        keptCall("tests/unit/filter.test.ts", "each(storage, { all: [Stunned] }, (outer) =>"),
+        keptCall(
+          "tests/unit/entity/each.test.ts",
+          "each(storage, filter, (view) =>",
+          "VIEW_ESCAPES",
+        ),
+        keptCall("tests/unit/entity/each.test.ts", "each(storage, 42,", "OP_NOT_REWRITTEN"),
+        keptCall(
+          "tests/unit/filter.test.ts",
+          "each(storage, { all: [Stunned] }, (outer) =>",
+          "OP_NOT_REWRITTEN",
+        ),
       ];
 
       const kept = keptFilteredCalls(modules);

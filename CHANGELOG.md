@@ -31,6 +31,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** Reject field names that overwrite a declaration's own data: `__proto__` everywhere,
   names starting with `__ecstatic_` in components and relations, and `isRelation` and `constraints`
   in relations. Rename any field that uses one
+- **Breaking:** Reject an assignment to a view's component slot (`e.Position = {...}`), which wrote
+  no column and broke later passes. Write the component's fields instead: `e.Position.x = 1`
 - Include a view's `id`, component fields, and optional components in `Object.keys`,
   `JSON.stringify`, and spread, which used to leave them out
 
@@ -49,6 +51,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   alive in a world that has not spawned yet
 - Leave the storage unchanged when `spawnMany` rejects a negative or fractional count, or when a
   getter in the overrides uses up the last entity IDs
+- End a `querySources` walk whose callback links the source to the target it already has, and keep
+  that source's place in the order
+- Throw when `querySources` gets a callback that is not a function, even when the target is stale or
+  has no sources
 - Share an instance of an `Array`, `Date`, `Map`, or `Set` subclass held in a resource, instead of
   copying it into a plain container
 - Accept an identical re-declaration of a component or resource whose default holds `NaN` or an

@@ -46,6 +46,10 @@ export type ViewSlotValue<P> = P extends {
  * optional slots additionally read `undefined` while disabled (data) or in
  * place of `true` (tags), narrowing through truthiness.
  *
+ * The slots themselves are read-only: write a component through its fields
+ * (`e.Position.x = 1`). Assigning a whole slot (`e.Position = {...}`) is a type
+ * error, and throws a `TypeError` past a cast.
+ *
  * Views are ephemeral: they are rebound per row and must not be stored — the
  * ID is the durable handle for anything outliving the callback.
  */
@@ -54,7 +58,7 @@ export type EachView<A extends ArchetypeDescriptor = ArchetypeDescriptor> = {
   readonly id: EntityId<A>;
 } & (ArchetypeDescriptor extends A
   ? { readonly [key: string]: unknown }
-  : { [P in ComponentsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> } & {
+  : { readonly [P in ComponentsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> } & {
       readonly [P in OptionalsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> | undefined;
     });
 
@@ -92,7 +96,6 @@ type FilterAllComps<F> = F extends readonly ComponentDescriptor[]
     ? C
     : never;
 
-/** None-axis component union of a filter. */
 type FilterNoneComps<F> = F extends {
   readonly none: readonly (infer C extends ComponentDescriptor)[];
 }
@@ -139,7 +142,7 @@ export type FilteredViewOf<S extends Storage, F> =
 type PromoteAll<U, All extends ComponentDescriptor> = [All] extends [never]
   ? U
   : Omit<U, ComponentName<All>> & {
-      [C in All as ComponentName<C>]: Exclude<PropertyOf<U, ComponentName<C>>, undefined>;
+      readonly [C in All as ComponentName<C>]: Exclude<PropertyOf<U, ComponentName<C>>, undefined>;
     };
 
 type ViewApplyFilterImpl<
@@ -152,7 +155,6 @@ type ViewApplyFilterImpl<
     : Omit<PromoteAll<U, All>, ComponentName<None>>
   : never;
 
-/** A generated view paired with its row-index rebinder. */
 export interface BoundView {
   view: EachView;
   bind: (rowIndex: number) => void;
@@ -182,6 +184,18 @@ function newAccessorHost(): Record<string, unknown> {
 }
 
 /**
+ * Define a required component's slot on a view, as an enumerable data property
+ * that throws when strict code assigns to it.
+ *
+ * @param view - The view under construction; gains the property.
+ * @param name - The component's name, which must not be on the view yet.
+ * @param value - What the slot reads as for the life of the view.
+ */
+function defineSlot(view: Record<string, unknown>, name: string, value: unknown): void {
+  Object.defineProperty(view, name, { enumerable: true, value });
+}
+
+/**
  * Generate a view for a storage: an `id` accessor plus one slot per
  * component — a getter/setter sub-object per data component, literal `true`
  * for required tags, and mask-tested accessors for optionals. Accessors read
@@ -194,6 +208,10 @@ function newAccessorHost(): Record<string, unknown> {
  * row: boolean fields come out as `true`/`false`, and a disabled optional
  * reads `undefined`, which `JSON.stringify` omits.
  *
+ * No slot can be reassigned. The view is pooled, so a replaced slot would
+ * detach every later pass from the columns. Required slots are non-writable
+ * data properties rather than getters, which keeps reading them a plain load.
+ *
  * All accessor objects are built eagerly here; the per-row bind swaps only
  * the closed-over row index, so binding allocates nothing.
  *
@@ -201,8 +219,8 @@ function newAccessorHost(): Record<string, unknown> {
  *   over; the view is tied to this one storage for its whole lifetime.
  * @returns A newly allocated view and its rebinder, owned by the per-storage
  *   pool; the view reads an arbitrary row until `bind` has been called.
- * @throws If a data component has no field columns or an optional has no
- *   presence bit (invariant guards, unreachable)
+ * @throws If a required data component has no field columns or an optional has
+ *   no presence bit (invariant guards, unreachable)
  */
 function buildView(storage: Storage): BoundView {
   let row = 0;
@@ -252,14 +270,14 @@ function buildView(storage: Storage): BoundView {
   for (const comp of storage.archetype.components) {
     if (comp.__ecstatic_fields.length === 0) {
       // Required tag: always present, no columns to accessorize
-      view[comp.__ecstatic_name] = true;
+      defineSlot(view, comp.__ecstatic_name, true);
       continue;
     }
     // Every required data component has field columns (createStorage invariant)
     const columns = storage.fieldColumns.get(comp);
     /* istanbul ignore next */
     if (columns === undefined) throw new Error("invariant: missing columns for required component");
-    view[comp.__ecstatic_name] = fieldAccessorsFor(comp, columns);
+    defineSlot(view, comp.__ecstatic_name, fieldAccessorsFor(comp, columns));
   }
 
   // Optional slots test the row's mask bit on every read, so enable/disable
@@ -303,6 +321,7 @@ const viewPools = new WeakMap<Storage, { depth: number; views: BoundView[] }>();
  * @returns The pooled view for the current nesting depth, shared with every
  *   other iteration at that depth, so it must not be retained past the
  *   matching release.
+ * @throws If the view cannot be built (invariant guards of `buildView`, unreachable)
  */
 export function acquireView(storage: Storage): BoundView {
   let pool = viewPools.get(storage);
@@ -324,6 +343,7 @@ export function acquireView(storage: Storage): BoundView {
  *
  * @param storage - The same storage passed to the paired acquire; only that
  *   storage's nesting depth is decremented.
+ * @throws If the storage has no view pool (invariant guard, unreachable)
  */
 export function releaseView(storage: Storage): void {
   const pool = viewPools.get(storage);
@@ -363,9 +383,9 @@ export function releaseView(storage: Storage): void {
  * @param fn - Called once per visited entity with the storage's pooled view
  *   rebound in place; the same object is passed on every call, so keep the
  *   `id` rather than the view for anything outliving the callback.
- * @throws Error ("invalid each arguments") if the second argument is not a
- *   callback, or is not a filter (a non-null object) followed by a callback;
- *   reachable only past the overload types.
+ * @throws Error ("invalid each arguments") if the second argument is neither a
+ *   callback nor a filter (a non-null object) followed by a callback; reachable
+ *   only past the overload types.
  * @throws Whatever `fn` throws, after the pooled view has been released.
  */
 export function each<S extends Storage>(storage: S, fn: (view: EachViewOf<S>) => void): void;

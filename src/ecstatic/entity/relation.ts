@@ -85,9 +85,14 @@ function targetColumnOf(soa: SoAColumns): Float64Array {
  *
  * For required relations: writes the data fields (the relation is always
  * present). For optional relations: enables the relation (sets the presence
- * bit, refreshing matchers) and writes data fields. Either way the previous
- * target's reverse entry (if any, and alive) is removed, the target column
- * is written, and the source lands in the new target's reverse bucket.
+ * bit, refreshing matchers) and writes data fields. When the target changes,
+ * the previous target's reverse entry (if any, and alive) is removed, the
+ * target column is written, and the source lands in the new target's reverse
+ * bucket.
+ *
+ * Linking to the target the source already has only updates the data fields:
+ * the source keeps its place in the target's `getSources` and `querySources`
+ * order, so a `querySources` callback can re-link the source it is visiting.
  *
  * @param world - World that owns both entities; the source's storage is
  *   resolved from it, so any live id in the world is accepted.
@@ -106,6 +111,7 @@ function targetColumnOf(soa: SoAColumns): Float64Array {
  *   the getters on `values` run
  * @throws Whatever a getter on `values` throws; the data fields before it
  *   are already written, and the link itself is left unchanged
+ * @throws If the source has no row (invariant guard, unreachable)
  */
 /* oxlint-disable max-params -- public API: link overloads */
 export function link<R extends Relation>(
@@ -146,12 +152,19 @@ export function link(
   /* istanbul ignore next */
   if (di === undefined) throw new Error("invariant: entity missing from sparse array");
 
-  removePreviousTarget(world, rel, targetColumn[di], sourceIndex);
+  // Removing the entry of an unchanged target would move the source to the end of the
+  // bucket, and a querySources walk over it would visit the source again.
+  const prevTarget = targetColumn[di];
+  if (prevTarget !== target) {
+    removePreviousTarget(world, rel, prevTarget, sourceIndex);
+  }
   const optionalBit = storage.optionalBitLookup.get(rel);
   if (optionalBit !== undefined) {
     applyMaskOr(storage, di, optionalBit);
   }
   targetColumn[di] = target;
+  // Insert even when the target is unchanged: the column can hold a dead target's id that a
+  // new entity got again after the generation wrapped, and despawn deleted that bucket.
   reverseInsert(rel, targetIndex, storage, sourceIndex);
 }
 
@@ -169,6 +182,7 @@ export function link(
  * @throws If the relation is not on the entity's archetype
  * @throws If the relation is required on the archetype
  * @throws If DEBUG and the source ID is stale
+ * @throws If the source has no row (invariant guard, unreachable)
  */
 export function unlink(world: World, id: EntityId, rel: Relation): void;
 export function unlink(world: World, id: EntityId, rel: ComponentDescriptor): void {
