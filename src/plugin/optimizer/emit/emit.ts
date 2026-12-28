@@ -50,7 +50,7 @@ import { shapeKey, type SpawnTarget, type ViewUse } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { EachInlining, Inlining, QueryInlining } from "../plan.js";
 import type { Session } from "../session.js";
-import { type InlineCallback, isInlineCallback } from "../syntax.js";
+import { callbackParameters, type InlineCallback, isInlineCallback } from "../syntax.js";
 import { inCatalogOrder, type Rule } from "./catalog.js";
 import { loadDebug } from "./debug.js";
 import {
@@ -577,7 +577,7 @@ class Loop {
    */
   #noteCallback(callback: InlineCallback): void {
     this.#applied.add(isArrowFunction(callback) ? "callback-arrow" : "callback-function");
-    const [parameter] = callback.parameters;
+    const [parameter] = callbackParameters(callback);
     if (parameter === undefined) this.#applied.add("callback-without-parameter");
     else if (parameter.type !== undefined) this.#applied.add("callback-typed-parameter");
     if (!isBlock(callback.body)) this.#applied.add("expression-body");
@@ -595,7 +595,7 @@ class Loop {
    *   and clashing labels transplanted, after the `let` that binds its `var` names afresh. A
    *   parameter pattern binds with `let` ahead of the body, which then runs in a block of its own,
    *   so the bindings stay assignable as parameters are, and their defaults see the enclosing scope
-   *   but not the names the body declares.
+   *   but not the names the body declares. A parameter pattern that declares nothing adds neither.
    * @throws Error when a use or an operand of a planned call is not in the node table or has no
    *   lowering, the plan names no column for a planned call's field, or a planned call has no
    *   storage, world, or entity argument.
@@ -611,14 +611,16 @@ class Loop {
       const list = isVariableDeclarationList(node)
         ? lowering.declarationList(node, visit)
         : undefined;
-      return list ?? transplant.visit(node, visit) ?? visitChildren(node, visit);
+      return transplant.withoutEmptyList(
+        list ?? transplant.visit(node, visit) ?? visitChildren(node, visit),
+      );
     };
     const visit: Visit = (node) => {
       const key = spawnTargets.get(node);
       if (key === undefined) return rewrite(node);
       return this.#guardedSpawnTarget(visitNode(node, rewrite, isExpression), key, lowering);
     };
-    const [parameter] = callback.parameters;
+    const [parameter] = callbackParameters(callback);
     const parameters =
       parameter === undefined ? undefined : lowering.parameterBindings(parameter, visit);
     const { body } = callback;
@@ -630,7 +632,7 @@ class Loop {
     } else {
       statements = [expressionStatement(visitNode(body, visit, isExpression))];
     }
-    if (parameters === undefined) return statements;
+    if (parameters === undefined || parameters.length === 0) return statements;
     return [letStatement(parameters), createBlock(statements, true)];
   }
 }

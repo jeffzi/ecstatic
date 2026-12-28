@@ -211,6 +211,24 @@ export class Transplant {
   }
 
   /**
+   * Drops a declaration list left without a declaration, which has no valid text:
+   * lowering its patterns
+   * can leave one.
+   *
+   * @param node - A visited node of the body.
+   * @returns For a variable statement of an empty list, an empty block that
+   *   {@link Transplant.statements} splices away; for a `for` statement headed by one, the statement
+   *   without its initializer; and `node` for any other node.
+   */
+  withoutEmptyList(node: Node): Node {
+    if (isVariableStatement(node) && isEmptyList(node.declarationList)) return this.#statement([]);
+    if (isForStatement(node) && isEmptyList(node.initializer)) {
+      return updateForStatement(node, undefined, node.condition, node.incrementor, node.statement);
+    }
+    return node;
+  }
+
+  /**
    * Visits a statement list of the body.
    *
    * @param statements - The statements.
@@ -546,6 +564,10 @@ export class Transplant {
     const { initializer } = element;
     return initializer === undefined ? undefined : visitNode(initializer, visit, isExpression);
   }
+}
+
+function isEmptyList(node: Node | undefined): boolean {
+  return node !== undefined && isVariableDeclarationList(node) && node.declarations.length === 0;
 }
 
 /**

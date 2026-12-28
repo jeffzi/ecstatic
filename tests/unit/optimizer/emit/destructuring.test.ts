@@ -177,6 +177,75 @@ const PATTERN_CASES: readonly RunCase[] = [
 `,
     expected: [3, 2],
   },
+  {
+    name: "a pattern after a this parameter binds the view's columns, not outer names",
+    source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    spawn(movers, { Position: { x: 2, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const x = 100;
+    const seen: number[] = [];
+    each(movers, function (this: void, { Position: { x } }) {
+        seen.push(x);
+    });
+    return [seen, x];
+}
+`,
+    expected: [[2, 1], 100],
+  },
+  {
+    name: "an empty pattern binds nothing, as a parameter, a declaration, or a nested pattern",
+    source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    spawn(movers, { Position: { x: 2, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const seen: unknown[] = [];
+    each(movers, ({}) => {
+        seen.push("parameter");
+    });
+    each(movers, ({ Position: {} }) => {
+        seen.push("nested");
+    });
+    each(movers, (e) => {
+        const {} = e;
+        const {} = e.Position;
+        let { Position: {} } = e;
+        const {} = e.Velocity, { x } = e.Position;
+        seen.push(x);
+    });
+    each(movers, (e) => {
+        for (const {} = e.Position; seen.length < 8; ) seen.push("header");
+    });
+    return seen;
+}
+`,
+    expected: ["parameter", "parameter", "nested", "nested", 2, 1, "header", "header"],
+  },
+  {
+    name: "an empty pattern nested on a disabled optional slot throws a TypeError",
+    source: `export function scenario(): unknown {
+    const { storage } = guarded();
+    const seen: unknown[] = [];
+    each(storage, (e) => {
+        try {
+            const { Shield: {} } = e;
+            seen.push("enabled");
+        } catch (error) {
+            seen.push(error instanceof TypeError);
+        }
+    });
+    try {
+        each(storage, ({ Shield: {} }) => {
+            seen.push("enabled");
+        });
+    } catch (error) {
+        seen.push(error instanceof TypeError);
+    }
+    return seen;
+}
+`,
+    expected: [true, "enabled", true],
+  },
 ];
 
 describe("EmitFile", () => {

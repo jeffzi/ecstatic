@@ -297,6 +297,17 @@ export function declarationKind(list: Node): DeclarationKind {
 }
 
 /**
+ * The parameters a callback receives arguments through. A `this` parameter is not one: it types the
+ * function's `this` and is erased, so the view binds to the first parameter after it.
+ *
+ * @param fn - The callback.
+ * @returns The declared parameters in order, a `this` parameter left out.
+ */
+export function callbackParameters(fn: InlineCallback): ParameterDeclaration[] {
+  return fn.parameters.filter((param) => !isThisParameter(param));
+}
+
+/**
  * Whether a parameter is a `this` parameter, which types the function's `this` and is erased.
  *
  * @param param - The parameter to test.

@@ -35,7 +35,7 @@ import {
   SPAWN_TIMEOUT_MS,
 } from "../project.js";
 
-const CASE_COUNT = 20;
+const CASE_COUNT = 32;
 
 /** The path prefix of every case file, before its index. */
 const CASE_STEM = "app/case";
@@ -345,6 +345,35 @@ describe("printSpliced", () => {
         const printed = await printSpliced(session, source, preamble(), replacements);
 
         expect(printed.text).toBe(expected.join(newline));
+      },
+    );
+  });
+
+  describe("when a block replaces the statement on the line after another", () => {
+    it.each([
+      { name: "an ambient function", before: "declare function log(): void", separator: ";" },
+      { name: "an overload signature", before: "export function log(): void", separator: ";" },
+      {
+        name: "a signature in a nested block",
+        before: "{ function log(): void",
+        after: " }",
+        separator: ";",
+      },
+      { name: "a shorthand module", before: 'declare module "banana"', separator: ";" },
+      { name: "a function with a body", before: "function log(): void {}", separator: "" },
+      { name: "a variable", before: "const log = 1", separator: "" },
+      { name: "a closed signature", before: "declare function log(): void;", separator: "" },
+    ])(
+      "opens the block with '$separator' after $name",
+      async ({ before, after = "", separator }) => {
+        const { source } = await load(`${before}\neach(list);${after}\n`);
+        const replacements: Replacement[] = [
+          { target: nodeWithText(source, "each(list);"), node: createBlock([], false) },
+        ];
+
+        const printed = await printSpliced(session, source, preamble(), replacements);
+
+        expect(printed.text).toBe(`${PREAMBLE_TEXT}\n${before}\n${separator}{ }${after}\n`);
       },
     );
   });

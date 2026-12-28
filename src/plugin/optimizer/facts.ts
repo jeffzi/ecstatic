@@ -146,7 +146,11 @@ export interface Site {
   readonly callback: Callback | undefined;
   /** Why the call keeps its runtime call, in recorded order; empty while still a candidate. */
   readonly reasons: readonly Reason[];
-  /** The ecstatic sites inside this call's callback, in source order. */
+  /**
+   * The ecstatic sites inside an `each` or `query` call, its callback and every other operand
+   * alike, in source order; a site inside an inner `each` or `query` is in that one's `nested`.
+   * Empty for every other op, whose inner sites sit beside it.
+   */
   readonly nested: readonly Site[];
   /**
    * One shape for a single storage, one per element for an array literal of storages. Empty for a
@@ -289,8 +293,9 @@ export interface Callback {
    */
   readonly varDecls: readonly NodeID[];
   /**
-   * In source order, the `varDecls` that declare a name the first parameter's object pattern binds:
-   * such a `var` starts with the parameter's value, which a fresh per-row binding would lose.
+   * In source order, the declarations that take over a name the first parameter binds: the
+   * `varDecls` of such a name, which start with the parameter's value, and a function of the body
+   * itself with the view's name, which replaces it.
    */
   readonly paramRedeclarations: readonly NodeID[];
   /**

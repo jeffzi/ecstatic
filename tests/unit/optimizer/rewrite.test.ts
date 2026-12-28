@@ -17,6 +17,7 @@ import {
   type Session,
   SessionEndedError,
 } from "../../../src/plugin/optimizer/session.js";
+import { EmitProject, everyRun, RUN_TIMEOUT_MS, type RunCase } from "./emit/emit-project.js";
 import { locate } from "./locate.js";
 import {
   ASYNC_CALL,
@@ -32,6 +33,8 @@ import {
 } from "./main-project.js";
 import { ROW_LOOP } from "./printed.js";
 import {
+  caseFile,
+  caseFiles,
   closeProject,
   openProject,
   projectPath,
@@ -146,6 +149,132 @@ const QUERY_CALL = `query(world, [Spot], (q) => {
 });
 `;
 
+/** Imports and declares a world and two storages, for a call that holds another in an argument. */
+const HOLDER_PRELUDE = `import { archetype, component, createWorld, each, query, type Storage } from "../src/ecstatic/index.js";
+
+const Spot = component("Spot", { x: 0 });
+const Pin = component("Pin", { y: 0 });
+const Marker = archetype([Spot]);
+const Flag = archetype([Pin]);
+declare const world: ReturnType<typeof createWorld>;
+declare const markers: Storage<typeof Marker>;
+declare const flags: Storage<typeof Flag>;
+
+`;
+
+/** The path prefix of the files holding {@link HOLDER_CASES}, before their index. */
+const HOLDER_STEM = "app/holder";
+
+/** Calls that each hold an eligible call in an argument other than the callback. */
+const HOLDER_CASES = [
+  {
+    name: "an each holding a query in its storage",
+    rel: caseFile(HOLDER_STEM, 0),
+    outer: "each((() =>",
+    inner: "query(world",
+    source: `each((() => {
+    query(world, [Pin], (q) => {
+        q.Pin.y += 1;
+    });
+    return markers;
+})(), (e) => {
+    e.Spot.x += 1;
+});
+`,
+  },
+  {
+    name: "a query holding an each in its world",
+    rel: caseFile(HOLDER_STEM, 1),
+    outer: "query((() =>",
+    inner: "each(flags",
+    source: `query((() => {
+    each(flags, (f) => {
+        f.Pin.y += 1;
+    });
+    return world;
+})(), [Spot], (q) => {
+    q.Spot.x += 1;
+});
+`,
+  },
+] as const;
+
+/**
+ * Opens a scenario over a world whose one storage holds a row with Shield, then one without.
+ * Position.x numbers the rows from 1, and a loop visits the last row first.
+ */
+const GUARDED_SCENARIO = `import { query } from "../src/ecstatic/index.js";
+
+export function scenario(): unknown {
+    const { world, storage } = guarded();
+    const seen: number[] = [];
+`;
+
+/** An `each` statement of {@link GUARDED_SCENARIO} recording every row. */
+const EACH_SEEN = `each(storage, (e) => { seen.push(e.Position.x); });`;
+
+/** A `query` statement of {@link GUARDED_SCENARIO} recording every row. */
+const QUERY_SEEN = `query(world, [Position], (q) => { seen.push(q.Position.x); });`;
+
+/** A callback recording ten times the number of every row it visits. */
+const TENFOLD = `(e) => { seen.push(e.Position.x * 10); }`;
+
+/** Scenarios that each compile one call and keep another a runtime call. */
+const KEPT_CALL_CASES: readonly RunCase[] = [
+  {
+    name: "an each spreads its storage",
+    source: `${GUARDED_SCENARIO}    ${EACH_SEEN}
+    const one: [typeof storage] = [storage];
+    each(...one, ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 20, 10],
+  },
+  {
+    name: "a query spreads its target",
+    source: `${GUARDED_SCENARIO}    ${EACH_SEEN}
+    const target: [[typeof Position]] = [[Position]];
+    query(world, ...target, ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 20, 10],
+  },
+  {
+    name: "an each holds an each in its storage",
+    source: `${GUARDED_SCENARIO}    each((() => { ${EACH_SEEN} return storage; })(), ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 20, 10],
+  },
+  {
+    name: "an each holds an each in its filter",
+    source: `${GUARDED_SCENARIO}    each(storage, (() => { ${EACH_SEEN} return { all: [Shield] }; })(), ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 10],
+  },
+  {
+    name: "a query holds an each in its world",
+    source: `${GUARDED_SCENARIO}    query((() => { ${EACH_SEEN} return world; })(), [Position], ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 20, 10],
+  },
+  {
+    name: "an each holds a query in its storage",
+    source: `${GUARDED_SCENARIO}    each((() => { ${QUERY_SEEN} return storage; })(), ${TENFOLD});
+    return seen;
+}
+`,
+    expected: [2, 1, 20, 10],
+  },
+];
+
 const TWO_ROOTS_FILE = "app/two-roots.ts";
 const BROKEN_FILE = "app/broken.ts";
 const NESTED_FILE = "app/nested.ts";
@@ -170,6 +299,11 @@ function projectFiles(): Record<string, string> {
     [NESTED_FILE]: NESTED_SOURCE,
     [BAILING_FILE]: BAILING_SOURCE,
     [QUERY_FILE]: QUERY_PRELUDE + QUERY_CALL,
+    ...caseFiles(
+      HOLDER_STEM,
+      HOLDER_CASES.map(({ source }) => source),
+      HOLDER_PRELUDE,
+    ),
   });
 }
 
@@ -350,6 +484,47 @@ describe("createRewriter", () => {
           { op: "query", reason: "INTERNAL", pos: target, detail: THROWN },
         ]);
       });
+    });
+
+    describe("when a call holds an eligible one outside its callback", () => {
+      it.each(HOLDER_CASES)(
+        "compiles the held call alone and bails the outer one silently: $name",
+        async ({ outer, inner, source, rel }) => {
+          const rewritten = await rewriteFile(rel);
+
+          expect(keptCalls(outputText(rewritten), [outer, inner])).toStrictEqual([outer]);
+          expect(
+            rewritten.bails
+              .filter(({ op }) => op === "each" || op === "query")
+              .map(({ reason, pos }) => ({ reason, pos })),
+          ).toStrictEqual([
+            {
+              reason: "OP_NOT_REWRITTEN",
+              pos: locate(path(rel), HOLDER_PRELUDE + source, outer),
+            },
+          ]);
+        },
+      );
+    });
+
+    describe("when a module mixes a compiled call with one that keeps its runtime form", () => {
+      let project: EmitProject;
+
+      beforeAll(async () => {
+        project = await EmitProject.open();
+      }, SPAWN_TIMEOUT_MS);
+
+      afterAll(() => project.session.close());
+
+      it.each(KEPT_CALL_CASES)(
+        "runs as the runtime calls do, with checks on and stripped, when $name",
+        async ({ source, expected }) => {
+          const results = await project.runEverySetting(source, ["hoisted"]);
+
+          expect(results).toStrictEqual(everyRun(expected, ["hoisted"]));
+        },
+        RUN_TIMEOUT_MS,
+      );
     });
 
     describe("when one site fails", () => {

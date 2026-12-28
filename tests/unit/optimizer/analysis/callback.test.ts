@@ -559,6 +559,32 @@ const NODE_LIST_CASES: readonly NodeListCase[] = [
     marks: ["p;", "vx: any = 2", "id: any = 0"],
   },
   {
+    name: "the function declaration of the body itself that redeclares an identifier view",
+    source: `each(s, (e: any) => {
+	function other() {
+		function e() {}
+	}
+	{
+		function e() {}
+	}
+	function e(): void {}
+});`,
+    nodes: (callback) => callback.paramRedeclarations,
+    marks: ["function e(): void {}"],
+  },
+  {
+    name: "the var declarations that redeclare an identifier view",
+    source: `each(s, (e: any) => {
+	var e: any = 1, other = 2;
+	for (var e of [3]) {}
+	const inner = () => {
+		var e = 4;
+	};
+});`,
+    nodes: (callback) => callback.paramRedeclarations,
+    marks: ["e: any = 1", "e of [3]"],
+  },
+  {
     name: "the function-local reads of a function expression",
     source: `each(s, function visit(this: unknown, e) {
 	this;

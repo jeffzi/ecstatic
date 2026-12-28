@@ -204,6 +204,75 @@ describe("EmitFile", () => {
 `,
         expected: [2, 1, "undefined", 2, 1],
       },
+      {
+        name: "a callback redeclares its view with var, beside a loop that is inlined",
+        source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const other = { id: 0, Position: { x: 50, y: 0 }, Velocity: { dx: 0, dy: 0 } };
+    const seen: number[] = [];
+    each(movers, (e) => {
+        var e = other as typeof e;
+        seen.push(e.Position.x);
+    });
+    each(movers, (e) => {
+        for (var e of [other as typeof e]) seen.push(e.Position.x);
+        seen.push(e.Position.x);
+    });
+    each(movers, (e) => {
+        seen.push(e.Position.x);
+    });
+    return seen;
+}
+`,
+        expected: [50, 50, 50, 1],
+      },
+      {
+        name: "a callback declares a function named like its view, beside a loop that is inlined",
+        source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const seen: unknown[] = [];
+    try {
+        each(movers, (e) => {
+            seen.push(e.Position.x);
+            function e(): void {}
+        });
+    } catch (error) {
+        seen.push(error instanceof TypeError);
+    }
+    each(movers, ({ Position: p }) => {
+        seen.push(typeof p);
+        function p(): void {}
+    });
+    each(movers, (e) => {
+        seen.push(e.Position.x);
+    });
+    return seen;
+}
+`,
+        expected: [true, "function", 1],
+      },
+      {
+        name: "the call follows a function without a body or a semicolon",
+        source: `const movers = register(createWorld(), Mover);
+spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+const seen: number[] = [];
+declare function log(): void
+each(movers, (e) => {
+    seen.push(e.Position.x);
+});
+export declare function report(): void
+each(movers, (e) => {
+    seen.push(e.Position.x + 10);
+});
+
+export function scenario(): unknown {
+    return seen;
+}
+`,
+        expected: [1, 11],
+      },
     ])(
       "runs the body as the runtime call does when $name",
       async ({ source, expected }) => {
