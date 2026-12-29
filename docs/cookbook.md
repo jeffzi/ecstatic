@@ -595,9 +595,8 @@ for (const id of ids) {
 ```
 
 **Operating on all entities (no-ids form).** `enableMany(storage, overrides)` and
-`disableMany(storage, comps)` iterate the dense array directly without entity ID resolution. Only
-field values in `overrides` make `enableMany` resolve each entity, because their getters can despawn
-one. The single-entity loop must always resolve each entity.
+`disableMany(storage, comps)` iterate the dense array directly without entity ID resolution. The
+single-entity loop must always resolve each entity.
 
 ```typescript
 // Good: iterates dense array directly, no entity resolution
@@ -606,6 +605,27 @@ enableMany(enemies, { Active: true });
 // More expensive: resolves every entity ID
 for (const id of trackedIds) {
   enable(enemies, id, Active);
+}
+```
+
+**Giving entities the same field values.** `enableMany` reads each field value in `overrides` once
+per call and writes it to every entity, even when the value comes from a getter. To give each entity
+its own value, write the field per entity. Across the whole storage, enable the component first,
+then write the field in `each()`:
+
+```typescript
+enableMany(enemies, { Shield: true });
+each(enemies, [Shield], (e) => {
+  e.Shield.hp = e.Health.hp / 2;
+});
+```
+
+For a list of IDs, call `enable()` in a loop. `each()` would also visit the shielded entities that
+are not on the list:
+
+```typescript
+for (const id of ids) {
+  enable(enemies, id, Shield, { hp: get(enemies, id, Health.hp) / 2 });
 }
 ```
 

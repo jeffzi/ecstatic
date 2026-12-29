@@ -3,7 +3,6 @@ import { assert, describe, expect, it } from "vitest";
 import { ERROR_DISABLE_MANY_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
 import {
   type EntityId,
-  alive,
   archetype,
   components,
   createWorld,
@@ -25,15 +24,69 @@ const { ManyPosition: Position } = components({ ManyPosition: { x: 0, y: 0 } });
 const { ManyShield: Shield } = components({ ManyShield: { hp: 50, defense: 10 } });
 const { ManyStunned: Stunned } = components({ ManyStunned: {} });
 const { ManyOnFire: OnFire } = components({ ManyOnFire: {} });
+const { ManyWard: Ward } = components({
+  ManyWard: { hp: 50, effect: ref<{ charges: number }>() },
+});
 
-/** A world and its storage of positions with an optional shield and two optional tags. */
+const EFFECT = { charges: 1 };
+const WRITTEN_WARD = { effect: EFFECT, hp: 75 };
+const DEFAULT_WARD = { effect: undefined, hp: 50 };
+
+/** A storage of positions with an optional shield, ward and two optional tags. */
 function createStorage() {
-  const world = createWorld();
-  const storage = register(world, archetype([Position], [Shield, Stunned, OnFire]));
-  return { world, storage };
+  const storage = register(createWorld(), archetype([Position], [Shield, Stunned, OnFire, Ward]));
+  return { storage };
 }
 
 type ManyStorage = ReturnType<typeof createStorage>["storage"];
+
+/** Shield and ward values `enableMany` writes in the tests that run both forms or a getter. */
+interface ManyValues {
+  readonly ManyShield?: { readonly hp?: number; readonly defense?: number };
+  readonly ManyWard?: { readonly hp?: number; readonly effect?: { charges: number } };
+}
+
+/** Both forms of `enableMany`, for calls whose ID list names every entity of the storage. */
+const forms = [
+  {
+    form: "ids form",
+    apply: (storage: ManyStorage, ids: readonly EntityId[], values: ManyValues) => {
+      enableMany(storage, ids, values);
+    },
+  },
+  {
+    form: "all-rows form",
+    apply: (storage: ManyStorage, _ids: readonly EntityId[], values: ManyValues) => {
+      enableMany(storage, values);
+    },
+  },
+];
+
+/** Ids of every entity in `storage`. */
+function allIds(storage: ManyStorage): EntityId[] {
+  const ids: EntityId[] = [];
+  each(storage, (e) => {
+    ids.push(e.id);
+  });
+  return ids;
+}
+
+/** Ids a filtered `each()` visits. An early call caches matches the next write must refresh. */
+function wardedIds(storage: ManyStorage): Set<EntityId> {
+  const visited = new Set<EntityId>();
+  each(storage, { all: [Ward] }, (e) => {
+    visited.add(e.id);
+  });
+  return visited;
+}
+
+/** Ward values of each entity in `ids`. */
+function wardsOf(storage: ManyStorage, ids: readonly EntityId[]) {
+  return ids.map((id) => ({
+    effect: get(storage, id, Ward.effect),
+    hp: get(storage, id, Ward.hp),
+  }));
+}
 
 describe("enableMany with ids", () => {
   it("enables optional tag on listed entities, leaves unlisted unchanged", () => {
@@ -144,94 +197,7 @@ describe("enableMany with ids", () => {
   });
 });
 
-describe("enableMany values reads", () => {
-  it("writes a getter value that grows the storage to every row, reading it once per row", () => {
-    const { storage } = createStorage();
-    const idA = spawn(storage);
-    const idB = spawn(storage);
-    let reads = 0;
-    const values = {
-      get hp(): number {
-        reads += 1;
-        spawnMany(storage, 16);
-        return 75;
-      },
-    };
-
-    enableMany(storage, [idA, idB], { ManyShield: values });
-
-    expect(get(storage, idA, Shield.hp)).toBe(75);
-    expect(get(storage, idB, Shield.hp)).toBe(75);
-    expect(reads).toBe(2);
-  });
-
-  it("writes a getter value that despawns a sibling before a later listed id to that id's moved row", () => {
-    const { storage } = createStorage();
-    const idA = spawn(storage);
-    const sibling = spawn(storage);
-    const idB = spawn(storage);
-    const values = {
-      get hp(): number {
-        if (alive(storage, sibling)) {
-          despawn(storage, sibling);
-        }
-        return 75;
-      },
-    };
-
-    enableMany(storage, [idA, idB], { ManyShield: values });
-
-    expect(get(storage, idA, Shield.hp)).toBe(75);
-    expect(get(storage, idB, Shield.hp)).toBe(75);
-  });
-
-  it("writes a getter value that grows the storage to every existing row in the all-rows form", () => {
-    const { storage } = createStorage();
-    const idA = spawn(storage);
-    const idB = spawn(storage);
-    let reads = 0;
-    const values = {
-      get hp(): number {
-        reads += 1;
-        spawnMany(storage, 16);
-        return 75;
-      },
-    };
-
-    enableMany(storage, { ManyShield: values });
-
-    expect(get(storage, idA, Shield.hp)).toBe(75);
-    expect(get(storage, idB, Shield.hp)).toBe(75);
-    expect(reads).toBe(2);
-  });
-
-  it("enables no row when reading a value for a later one throws", () => {
-    const { storage } = createStorage();
-    const ids = [spawn(storage), spawn(storage)];
-    const visited: number[] = [];
-    const visitShielded = () => {
-      each(storage, { all: [Shield] }, (e) => {
-        visited.push(e.id);
-      });
-    };
-    visitShielded();
-    let reads = 0;
-    const values = {
-      get hp(): number {
-        reads += 1;
-        if (reads === 2) throw new Error("banana");
-        return 75;
-      },
-    };
-
-    expect(() => {
-      enableMany(storage, ids, { ManyShield: values });
-    }).toThrow("banana");
-    visitShielded();
-    expect(ids.map((id) => has(storage, id, Shield))).toStrictEqual([false, false]);
-    expect(visited).toStrictEqual([]);
-  });
-
+describe("enableMany values", () => {
   it("keeps a component enabled when values are written to it again", () => {
     const { storage } = createStorage();
     const id = spawn(storage, { ManyShield: true });
@@ -241,51 +207,88 @@ describe("enableMany values reads", () => {
     expect(has(storage, id, Shield)).toBe(true);
   });
 
-  it("keeps the current value of an absent or undefined field", () => {
+  it.each(forms)("$form keeps the current value of an absent or undefined field", ({ apply }) => {
     const { storage } = createStorage();
     const id = spawn(storage);
     enable(storage, id, Shield, { hp: 75, defense: 5 });
     disableMany(storage, [id], [Shield]);
 
     // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
-    enableMany(storage, [id], { ManyShield: { hp: undefined } });
+    apply(storage, [id], { ManyShield: { hp: undefined } });
 
     expect(get(storage, id, Shield.hp)).toBe(75);
     expect(get(storage, id, Shield.defense)).toBe(5);
   });
+
+  it.each(forms)("$form reads each field once and gives every entity that value", ({ apply }) => {
+    const { storage } = createStorage();
+    const ids = spawnMany(storage, 3);
+    const reads = { shieldHp: 0, defense: 0, wardHp: 0 };
+
+    apply(storage, ids, {
+      ManyShield: {
+        get hp(): number {
+          reads.shieldHp += 1;
+          return 70 + reads.shieldHp;
+        },
+        get defense(): number {
+          reads.defense += 1;
+          return 20 + reads.defense;
+        },
+      },
+      ManyWard: {
+        effect: EFFECT,
+        get hp(): number {
+          reads.wardHp += 1;
+          return 30 + reads.wardHp;
+        },
+      },
+    });
+
+    expect(reads).toStrictEqual({ shieldHp: 1, defense: 1, wardHp: 1 });
+    expect(ids.map((id) => get(storage, id, Shield.hp))).toStrictEqual([71, 71, 71]);
+    expect(ids.map((id) => get(storage, id, Shield.defense))).toStrictEqual([21, 21, 21]);
+    expect(wardsOf(storage, ids)).toStrictEqual(ids.map(() => ({ effect: EFFECT, hp: 31 })));
+  });
+
+  it.each([
+    {
+      call: "an empty ID list",
+      act: (values: ManyValues) => {
+        const { storage } = createStorage();
+        spawn(storage);
+        enableMany(storage, [], values);
+      },
+    },
+    {
+      call: "a storage with no entities",
+      act: (values: ManyValues) => {
+        const { storage } = createStorage();
+        enableMany(storage, values);
+      },
+    },
+  ])("reads no field for $call", ({ act }) => {
+    let reads = 0;
+
+    act({
+      ManyShield: {
+        get hp(): number {
+          reads += 1;
+          return 75;
+        },
+      },
+    });
+
+    expect(reads).toBe(0);
+  });
 });
 
 describe("enableMany when reading a value changes the storage", () => {
-  const { ManyWard: Ward } = components({
-    ManyWard: { hp: 50, effect: ref<{ charges: number }>() },
-  });
-
-  /** A storage of positions with an optional ward. */
-  function createWardStorage() {
-    const world = createWorld();
-    return register(world, archetype([Position], [Ward]));
-  }
-
-  type WardStorage = ReturnType<typeof createWardStorage>;
-
-  /** Ids a filtered `each()` visits. */
-  function wardedIds(storage: WardStorage): Set<number> {
-    const visited = new Set<number>();
-    each(storage, { all: [Ward] }, (e) => {
-      visited.add(e.id);
-    });
-    return visited;
-  }
-
-  const EFFECT = { charges: 1 };
-
-  /** Values whose `effect` getter, the first field read, calls `run` on its nth read. */
-  function wardValuesRunning(onNthRead: number, run: () => void) {
-    let reads = 0;
+  /** Ward values whose `effect` getter calls `run`. */
+  function wardValuesRunning(run: () => void) {
     return {
       get effect(): typeof EFFECT {
-        reads += 1;
-        if (reads === onNthRead) run();
+        run();
         return EFFECT;
       },
       hp: 75,
@@ -293,135 +296,163 @@ describe("enableMany when reading a value changes the storage", () => {
   }
 
   it.each([
-    { victim: "an id already written", onNthRead: 3, victimIndex: 1 },
-    { victim: "the id being written", onNthRead: 1, victimIndex: 0 },
-    { victim: "an id not yet written", onNthRead: 1, victimIndex: 2 },
-  ])(
-    "ids form errors with no component enabled when a read despawns $victim #checked",
-    ({ onNthRead, victimIndex }) => {
-      const storage = createWardStorage();
-      const ids = spawnMany(storage, 4);
-      const victim = ids[victimIndex];
-      assert(victim != null);
-      wardedIds(storage);
-      const values = wardValuesRunning(onNthRead, () => {
-        despawn(storage, victim);
-      });
-
-      expect(() => {
-        enableMany(storage, ids, { ManyWard: values });
-      }).toThrow(ERROR_STALE_ENTITY_ID);
-
-      const survivors = ids.filter((id) => id !== victim);
-      expect(survivors.map((id) => has(storage, id, Ward))).toStrictEqual([false, false, false]);
-      expect(wardedIds(storage)).toStrictEqual(new Set());
+    {
+      change: "grows the storage",
+      act: (storage: ManyStorage) => {
+        spawnMany(storage, 16);
+      },
     },
-  );
-
-  it.each([
-    { victim: "an entity already written", onNthRead: 2, victimIndex: 0 },
-    { victim: "the entity being written", onNthRead: 1, victimIndex: 0 },
-    { victim: "an entity not yet written", onNthRead: 1, victimIndex: 1 },
-    { victim: "the last row while writing it", onNthRead: 4, victimIndex: 3 },
-  ])(
-    "all-rows form enables every survivor when a read despawns $victim",
-    ({ onNthRead, victimIndex }) => {
-      const storage = createWardStorage();
-      const ids = spawnMany(storage, 4);
-      const victim = ids[victimIndex];
-      assert(victim != null);
-      wardedIds(storage);
-      const values = wardValuesRunning(onNthRead, () => {
-        despawn(storage, victim);
-      });
-
-      enableMany(storage, { ManyWard: values });
-
-      const survivors = ids.filter((id) => id !== victim);
-
-      expect(survivors.map((id) => get(storage, id, Ward.hp))).toStrictEqual([75, 75, 75]);
-      expect(survivors.map((id) => get(storage, id, Ward.effect))).toStrictEqual([
-        EFFECT,
-        EFFECT,
-        EFFECT,
-      ]);
-      expect(survivors.map((id) => has(storage, id, Ward))).toStrictEqual([true, true, true]);
-      expect(wardedIds(storage)).toStrictEqual(new Set(survivors));
+    {
+      change: "despawns an unlisted entity",
+      act: (storage: ManyStorage, unlisted: EntityId) => {
+        despawn(storage, unlisted);
+      },
     },
-  );
-
-  it.each([
-    { victim: "the entity being written", onNthRead: 1, victimIndex: 0 },
-    { victim: "the last row while writing it", onNthRead: 3, victimIndex: 2 },
-  ])(
-    "all-rows form leaves no value in a freed row when a read despawns $victim",
-    ({ onNthRead, victimIndex }) => {
-      const storage = createWardStorage();
-      const ids = spawnMany(storage, 4);
-      const victim = ids[victimIndex];
-      const [, , , last] = ids;
-      assert(victim != null && last != null);
-      // A second free slot: the victim's sparse entry then names the other freed row.
-      despawn(storage, last);
-      const values = wardValuesRunning(onNthRead, () => {
-        despawn(storage, victim);
-      });
-
-      enableMany(storage, { ManyWard: values });
-
-      const newcomers = spawnMany(storage, 2);
-
-      expect(newcomers.map((id) => has(storage, id, Ward))).toStrictEqual([false, false]);
-      // Enabling without values shows what the disabled component holds.
-      enableMany(storage, newcomers, { ManyWard: true });
-      expect(newcomers.map((id) => get(storage, id, Ward.effect))).toStrictEqual([
-        undefined,
-        undefined,
-      ]);
-      expect(newcomers.map((id) => get(storage, id, Ward.hp))).toStrictEqual([50, 50]);
-    },
-  );
-
-  it.each([
-    { change: "spawns an entity", victimIndex: undefined },
-    { change: "replaces the entity being written", victimIndex: 0 },
-    { change: "replaces an entity not yet written", victimIndex: 1 },
-  ])("all-rows form skips the newcomer when a read $change", ({ victimIndex }) => {
-    const storage = createWardStorage();
-    const ids = spawnMany(storage, 3);
-    const victim = victimIndex === undefined ? undefined : ids[victimIndex];
+  ])("ids form writes exactly the listed entities when a read $change", ({ act }) => {
+    const { storage } = createStorage();
+    const [first, listedA, second, listedB] = spawnMany(storage, 4);
+    assert(first != null && listedA != null && second != null && listedB != null);
+    const listed: EntityId[] = [listedA, listedB];
     wardedIds(storage);
-    const spawned: EntityId[] = [];
-    const values = wardValuesRunning(1, () => {
-      if (victim !== undefined) despawn(storage, victim);
-      spawned.push(spawn(storage));
+    const values = wardValuesRunning(() => {
+      act(storage, first);
+    });
+
+    enableMany(storage, listed, { ManyWard: values });
+
+    const unlisted = allIds(storage).filter((id) => !listed.includes(id));
+    expect(unlisted).toContain(second);
+    expect(wardsOf(storage, listed)).toStrictEqual([WRITTEN_WARD, WRITTEN_WARD]);
+    expect(listed.map((id) => has(storage, id, Ward))).toStrictEqual([true, true]);
+    expect(unlisted.filter((id) => has(storage, id, Ward))).toStrictEqual([]);
+    expect(wardedIds(storage)).toStrictEqual(new Set(listed));
+    // Enabling without values shows what the disabled component holds.
+    enableMany(storage, unlisted, { ManyWard: true });
+    expect(wardsOf(storage, unlisted)).toStrictEqual(unlisted.map(() => DEFAULT_WARD));
+  });
+
+  it("ids form errors with no entity changed when a read despawns a listed one #checked", () => {
+    const { storage } = createStorage();
+    const ids = spawnMany(storage, 4);
+    const victim = ids[2];
+    assert(victim != null);
+    wardedIds(storage);
+    const values = wardValuesRunning(() => {
+      despawn(storage, victim);
+    });
+
+    expect(() => {
+      enableMany(storage, ids, { ManyWard: values });
+    }).toThrow(ERROR_STALE_ENTITY_ID);
+
+    const survivors = ids.filter((id) => id !== victim);
+    expect(survivors.map((id) => has(storage, id, Ward))).toStrictEqual([false, false, false]);
+    expect(wardedIds(storage)).toStrictEqual(new Set());
+    // Enabling without values shows what the disabled component holds.
+    enableMany(storage, survivors, { ManyWard: true });
+    expect(wardsOf(storage, survivors)).toStrictEqual(survivors.map(() => DEFAULT_WARD));
+  });
+
+  it.each([
+    {
+      change: "grows the storage",
+      act: (storage: ManyStorage) => {
+        spawnMany(storage, 16);
+      },
+      count: 19,
+    },
+    {
+      change: "replaces an entity",
+      act: (storage: ManyStorage, victim: EntityId) => {
+        despawn(storage, victim);
+        spawn(storage);
+      },
+      count: 3,
+    },
+    {
+      change: "despawns an entity whose row the last one takes",
+      act: (storage: ManyStorage, victim: EntityId) => {
+        despawn(storage, victim);
+      },
+      count: 2,
+    },
+  ])("all-rows form writes every entity left alive when a read $change", ({ act, count }) => {
+    const { storage } = createStorage();
+    const [victim] = spawnMany(storage, 3);
+    assert(victim != null);
+    wardedIds(storage);
+    const values = wardValuesRunning(() => {
+      act(storage, victim);
     });
 
     enableMany(storage, { ManyWard: values });
 
-    const [newcomer] = spawned;
-    assert(newcomer != null);
+    const ids = allIds(storage);
+    expect(ids).toHaveLength(count);
+    expect(wardsOf(storage, ids)).toStrictEqual(ids.map(() => WRITTEN_WARD));
+    expect(ids.filter((id) => !has(storage, id, Ward))).toStrictEqual([]);
+    expect(wardedIds(storage)).toStrictEqual(new Set(ids));
+  });
 
+  it("all-rows form leaves nothing in the row a read frees", () => {
+    const { storage } = createStorage();
+    const [victim] = spawnMany(storage, 3);
+    assert(victim != null);
+    wardedIds(storage);
+    const values = wardValuesRunning(() => {
+      despawn(storage, victim);
+    });
+
+    enableMany(storage, { ManyWard: values });
+
+    const newcomer = spawn(storage);
     expect(has(storage, newcomer, Ward)).toBe(false);
     expect(wardedIds(storage)).not.toContain(newcomer);
     // Enabling without values shows what the disabled component holds.
     enable(storage, newcomer, Ward);
-    expect(get(storage, newcomer, Ward.effect)).toBeUndefined();
-    expect(get(storage, newcomer, Ward.hp)).toBe(50);
+    expect(wardsOf(storage, [newcomer])).toStrictEqual([DEFAULT_WARD]);
   });
 
-  it("all-rows form reaches every row when a read enables all rows of a larger storage", () => {
-    const storage = createWardStorage();
-    const larger = createWardStorage();
+  it.each(forms)("$form changes no entity when a read throws", ({ apply }) => {
+    const { storage } = createStorage();
+    const ids = spawnMany(storage, 2);
+    wardedIds(storage);
+    const values = {
+      effect: EFFECT,
+      get hp(): number {
+        throw new Error("banana");
+      },
+    };
+
+    expect(() => {
+      apply(storage, ids, { ManyWard: values });
+    }).toThrow("banana");
+
+    expect(ids.map((id) => has(storage, id, Ward))).toStrictEqual([false, false]);
+    expect(wardedIds(storage)).toStrictEqual(new Set());
+    // Enabling without values shows what the disabled component holds.
+    enableMany(storage, ids, { ManyWard: true });
+    expect(wardsOf(storage, ids)).toStrictEqual([DEFAULT_WARD, DEFAULT_WARD]);
+  });
+
+  it.each(forms)("$form keeps its own values when a read enables another storage", ({ apply }) => {
+    const { storage } = createStorage();
+    const { storage: larger } = createStorage();
     const ids = spawnMany(storage, 3);
-    spawnMany(larger, 8);
-    const values = wardValuesRunning(1, () => {
-      enableMany(larger, { ManyWard: { hp: 20 } });
-    });
+    const largerIds = spawnMany(larger, 8);
+    const nested = { effect: { charges: 2 }, hp: 20 };
+    const values = {
+      effect: EFFECT,
+      get hp(): number {
+        apply(larger, largerIds, { ManyWard: nested });
+        return 75;
+      },
+    };
 
-    enableMany(storage, { ManyWard: values });
+    apply(storage, ids, { ManyWard: values });
 
-    expect(ids.map((id) => get(storage, id, Ward.hp))).toStrictEqual([75, 75, 75]);
+    expect(wardsOf(storage, ids)).toStrictEqual(ids.map(() => WRITTEN_WARD));
+    expect(wardsOf(larger, largerIds)).toStrictEqual(largerIds.map(() => nested));
     expect(wardedIds(storage)).toStrictEqual(new Set(ids));
   });
 });
