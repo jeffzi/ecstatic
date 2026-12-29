@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** Keep a field's current value when the record passed to `set` holds `undefined` for
   it, instead of overwriting it. To clear a ref field, use the single-field form:
   `set(storage, id, Comp.field, undefined)`
+- **Breaking:** Ignore a property the component does not declare in the record passed to `set`,
+  instead of throwing. TypeScript still rejects one written in a record literal
 - **Breaking:** Reject every `Object.prototype` member name (`__proto__`, `constructor`, `toString`,
   and the rest) as a component name in `archetype()` and `Archetype()`. Rename any component that
   uses one
@@ -58,6 +60,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   names, relation targets included
 - Add no entity when `spawn` or `spawnMany` throws, and leave the component disabled when a getter
   in the record passed to `enable` throws
+- Store the values of a class instance's accessors when it is the record passed to `set`, instead of
+  dropping them
 - Treat every ID a slot has held as dead while the slot is empty, and stop treating ID 0 as alive in
   a world that has not spawned yet
 - Stop `querySources` from looping forever when its callback links the source to the target it

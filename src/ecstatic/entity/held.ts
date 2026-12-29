@@ -1,17 +1,18 @@
 /**
  * Values read from a caller's records before the write that stores them.
  *
- * `spawn`, `spawnMany` and `enableMany` read every value from the caller's
- * record here first, and only then resolve the dense rows they write, with no
- * user code in between. A getter on the record may spawn into the storage,
- * growing it and replacing its column arrays, or despawn an entity, moving
- * another one into a different dense row; a row resolved before the getter ran
- * would then receive the write in the wrong place. The single-entity writes in
+ * `spawn`, `spawnMany`, `enableMany` and the record form of `set` read every value from the
+ * caller's record here first, and only then resolve the dense rows they write, with no user code in
+ * between. A getter on the record may spawn into the storage, growing it and replacing its column
+ * arrays, or despawn an entity, moving another one into a different dense row; a row resolved
+ * before the getter ran would then receive the write in the wrong place. The writes in
  * `field-write.ts` hold nothing: they resolve the row again after each read.
  *
- * Each read value is held next to its field's `FieldColumn`. Growth swaps the
- * new array into the same `FieldColumn`, so a held column still names the live
- * array when the write runs, and the write is one flat pass over the frame.
+ * The first three hold each read value next to its field's `FieldColumn`. Growth
+ * swaps the new array into the same `FieldColumn`, so a held column still names the
+ * live array when the write runs, and the write is one flat pass over the frame.
+ * `set` holds the values alone, one slot per declared field: it reads them
+ * before it knows that the storage has columns for the component.
  *
  * A stack: a getter that calls one of them while its caller's values are being
  * read holds its own above them and releases back to where it started, so the
@@ -29,7 +30,8 @@ let top = 0;
  * The first free slot of the held stack.
  *
  * @returns The slot the next hold writes; capture it before holding a frame, then pass it to
- *   {@link writeHeldFields} or {@link writeHeldFieldsAt}, and to {@link releaseHeld}.
+ *   {@link writeHeldFields}, {@link writeHeldFieldsAt} or {@link writeHeldRecord}, and to
+ *   {@link releaseHeld}.
  */
 export function heldTop(): number {
   return top;
@@ -85,6 +87,36 @@ export function holdFieldValues(
       top += 2;
     }
   }
+}
+
+/**
+ * Read every declared field of a component from a caller's record onto the held stack: each field
+ * once, in `__ecstatic_fields` order, one slot per field. A tag declares no fields and holds
+ * nothing.
+ *
+ * @param comp - Component whose declared fields are read; it need not be on any storage.
+ * @param values - The caller's record. A property that names no declared field is never read; a
+ *   field that is absent or `undefined` holds `undefined`.
+ * @returns The index in `__ecstatic_fields` of the first field the record names, or -1 when it
+ *   names none. A record names a field it owns or inherits, whatever the value.
+ * @throws Whatever a getter on `values` throws; the caller releases its frame
+ */
+export function holdRecordValues(
+  comp: ComponentDescriptor,
+  values: Record<string, unknown>,
+): number {
+  const fields = comp.__ecstatic_fields;
+  let firstNamed = -1;
+  for (let i = 0; i < fields.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < fields.length
+    const field = fields[i]!;
+    const value = values[field];
+    hold(value);
+    if (firstNamed === -1 && (value !== undefined || field in values)) {
+      firstNamed = i;
+    }
+  }
+  return firstNamed;
 }
 
 /**
@@ -166,6 +198,37 @@ export function writeHeldFieldsAt(
     for (let k = 0; k < rowCount; k++) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- k < rowCount
       col[rows[k]!] = value;
+    }
+  }
+}
+
+/**
+ * Write the values {@link holdRecordValues} held into one row. Runs no user code.
+ *
+ * @param start - Held slot of the component's first declared field.
+ * @param comp - Component whose fields were held.
+ * @param columns - The component's field columns, from `storage.fieldColumns`.
+ * @param row - Dense row written. A field held as `undefined` keeps its current value there; a
+ *   boolean field stores `true` as 1 and any other value as 0.
+ */
+export function writeHeldRecord(
+  start: number,
+  comp: ComponentDescriptor,
+  columns: readonly FieldColumn[],
+  row: number,
+): void {
+  const defaultValues = comp.__ecstatic_default_values;
+  for (let i = 0; i < columns.length; i++) {
+    const value = held[start + i];
+    if (value === undefined) {
+      continue;
+    }
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
+    const col: { [i: number]: unknown } = columns[i]!.array;
+    if (typeof defaultValues[i] === "boolean") {
+      col[row] = value === true ? 1 : 0;
+    } else {
+      col[row] = value;
     }
   }
 }

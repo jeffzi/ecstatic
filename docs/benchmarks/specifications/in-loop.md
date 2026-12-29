@@ -528,8 +528,8 @@ each(storage, (e) => {
 ```
 
 **Rationale:** The record form takes a path of its own. The callback builds a record per row, and
-the call turns it into a list of entries. The call then checks that the entity is still alive and
-resolves the column of each field separately. A regression here and not in
+the call reads from it each field the component declares. The call then checks that the entity is
+still alive and writes the values it read. A regression here and not in
 [`set_required`](#set_required) points at the record handling.
 
 ---
@@ -552,7 +552,7 @@ each(storage, (e) => {
 ```
 
 **Rationale:** Differs from [`set_record`](#set_record) in the first step: the storage comes from
-the world's table of owning storages, with no ownership check. The entry list and the writes are the
+the world's table of owning storages, with no ownership check. The reads and the writes are the
 same.
 
 ---

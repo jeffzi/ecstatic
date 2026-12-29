@@ -27,9 +27,7 @@ export const ALLOC_BUDGETS: Readonly<Record<string, number>> = {
   get_1field: 0,
   get_2field: 0,
   set_1field: 0,
-  // `set(storage, id, Comp, record)` walks the record with `Object.entries`,
-  // which allocates the entries array and one pair per field.
-  set_record: 192,
+  set_record: 0,
   has: 0,
   has_any: 0,
   alive: 0,

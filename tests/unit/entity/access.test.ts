@@ -18,6 +18,7 @@ import {
   relation,
   set,
   spawn,
+  spawnMany,
 } from "../../../src/ecstatic/index.js";
 import { despawnOnRead, spawnVictim } from "../fixtures.js";
 
@@ -145,6 +146,179 @@ describe("set", () => {
     expect(get(storage, bystander, Position.x)).toBe(0);
   });
 
+  it("writes a getter value that grows the storage, reading it once", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const id = spawn(storage);
+    let reads = 0;
+    const values = {
+      get x(): number {
+        reads += 1;
+        spawnMany(storage, 16);
+        return 42;
+      },
+    };
+
+    set(storage, id, Position, values);
+
+    expect(get(storage, id, Position.x)).toBe(42);
+    expect(reads).toBe(1);
+  });
+
+  it("changes nothing when a getter throws", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const id = spawn(storage);
+    const values = {
+      x: 42,
+      get y(): number {
+        throw new Error("unreadable");
+      },
+    };
+
+    expect(() => {
+      set(storage, id, Position, values);
+    }).toThrow("unreadable");
+    expect(get(storage, id, Position.x)).toBe(0);
+  });
+
+  it.each([
+    {
+      inner: "writes another entity",
+      innerValues: { x: 1, y: 2 },
+      stored: { x: 1, y: 2 },
+    },
+    {
+      inner: "throws",
+      innerValues: {
+        x: 1,
+        get y(): number {
+          throw new Error("unreadable");
+        },
+      },
+      stored: { x: 0, y: 0 },
+    },
+  ])("keeps its own values when a getter calls set and that call $inner", (testCase) => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const other = spawn(storage);
+    const id = spawn(storage);
+    const values = {
+      x: 42,
+      get y(): number {
+        try {
+          set(storage, other, Position, testCase.innerValues);
+        } catch {
+          // The outer call goes on after the inner one failed.
+        }
+        return 43;
+      },
+    };
+
+    set(storage, id, Position, values);
+
+    expect({
+      x: get(storage, id, Position.x),
+      y: get(storage, id, Position.y),
+    }).toStrictEqual({ x: 42, y: 43 });
+    expect({
+      x: get(storage, other, Position.x),
+      y: get(storage, other, Position.y),
+    }).toStrictEqual(testCase.stored);
+  });
+
+  it("stores the values that a class instance computes in accessors", () => {
+    class Midpoint {
+      readonly #span: number;
+
+      constructor(span: number) {
+        this.#span = span;
+      }
+
+      get x(): number {
+        return this.#span / 2;
+      }
+
+      get y(): number {
+        return this.#span / 4;
+      }
+    }
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const id = spawn(storage);
+
+    set(storage, id, Position, new Midpoint(8));
+
+    expect(get(storage, id, Position.x)).toBe(4);
+    expect(get(storage, id, Position.y)).toBe(2);
+  });
+
+  it("ignores a property that names no field and writes the fields beside it", () => {
+    const world = createWorld();
+    const storage = register(world, archetype([Position]));
+    const id = spawn(storage);
+    const values = { banana: 7, x: 42 };
+
+    set(storage, id, Position, values);
+
+    expect(get(storage, id, Position.x)).toBe(42);
+    expect(get(storage, id, Position.y)).toBe(0);
+  });
+
+  it("stores a value other than true as false in a boolean field", () => {
+    const Switch = component("AccessSwitch", { on: true });
+    const world = createWorld();
+    const storage = register(world, archetype([Switch]));
+    const id = spawn(storage);
+    const values: object = { on: 1 };
+
+    set(storage, id, Switch, values);
+
+    expect(get(storage, id, Switch.on)).toBe(false);
+  });
+
+  describe("when the record names no field", () => {
+    const Badge = component("AccessBadge");
+    const Marker = component("AccessMarker", { size: 1 });
+    const values: object = { banana: 7 };
+
+    /** An entity whose marker is disabled. */
+    function createMarked() {
+      const storage = register(createWorld(), archetype([Position, Badge], [Marker]));
+      return { storage, id: spawn(storage, { AccessPos: { x: 3, y: 4 } }) };
+    }
+
+    it("writes nothing", () => {
+      const { storage, id } = createMarked();
+
+      set(storage, id, Position, values);
+
+      expect(get(storage, id, Position.x)).toBe(3);
+      expect(get(storage, id, Position.y)).toBe(4);
+    });
+
+    it.each([
+      { state: "not on the archetype", target: Velocity },
+      { state: "disabled on the entity", target: Marker },
+      { state: "a tag", target: Badge },
+    ])("accepts a component that is $state", ({ target }) => {
+      const { storage, id } = createMarked();
+
+      expect(() => {
+        set(storage, id, target, values);
+      }).not.toThrow();
+    });
+
+    it("errors on a stale entity ID #checked", () => {
+      const { storage, id } = createMarked();
+      despawn(storage, id);
+
+      expect(() => {
+        set(storage, id, Position, values);
+      }).toThrow(ERROR_STALE_ENTITY_ID);
+    });
+  });
+
   describe("when the record holds undefined for a field", () => {
     const Sheet = component("AccessSheet", {
       count: 0,
@@ -154,6 +328,13 @@ describe("set", () => {
       held: ref<string>(),
     });
     const Lamp = component("AccessLamp", { watts: 0, on: false });
+
+    /** Names the lamp's `watts` through an inherited accessor that returns `undefined`. */
+    class UnsetLamp {
+      get watts(): undefined {
+        return undefined;
+      }
+    }
 
     /** An entity whose sheet holds no default value and whose lamp is disabled. */
     function createSheet() {
@@ -186,15 +367,6 @@ describe("set", () => {
       }).toStrictEqual({ count: 3, lit: true, text: "kept", held: "kept", total: 9 });
     });
 
-    it("errors on an unknown field", () => {
-      const { storage, id } = createSheet();
-      const values: object = { banana: undefined };
-
-      expect(() => {
-        set(storage, id, Sheet, values);
-      }).toThrow("banana");
-    });
-
     it("errors for a disabled optional component #checked", () => {
       const { storage, id } = createSheet();
 
@@ -202,6 +374,27 @@ describe("set", () => {
         // @ts-expect-error the types reject an explicit undefined; JavaScript callers can still pass one
         set(storage, id, Lamp, { watts: undefined, on: undefined });
       }).toThrow("AccessLamp");
+    });
+
+    it("errors for a disabled optional component when the accessor is inherited #checked", () => {
+      const { storage, id } = createSheet();
+      const values: object = new UnsetLamp();
+
+      expect(() => {
+        set(storage, id, Lamp, values);
+      }).toThrow("AccessLamp");
+    });
+
+    it.each<{ holder: string; values: object }>([
+      { holder: "an own property", values: { watts: undefined } },
+      { holder: "an inherited accessor", values: new UnsetLamp() },
+    ])("errors for a component not on the archetype through $holder", ({ values }) => {
+      const storage = register(createWorld(), archetype([Sheet]));
+      const id = spawn(storage);
+
+      expect(() => {
+        set(storage, id, Lamp, values);
+      }).toThrow("AccessLamp not on this archetype");
     });
   });
 });
