@@ -9,8 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Add the `ecstatic/vite` plugin, which compiles eligible `each()` and `query()` calls, and most
-  component operations inside an `each()`, into direct column access at build time
+- Add the `ecstatic/vite` plugin, which speeds up eligible `each()` and `query()` calls, and most
+  component operations inside an `each()`, by compiling them at build time
 
 ### Changed
 
@@ -24,15 +24,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the rest) as a component name in `archetype()` and `Archetype()`. Rename any component that
   uses one
 - **Breaking:** Reject two different components with the same name in `archetype()` and
-  `Archetype()`, instead of letting the second replace the first. This can happen when two copies of
-  ecstatic are installed and each declares a component with that name
+  `Archetype()`, instead of letting the second replace the first. If two copies of ecstatic are
+  installed, keep only one; otherwise rename one of the components
 - **Breaking:** Reject an array as a component or relation field's default, as an object already is.
   Declare the field with `ref()` and set it on each entity
-- **Breaking:** Reject field names that clash with a declaration's own data or with what every
-  object inherits: `__proto__` everywhere, every other `Object.prototype` member name
-  (`constructor`, `toString`, `valueOf`, and the rest) and names starting with `__ecstatic_` in
-  components and relations, and `isRelation` and `constraints` in relations. Rename any field that
-  uses one
+- **Breaking:** Reject `__proto__` as a field name in components, relations, and resources; every
+  other `Object.prototype` member name (`constructor`, `toString`, `valueOf`, and the rest) and
+  names starting with `__ecstatic_` in components and relations; and `isRelation` and `constraints`
+  in relations. Rename any field that uses one
 - **Breaking:** Reject an assignment to a view's component slot (`e.Position = {...}`), which wrote
   no column and broke later passes. Write the component's fields instead: `e.Position.x = 1`
 - **Breaking:** Reject a relation at compile time in the record passed with a typed storage to
@@ -41,31 +40,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it gives an id `alive()` accepts. Pass an `EntityId` when writing the field
 - Include a view's `id`, component fields, and optional components in `Object.keys`,
   `JSON.stringify`, and spread, which used to leave them out
+- Reduce the cost of disabling a component, spawning into a despawned entity's slot, and linking an
+  entity to the target it already has
 
 ### Fixed
 
 - Keep the values passed to `set`, `enable`, `enableMany`, `link`, `setResource`, `spawn`, and
-  `spawnMany` when a getter in the record spawns an entity or returns a different value on a second
-  read
-- Keep those values, and the link made by `link`, when a getter in the record despawns an entity the
-  call does not name
+  `spawnMany`, and the link made by `link`, when a getter in the record spawns an entity, despawns
+  one the call does not name, or returns a different value on a second read
 - Throw, while debug checks are active, when a getter in the record passed to `set`, `enable`,
   `link`, `spawn`, `spawnMany`, or `enableMany` with an ID list despawns an entity the call names,
   relation targets included
-- Leave no partly built entity behind when `spawn` throws, and leave the component disabled when a
-  getter makes `enable` throw
+- Add no entity when `spawn` or `spawnMany` throws
+- Leave the component disabled when a getter in the record makes `enable` throw
 - Keep every ID a despawned slot has held dead until the slot is reused, and stop treating ID 0 as
   alive in a world that has not spawned yet
-- Leave the storage unchanged when `spawnMany` rejects a negative or fractional count, or when a
-  getter in the overrides uses up the last entity IDs
-- End a `querySources` walk whose callback links the source to the target it already has, and keep
-  that source's place in the order
+- Stop `querySources` from looping forever when its callback links the source to the target it
+  already has, and keep that source's place in the order
 - Throw when `querySources` gets a callback that is not a function, even when the target is stale or
   has no sources
 - Share an instance of an `Array`, `Date`, `Map`, or `Set` subclass held in a resource, instead of
   copying it into a plain container
-- Accept an identical re-declaration of a component or resource whose default holds `NaN` or an
-  invalid `Date`
+- Accept an identical re-declaration of a component or resource whose default holds `NaN`, or of a
+  resource whose default holds an invalid `Date`
 - Throw an error that names the resource when a value given to `resource` or `setResource` contains
   itself, instead of overflowing the stack
 - Keep an archetype's components and a relation's constraints unchanged when the array passed to
@@ -85,8 +82,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `process.env.NDEBUG`. Set `define: { NDEBUG: "true" }` in esbuild/Vite, or, without a bundler, set
   `globalThis.NDEBUG = true` before the package is first imported
 - **Breaking:** Lower the limits to 1,048,576 entities per world (was 16,777,216) and 1,023
-  generations per slot (was 536,870,911). A dead ID now matches a live entity again once its slot
-  has been recycled 1,023 times
+  generations per slot (was 536,870,911), so a dead ID matches a live entity again once its slot has
+  been recycled 1,023 times
 - Speed up `get`, `despawn`, and `alive` on recycled slots
 - Speed up view field access in `each` and `query` when components share field names
 
