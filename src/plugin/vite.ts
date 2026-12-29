@@ -41,6 +41,19 @@ type TransformContext = HookContext &
  * archetype declarations it uses are read from disk, so changes another plugin makes to those are not
  * seen.
  *
+ * In a dev server, an edit reloads the page when at least one module compiled from the edited file
+ * is stuck in an import cycle where no module accepts the update, even if another importer accepts
+ * it. A module counts as an importer of every file it was compiled from.
+ *
+ * When a module depends on an import that names no file yet:
+ *
+ * - The dev server compiles the module again, at its next request, after a change to any file, until
+ *   a compile finds the file. The plugin does not tell an open page when the file first appears.
+ * - A watch build watches the directory the file would be in, or the nearest one above it that
+ *   exists. It rebuilds for every edit in there until the watcher restarts, even once the file is
+ *   found. It watches no directory for a file imported by a package's or an alias's name, or whose
+ *   directory holds the root or overlaps an output directory: the next rebuild picks up that file.
+ *
  * @param options - Which project to rewrite and how to report calls that cannot be optimized.
  * @returns The plugin.
  * @throws TypeError when `options` holds a key other than `project` and `strict`, a `project` that
@@ -93,12 +106,16 @@ export default function ecstatic(options: EcstaticOptions = {}): Plugin {
 
 /**
  * What the compiles of one open environment read: for each module, by its id, the
- * {@link fileKey} of its own file and of every file it read since it last changed on disk. Vite can
- * finish a transform of a module's old text last, so one compile's files never replace another's.
+ * {@link fileKey} of its own file and of every file it read since it last changed on disk, and
+ * {@link ANY_FILE} while a compile since the latest change of any file needs it. Vite can finish a
+ * transform of a module's old text last, so one compile's files never replace another's.
  */
 type ReadFiles = Map<string, Set<string>>;
 
-/** Stands among the files a compile read for every file, when any file's change can change it. */
+/**
+ * Stands among the files a compile read for every file, when any file's change can change it: an
+ * import it depends on names no file yet, or its analysis threw.
+ */
 const ANY_FILE = "";
 
 /** The {@link fileKey} of every file whose change can change a compile. */
@@ -216,7 +233,8 @@ class ServedModules {
 
   /**
    * Records that a file changed on disk, and makes every open dev server environment transform the
-   * modules that read it again at their next request, even with HMR off.
+   * modules that read it, and those that any change can change, again at their next request, even
+   * with HMR off.
    *
    * @param file - The changed file, as Vite names it.
    * @returns The modules that read the file, each after its environment; one that any change can
@@ -234,7 +252,12 @@ class ServedModules {
     for (const [environment, node] of [...dependents, ...this.#dependents(ANY_FILE)]) {
       environment.moduleGraph.invalidateModule(node);
     }
-    for (const modules of this.#open.values()) modules.delete(file);
+    for (const modules of this.#open.values()) {
+      modules.delete(file);
+      // A marked module is invalidated by now, and its next compile marks it again if it still must.
+      // A compile never drops the mark itself, as one of older text can end last.
+      for (const read of modules.values()) read.delete(ANY_FILE);
+    }
     return dependents;
   }
 
@@ -422,8 +445,12 @@ async function transformModule(
   const { modules } = app;
   // Before the rewrite notes when it starts, or it would count as older than the change.
   if (await project.refresh(file, code)) await modules.changeFound(context.environment, id);
-  const rewritten = await rewriteCurrent(project, modules, file, code);
-  modules.record(context.environment, id, rewritten);
+  const rewritten = await rewriteCurrent(project, modules, {
+    environment: context.environment,
+    id,
+    file,
+    code,
+  });
   for (const consulted of rewritten.consulted) context.addWatchFile(consulted);
   if (build !== undefined) {
     for (const directory of missingDirectories(rewritten, build)) context.addWatchFile(directory);
@@ -491,26 +518,37 @@ function realPath(path: string): string {
     : join(realPath(dirname(path)), basename(path));
 }
 
+/** A module to rewrite for one environment. */
+interface ProgramModule {
+  readonly environment: Environment;
+  readonly id: string;
+  /** The module's file, as the project names it. */
+  readonly file: string;
+  readonly code: string;
+}
+
 /**
- * Rewrites a module until no file its rewrite read changed while it ran.
+ * Rewrites a module until no file its rewrite read changed while it ran, and records what the last
+ * rewrite read.
  *
  * @param project - The project that holds the module.
- * @param modules - When each file last changed.
- * @param file - The module's file, as the project names it.
- * @param code - The module's text.
+ * @param modules - When each file last changed, and what each environment's modules read.
+ * @param module - The module.
  * @returns The latest rewrite.
  * @throws When the project's session ended, or the rewrite fails.
  */
 async function rewriteCurrent(
   project: ServedProject,
   modules: ServedModules,
-  file: string,
-  code: string,
+  { environment, id, file, code }: ProgramModule,
 ): Promise<RewrittenModule> {
   for (;;) {
     const started = modules.now;
     const rewritten = await project.rewrite(file, code);
-    if (!modules.isStale(rewritten, started)) return rewritten;
+    if (modules.isStale(rewritten, started)) continue;
+    // With no await since the check: a change between the two would miss the module.
+    modules.record(environment, id, rewritten);
+    return rewritten;
   }
 }
 
