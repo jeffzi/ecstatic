@@ -21,13 +21,16 @@ import {
 } from "../errors.js";
 import { applyMaskAnd, applyMaskOr, refreshMatchersAll, refreshMatchersRows } from "../matcher.js";
 import { getRelationMeta } from "../relation.js";
-import type { FieldColumn, Storage, World } from "../world.js";
-import { alive, resolveEntityArch, validateEntity } from "./common.js";
+import type { Storage, World } from "../world.js";
+import { resolveEntityArch, validateEntity } from "./common.js";
+import { writeFieldOverrides } from "./field-write.js";
 import {
-  writeColumnValues,
-  writeColumnValuesWhileAlive,
-  writeFieldOverrides,
-} from "./field-write.js";
+  heldTop,
+  holdFieldValues,
+  releaseHeld,
+  writeHeldFields,
+  writeHeldFieldsAt,
+} from "./held.js";
 import type {
   AllNames,
   ArchetypeOfStorage,
@@ -132,8 +135,7 @@ export function disableOne(storage: Storage, di: number, comp: ComponentDescript
 // enable run by a getter while a caller's values are read resolves above the
 // caller's entries and releases back to them.
 const RESOLVED_VALUES: (Record<string, unknown> | undefined)[] = [];
-// Each resolved values record's field columns, looked up once per call rather than once per row.
-const RESOLVED_COLUMNS: (readonly FieldColumn[] | undefined)[] = [];
+const RESOLVED_COMPS: (ComponentDescriptor | undefined)[] = [];
 let resolvedTop = 0;
 const BATCH_DENSE_INDICES: number[] = [];
 
@@ -173,10 +175,8 @@ function resolveEnableOverrides(
       }
       rejectRelation(comp, "link");
       bits |= optionalBit(storage, comp);
-      const record = typeof values === "boolean" ? undefined : values;
-      RESOLVED_VALUES[resolvedTop] = record;
-      RESOLVED_COLUMNS[resolvedTop] =
-        record === undefined ? undefined : storage.fieldColumns.get(comp);
+      RESOLVED_VALUES[resolvedTop] = typeof values === "boolean" ? undefined : values;
+      RESOLVED_COMPS[resolvedTop] = comp;
       resolvedTop += 1;
     }
   } catch (error) {
@@ -187,24 +187,8 @@ function resolveEnableOverrides(
 }
 
 /**
- * Whether any resolved entry has field values to write, i.e. whether applying the frame can run
- * user code.
- *
- * @param resolvedBase - First resolved entry of the frame.
- * @returns `true` when at least one entry has a values record and columns to write it to.
- */
-function resolvedHasValues(resolvedBase: number): boolean {
-  for (let k = resolvedBase; k < resolvedTop; k++) {
-    if (RESOLVED_COLUMNS[k] !== undefined) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Write one entity's field values for every resolved entry that carries a values record; see
- * {@link writeColumnValues}.
+ * {@link writeFieldOverrides}.
  *
  * @param storage - Storage the entity lives in.
  * @param id - The entity written.
@@ -214,45 +198,43 @@ function resolvedHasValues(resolvedBase: number): boolean {
  */
 function writeResolvedValues(storage: Storage, id: EntityId, resolvedBase: number): void {
   for (let k = resolvedBase; k < resolvedTop; k++) {
-    const columns = RESOLVED_COLUMNS[k];
-    if (columns !== undefined) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- an entry with columns has a values record
-      writeColumnValues(storage, id, columns, RESOLVED_VALUES[k]!);
+    const values = RESOLVED_VALUES[k];
+    if (values !== undefined) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- every resolved entry has a component
+      writeFieldOverrides(storage, id, RESOLVED_COMPS[k]!, values);
     }
   }
 }
 
 /**
- * Write one entity's field values like {@link writeResolvedValues}, but stop without an error once
- * a getter has despawned the entity. The entity is checked alive after every read in production
- * builds too.
+ * Read the field values of every resolved entry that carries a values record onto the held stack,
+ * each declared field once; see {@link holdFieldValues}.
  *
- * @param storage - Storage the entity lives in.
- * @param id - The entity written.
+ * @param storage - Storage whose columns the values are held for.
  * @param resolvedBase - First resolved entry of the frame.
- * @throws Whatever a getter on a values record throws; the fields before it are already written
+ * @throws Whatever a getter on a values record throws; the caller releases its held frame
  */
-function writeResolvedValuesWhileAlive(storage: Storage, id: EntityId, resolvedBase: number): void {
-  for (let k = resolvedBase; k < resolvedTop && alive(storage, id); k++) {
-    const columns = RESOLVED_COLUMNS[k];
-    if (columns !== undefined) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- an entry with columns has a values record
-      writeColumnValuesWhileAlive(storage, id, columns, RESOLVED_VALUES[k]!);
+function holdResolvedValues(storage: Storage, resolvedBase: number): void {
+  for (let k = resolvedBase; k < resolvedTop; k++) {
+    const values = RESOLVED_VALUES[k];
+    if (values !== undefined) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- every resolved entry has a component
+      holdFieldValues(storage, RESOLVED_COMPS[k]!, values);
     }
   }
 }
 
 /**
  * Drop the resolved entries from `resolvedBase` up, releasing the scratch's
- * references to caller-supplied value records and to the storage's columns so
- * the module-level arrays do not pin them between calls.
+ * references to caller-supplied value records and to their components so the
+ * module-level arrays do not pin them between calls.
  *
  * @param resolvedBase - The `resolvedTop` captured before `resolveEnableOverrides` ran.
  */
 function releaseResolved(resolvedBase: number): void {
   for (let k = resolvedBase; k < resolvedTop; k++) {
     RESOLVED_VALUES[k] = undefined;
-    RESOLVED_COLUMNS[k] = undefined;
+    RESOLVED_COMPS[k] = undefined;
   }
   resolvedTop = resolvedBase;
 }
@@ -486,39 +468,24 @@ function resolveBatchIndices(storage: Storage, ids: readonly EntityId[]): void {
 }
 
 /**
- * Set presence bits on the rows listed in `BATCH_DENSE_INDICES[0, rowCount)`, then refresh the
- * matchers once. No user code may run between filling the list and this call.
- *
- * @param storage - Storage owning the rows; its mask and matcher caches are updated in place.
- * @param rowCount - Number of leading entries of `BATCH_DENSE_INDICES` that are live rows.
- * @param bits - Combined presence bits to set.
- */
-function enableResolvedRows(storage: Storage, rowCount: number, bits: number): void {
-  const entityMask = storage.mask;
-  for (let k = 0; k < rowCount; k++) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- k < rowCount; the caller populated BATCH_DENSE_INDICES[0..rowCount)
-    const di = BATCH_DENSE_INDICES[k]!;
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a live dense row
-    entityMask[di] = entityMask[di]! | bits;
-  }
-  refreshMatchersRows(storage, BATCH_DENSE_INDICES, rowCount, bits);
-}
-
-/**
  * Enable one or more optional components on one or more entities.
  *
  * Two forms:
  * - `enableMany(storage, ids, overrides)` — apply the record grammar to
  *   exactly the listed entities; unlisted entities stay unchanged.
  * - `enableMany(storage, overrides)` — apply to every entity alive once the
- *   record has been read. With no field values to write, this is a dense loop
- *   with no per-entity ID resolution.
+ *   values have been read, in a dense loop with no per-entity ID resolution.
  *
- * Mixed resume-vs-initialize states across entities behave per-entity. An empty archetype is a graceful no-op.
+ * Mixed resume-vs-initialize states across entities behave per-entity.
  *
- * Getters on the field values may spawn and despawn. In the all-rows form, an
- * entity they despawn is skipped, and one they spawn gets neither the values
- * nor the presence bits.
+ * Each declared field of a values record is read once per call, before any
+ * entity changes, and every entity gets that one value: a ref field stores the
+ * same reference in all of them. A call that covers no entity (an empty id
+ * list, or a storage with no entities) reads no field and changes nothing.
+ *
+ * A getter on a values record may spawn and despawn. In the all-rows form, an
+ * entity it spawns gets the values and the presence bits like the others. In
+ * the ids form, only the listed entities do.
  *
  * @param storage - Storage the entities live in; its mask, columns, and matcher caches are
  *   updated in place.
@@ -528,11 +495,9 @@ function enableResolvedRows(storage: Storage, rowCount: number, bits: number): v
  * @throws If a key names no component on the archetype; no row is changed
  * @throws If a key names a relation component (link/unlink own relation toggles); no row is changed
  * @throws If a key names a component that is not optional on the archetype; no row is changed
- * @throws If DEBUG and an id is stale or belongs to another storage (ids form); no row is changed
- * @throws If DEBUG and a getter despawned a listed entity (ids form); values already written stay,
- *   and no presence bit is set
- * @throws Whatever a getter on `overrides` or on a values record throws; values already written
- *   stay, and no presence bit is set
+ * @throws If DEBUG and an id is stale, despawned by a getter included, or belongs to another
+ *   storage (ids form); no row is changed
+ * @throws Whatever a getter on `overrides` or on a values record throws; no row is changed
  */
 export function enableMany<S extends Storage>(
   storage: S,
@@ -560,34 +525,37 @@ export function enableMany(
   }
 
   const resolvedBase = resolvedTop;
+  const heldBase = heldTop();
   const bits = resolveEnableOverrides(storage, overrides);
   try {
+    const covered = ids === undefined ? storage.n : ids.length;
+    if (covered === 0) {
+      return;
+    }
+    holdResolvedValues(storage, resolvedBase);
     if (ids === undefined) {
-      enableAllRows(storage, resolvedBase, bits);
+      enableAllRows(storage, heldBase, bits);
     } else {
-      enableListedRows(storage, ids, resolvedBase, bits);
+      enableListedRows(storage, ids, heldBase, bits);
     }
   } finally {
+    releaseHeld(heldBase);
     releaseResolved(resolvedBase);
   }
 }
 
 /**
- * The all-rows form of `enableMany`. With no values to write no user code runs, so the presence
- * bits are set in one dense loop; otherwise see {@link enableAllWithValues}.
+ * The all-rows form of `enableMany`, once the values are held: write them to every row and set the
+ * presence bits. Runs no user code.
  *
- * @param storage - Storage whose entities are all enabled.
- * @param resolvedBase - First resolved entry of the frame.
+ * @param storage - Storage whose entities are all enabled; its mask, columns, and matcher caches
+ *   are updated in place.
+ * @param heldBase - First held slot of the call's values.
  * @param bits - Combined presence bits of the resolved components.
- * @throws Whatever a getter on a values record throws; entities before it keep their written
- *   values, and no presence bit has been set
  */
-function enableAllRows(storage: Storage, resolvedBase: number, bits: number): void {
-  if (resolvedHasValues(resolvedBase)) {
-    enableAllWithValues(storage, resolvedBase, bits);
-    return;
-  }
+function enableAllRows(storage: Storage, heldBase: number, bits: number): void {
   const n = storage.n;
+  writeHeldFields(heldBase, heldTop(), 0, n);
   const entityMask = storage.mask;
   for (let di = 0; di < n; di++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- di < n
@@ -597,66 +565,33 @@ function enableAllRows(storage: Storage, resolvedBase: number, bits: number): vo
 }
 
 /**
- * Write field values to every entity of a storage, then set the presence bits on those still
- * alive. The entities are the ones alive when the call starts, held by id: a getter that despawns
- * one moves another into its row, and a getter that spawns can reuse that row.
+ * The ids form of `enableMany`, once the values are held: resolve every row, then write the values
+ * and set the presence bits. Runs no user code, so the rows stay valid for the whole write.
  *
- * @param storage - Storage whose entities are all enabled.
- * @param resolvedBase - First resolved entry of the frame.
- * @param bits - Combined presence bits of the resolved components.
- * @throws Whatever a getter on a values record throws; entities before it keep their written
- *   values, and no presence bit has been set
- */
-function enableAllWithValues(storage: Storage, resolvedBase: number, bits: number): void {
-  const ids = storage.entities.slice(0, storage.n);
-  for (const id of ids) {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entities holds packed ids
-    writeResolvedValuesWhileAlive(storage, id as EntityId, resolvedBase);
-  }
-  const sparse = storage.sparse;
-  let rowCount = 0;
-  for (const id of ids) {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entities holds packed ids
-    if (alive(storage, id as EntityId)) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- the entity is alive, so its sparse slot is populated
-      BATCH_DENSE_INDICES[rowCount] = sparse[entityIndex(id)]!;
-      rowCount += 1;
-    }
-  }
-  enableResolvedRows(storage, rowCount, bits);
-}
-
-/**
- * The ids form of `enableMany`: validate every id, write each entity's field values, then resolve
- * every row and set the presence bits. Rows are resolved after the last getter has run, since a
- * getter can move or despawn any listed entity.
- *
- * @param storage - Storage the entities live in.
+ * @param storage - Storage the entities live in; its mask, columns, and matcher caches are updated
+ *   in place.
  * @param ids - Entities to enable on.
- * @param resolvedBase - First resolved entry of the frame.
+ * @param heldBase - First held slot of the call's values.
  * @param bits - Combined presence bits of the resolved components.
  * @throws If DEBUG and an id is stale or belongs to another storage; no row has been changed
- * @throws If DEBUG and a getter despawned a listed entity; values already written stay, and no
- *   presence bit has been set
- * @throws Whatever a getter on a values record throws; entities before it keep their written
- *   values, and no presence bit has been set
  */
 function enableListedRows(
   storage: Storage,
   ids: readonly EntityId[],
-  resolvedBase: number,
+  heldBase: number,
   bits: number,
 ): void {
-  if (resolvedHasValues(resolvedBase)) {
-    for (const eid of ids) {
-      validateEntity(storage, eid);
-    }
-    for (const eid of ids) {
-      writeResolvedValues(storage, eid, resolvedBase);
-    }
-  }
   resolveBatchIndices(storage, ids);
-  enableResolvedRows(storage, ids.length, bits);
+  const rowCount = ids.length;
+  writeHeldFieldsAt(heldBase, heldTop(), BATCH_DENSE_INDICES, rowCount);
+  const entityMask = storage.mask;
+  for (let k = 0; k < rowCount; k++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- k < rowCount; resolveBatchIndices populated BATCH_DENSE_INDICES[0..rowCount)
+    const di = BATCH_DENSE_INDICES[k]!;
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a live dense row
+    entityMask[di] = entityMask[di]! | bits;
+  }
+  refreshMatchersRows(storage, BATCH_DENSE_INDICES, rowCount, bits);
 }
 
 /**

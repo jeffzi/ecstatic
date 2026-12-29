@@ -1,21 +1,22 @@
 /**
  * Values read from a caller's records before the write that stores them.
  *
- * A write that takes a values or overrides record reads every value from it
- * here first, and only then resolves the dense row it writes, with no user
- * code in between. A getter on the record may spawn into the storage, growing
- * it and replacing its column arrays, or despawn an entity, moving another one
- * into a different dense row; a row resolved before the getter ran would then
- * receive the write in the wrong place.
+ * `spawn`, `spawnMany` and `enableMany` read every value from the caller's
+ * record here first, and only then resolve the dense rows they write, with no
+ * user code in between. A getter on the record may spawn into the storage,
+ * growing it and replacing its column arrays, or despawn an entity, moving
+ * another one into a different dense row; a row resolved before the getter ran
+ * would then receive the write in the wrong place. The single-entity writes in
+ * `field-write.ts` hold nothing: they resolve the row again after each read.
  *
  * Each read value is held next to its field's `FieldColumn`. Growth swaps the
  * new array into the same `FieldColumn`, so a held column still names the live
  * array when the write runs, and the write is one flat pass over the frame.
  *
- * A stack: a getter that writes while its caller's values are being read
- * holds its own above them and releases back to where it started, so the
- * caller's held values are never overwritten. Reused across calls, so a write
- * allocates nothing once the stack has reached its deepest nesting.
+ * A stack: a getter that calls one of them while its caller's values are being
+ * read holds its own above them and releases back to where it started, so the
+ * caller's held values are never overwritten. Reused across calls, so the stack
+ * allocates nothing once it has reached its deepest nesting.
  */
 
 import type { ComponentDescriptor } from "../component.js";
@@ -28,7 +29,7 @@ let top = 0;
  * The first free slot of the held stack.
  *
  * @returns The slot the next hold writes; capture it before holding a frame, then pass it to
- *   {@link writeHeldFields} and {@link releaseHeld}.
+ *   {@link writeHeldFields} or {@link writeHeldFieldsAt}, and to {@link releaseHeld}.
  */
 export function heldTop(): number {
   return top;
@@ -135,9 +136,37 @@ export function holdBirthValues(
  */
 export function writeHeldFields(start: number, end: number, row: number, count: number): void {
   for (let slot = start; slot < end; slot += 2) {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- holdFieldValues holds a FieldColumn in every even slot of a pair
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- holdFieldValues and holdBirthValues hold a FieldColumn in every even slot of a pair
     const column = held[slot] as FieldColumn;
     fillRows(column.array, row, count, held[slot + 1]);
+  }
+}
+
+/**
+ * Write the column and value pairs held from `start` to `end` into a list of rows. Runs no user
+ * code.
+ *
+ * @param start - First held slot of the pairs.
+ * @param end - Slot after the last pair.
+ * @param rows - Dense rows written, each with the same values; only `rows[0..rowCount)` are read,
+ *   so a longer scratch buffer is fine.
+ * @param rowCount - Number of leading entries of `rows` that are valid.
+ */
+export function writeHeldFieldsAt(
+  start: number,
+  end: number,
+  rows: readonly number[],
+  rowCount: number,
+): void {
+  for (let slot = start; slot < end; slot += 2) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- holdFieldValues holds a FieldColumn in every even slot of a pair
+    const column = held[slot] as FieldColumn;
+    const col: { [i: number]: unknown } = column.array;
+    const value = held[slot + 1];
+    for (let k = 0; k < rowCount; k++) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- k < rowCount
+      col[rows[k]!] = value;
+    }
   }
 }
 
