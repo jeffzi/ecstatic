@@ -128,8 +128,7 @@ interface RowCtx {
  * @param fieldName - Declared field name on `comp`.
  * @param value - New value, stored by reference; on a boolean field `true`
  *   is encoded as 1 and any other value as 0, matching the Uint8Array column.
- * @throws Whatever {@link resolveFieldColumn} throws when the component or
- *   field cannot be resolved on the archetype.
+ * @throws Whatever {@link resolveFieldColumn} throws
  */
 function writeField(
   row: RowCtx,
@@ -155,6 +154,8 @@ function writeField(
  * @returns The current field value
  * @throws If the entity ID is stale or from another storage (under DEBUG)
  * @throws If the component or field cannot be resolved on the archetype
+ * @throws If the component is an optional disabled on the entity (under DEBUG)
+ * @throws If the entity's sparse slot is empty (invariant guard, unreachable for a validated id)
  */
 export function get<V>(storageOrWorld: Storage | World, id: EntityId, field: FieldDescriptor<V>): V;
 export function get(
@@ -330,6 +331,7 @@ function entityRow(storage: Storage, id: EntityId): RowCtx {
  *   disabled on this entity, the entity is unlinked (0 sentinel), or the
  *   target has since been despawned (stale generation).
  * @throws If the relation is not on the entity's archetype
+ * @throws If the entity's sparse slot is empty (invariant guard, unreachable for a live id)
  */
 export function getTarget<R extends Relation>(
   world: World,

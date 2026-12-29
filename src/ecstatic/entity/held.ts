@@ -40,7 +40,7 @@ export function heldTop(): number {
 /**
  * Push one value onto the held stack.
  *
- * @param value - The value to hold, already read from the caller's record.
+ * @param value - The value to hold: one read from the caller's record, or one derived from it.
  */
 export function hold(value: unknown): void {
   held[top] = value;
