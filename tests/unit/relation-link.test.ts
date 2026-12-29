@@ -22,7 +22,7 @@ import {
   unlink,
 } from "../../src/ecstatic/index.js";
 import { getRelationMeta } from "../../src/ecstatic/relation.js";
-import { despawnOnRead, rowOf, spendGenerations } from "./fixtures.js";
+import { despawnOnRead, rowOf, spawnVictim, spendGenerations } from "./fixtures.js";
 
 const { LinkSpec_Comp } = components({ LinkSpec_Comp: { x: 0, y: 0 } });
 
@@ -319,6 +319,21 @@ describe("link values reads", () => {
       link(world, source, Rel, newTarget, values);
     }).toThrow("LinkDespawnTarget_Rel");
     expect(getTarget(world, source, Rel)).toBe(oldTarget);
+  });
+
+  it("throws and leaves the other rows alone when a getter despawns the source #checked", () => {
+    const Rel = relation("LinkDespawnSource_Rel", [], { weight: 0 });
+    const world = createWorld();
+    const storage = register(world, archetype([LinkSpec_Comp], [Rel]));
+    const { bystander, victim } = spawnVictim(world, storage);
+    link(world, bystander, Rel, bystander, { weight: 7 });
+    const values = despawnOnRead(storage, victim, "weight", 3);
+
+    expect(() => {
+      link(world, victim, Rel, bystander, values);
+    }).toThrow(ERROR_STALE_ENTITY_ID);
+    expect(get(storage, bystander, Rel.weight)).toBe(7);
+    expect(getSources(world, Rel, bystander)).toStrictEqual([bystander]);
   });
 
   it("keeps the current value of an absent or undefined field", () => {

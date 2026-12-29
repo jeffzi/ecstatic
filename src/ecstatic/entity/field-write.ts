@@ -6,7 +6,7 @@
  * arrays, or despawn an entity, moving another one into a different dense row.
  * Each write here takes its column from the field's `FieldColumn`, which growth
  * updates in place, and resolves the entity's row after the value is read, so
- * no write lands in a dropped array or a row the entity has left.
+ * no write to a live entity lands in a dropped array or a row it has left.
  */
 
 import type { ComponentDescriptor } from "../component.js";
@@ -22,7 +22,7 @@ import { alive } from "./common.js";
  * The row is resolved again after every read.
  *
  * @param storage - Storage the entity lives in.
- * @param id - The entity written; the write stops once a getter on `values` has despawned it.
+ * @param id - The entity written. It must stay alive until the last read; only debug builds check.
  * @param columns - The component's field columns, from `storage.fieldColumns`.
  * @param values - Fields to patch, stored by reference (no clone); a field absent from the
  *   record or set to `undefined` keeps its current slot value.
@@ -36,8 +36,18 @@ export function writeColumnValues(
   columns: readonly FieldColumn[],
   values: Record<string, unknown>,
 ): void {
-  if (!writeColumnValuesWhileAlive(storage, id, columns, values) && DEBUG) {
-    throw new Error(ERROR_STALE_ENTITY_ID);
+  const index = entityIndex(id);
+  for (let i = 0; i < columns.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
+    const column = columns[i]!;
+    const value = values[column.field];
+    if (DEBUG && !alive(storage, id)) {
+      throw new Error(ERROR_STALE_ENTITY_ID);
+    }
+    if (value !== undefined) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- a live entity's sparse slot is populated, and DEBUG checked it is alive; NDEBUG treats a dead entity as caller error
+      writeSlot(column.array, storage.sparse[index]!, value);
+    }
   }
 }
 

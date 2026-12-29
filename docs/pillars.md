@@ -145,6 +145,12 @@ One deliberate exception: `despawn` of a stale ID is a defined no-op, always, no
 cleanup and multi-system teardown despawn IDs they cannot know are still alive; that pattern is
 correct, not an error.
 
+A property of a values record can be a getter, so user code can run while `spawn`, `set`, `enable`,
+`link` or a batch form reads its values. That code may compute, and it may create or delete other
+entities: the values still land on the entity the caller named. Deleting an entity the caller named
+is a dead-ID error like any other, and only debug builds report it. `enableMany` without an ID list
+names no entity, so it skips the ones a getter deletes, in every build.
+
 ## 6. Views are ephemeral; IDs are the durable handle
 
 The `e` view inside an `each()`/`query()` callback is valid only for the current callback invocation

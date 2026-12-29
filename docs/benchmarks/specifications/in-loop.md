@@ -250,8 +250,9 @@ each(storage, (e) => {
 ```
 
 **Rationale:** Adds the values path to [`enable`](#enable). The callback builds a record per row,
-and the call reads each declared field from it. After each read, the call checks that the entity is
-still alive and resolves the row again before the write. The mask write follows, as in the bit flip.
+and the call reads each declared field from it. After each read, the call resolves the row again
+before the write; only debug checks also test that the entity is still alive. The mask write
+follows, as in the bit flip.
 
 ---
 

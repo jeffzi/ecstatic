@@ -45,10 +45,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Keep the values passed to `set`, `enable`, `enableMany`, `link`, `setResource`, `spawn`, and
   `spawnMany` when a getter in the record spawns an entity or returns a different value on a second
   read
-- Keep those values, and the link made by `link`, when a getter in the record despawns another
-  entity
+- Keep those values, and the link made by `link`, when a getter in the record despawns an entity the
+  call does not name
 - Throw, while debug checks are active, when a getter in the record passed to `set`, `enable`,
-  `link`, or `enableMany` with an ID list despawns the entity being written
+  `link`, `spawn`, `spawnMany`, or `enableMany` with an ID list despawns an entity the call names,
+  relation targets included
 - Leave no partly built entity behind when `spawn` throws, and leave the component disabled when a
   getter makes `enable` throw
 - Keep every ID a despawned slot has held dead until the slot is reused, and stop treating ID 0 as
