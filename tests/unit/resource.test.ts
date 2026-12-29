@@ -125,10 +125,13 @@ describe("resource", () => {
       );
     });
 
-    it("accepts the __ecstatic_ prefix, which only components and relations reserve", () => {
-      const Prefixed = resource("ResourceTestEcstaticPrefix", { __ecstatic_custom: 7 });
+    it.each([
+      { field: "__ecstatic_custom", name: "ResourceTestEcstaticPrefix" },
+      { field: "constructor", name: "ResourceTestInheritedName" },
+    ])("accepts $field, which only components and relations reserve", ({ field, name }) => {
+      const Accepted = resource(name, { [field]: 7 });
 
-      expect(getResource(createWorld(), Prefixed)).toStrictEqual({ __ecstatic_custom: 7 });
+      expect(getResource(createWorld(), Accepted)).toStrictEqual({ [field]: 7 });
     });
   });
 

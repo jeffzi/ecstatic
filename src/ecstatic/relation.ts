@@ -130,8 +130,9 @@ export function getRelationMeta(value: unknown): RelationDescriptor | undefined 
  * @throws If `defaults` is not a plain object.
  * @throws If `defaults` has a field named `target`, `isRelation` or
  *   `constraints`.
- * @throws If a field name is not an ASCII identifier, is `__proto__`, or starts
- *   with `__ecstatic_`.
+ * @throws If a field name is not an ASCII identifier, is an own property name of
+ *   `Object.prototype` (`constructor`, `toString`, `__proto__` and the rest), or
+ *   starts with `__ecstatic_`.
  * @throws If a default is an object or array that neither `ref()` nor a width
  *   constructor made.
  * @throws If `name` is already registered with a different shape.

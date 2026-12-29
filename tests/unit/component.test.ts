@@ -57,10 +57,35 @@ describe("component", () => {
     it.each([
       { field: "__proto__", name: "ComponentSpecReserved_proto" },
       { field: "__ecstatic_custom", name: "ComponentSpecReserved_prefix" },
+      { field: "constructor", name: "ComponentSpecReserved_inherited" },
     ])("rejects the reserved field name $field", ({ field, name }) => {
       expect(() => {
         component(name, { [field]: 0 });
-      }).toThrow(field);
+      }).toThrow(new RegExp(`'${field}'.*${name}`));
+    });
+
+    it("leaves the component name free after rejecting a field name", () => {
+      expect(() => {
+        component("ComponentSpecRejected_single", { constructor: 0 });
+      }).toThrow("constructor");
+
+      expect(() => component("ComponentSpecRejected_single", { x: 0 })).not.toThrow();
+    });
+
+    it("registers no entry of a components() call that has a rejected field name", () => {
+      expect(() => {
+        components({
+          ComponentSpecRejected_sibling: { x: 0 },
+          ComponentSpecRejected_batch: { constructor: 0 },
+        });
+      }).toThrow(/'constructor'.*ComponentSpecRejected_batch/);
+
+      expect(() => {
+        components({
+          ComponentSpecRejected_sibling: { y: 0 },
+          ComponentSpecRejected_batch: { y: 0 },
+        });
+      }).not.toThrow();
     });
 
     it.each([

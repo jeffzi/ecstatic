@@ -2,8 +2,8 @@
  * Component system: define components with typed fields and defaults.
  * Module-level name registry returns existing descriptors for equal shapes
  * and throws on shape conflicts.
- * Fields are validated against the pattern ^[A-Za-z_][A-Za-z0-9_]*$; `__proto__` and names starting
- * with `__ecstatic_` are reserved.
+ * Fields are validated against the pattern ^[A-Za-z_][A-Za-z0-9_]*$; the own property names of
+ * `Object.prototype`, `__proto__` among them, and names starting with `__ecstatic_` are reserved.
  * Field order is deterministic (byte-order sorted).
  * Reference fields hold any value, such as an entity ID, handle or object, by reference.
  * Width markers (f32, i32, etc.) select TypedArray constructors for storage.
@@ -166,18 +166,33 @@ const FIELD_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const INTERNAL_KEY_PREFIX = "__ecstatic_";
 
 /**
+ * Names every object inherits, which no component field may take.
+ *
+ * Field writes read `values[field]` from the caller's record and keep the current value when that is
+ * `undefined`. For a field named `toString`, a record that omits it would yield the inherited
+ * function instead, and the write would store it.
+ */
+const INHERITED_NAMES: ReadonlySet<string> = new Set(
+  // Read from the running engine so a name it adds to Object.prototype is reserved too
+  Object.getOwnPropertyNames(Object.prototype),
+);
+
+/**
  * Validates a field name against `^[A-Za-z_][A-Za-z0-9_]*$` and the reserved names.
  *
  * Shared by `component()`, `relation()` and `resource()`. `__proto__` is reserved everywhere:
  * assigning it on a record sets the prototype instead of creating a field.
  *
  * @param kind - Declaration kind naming the field group. `"component"` covers relations and also
- *   reserves the `__ecstatic_` prefix; resource fields never land on a descriptor, so they may
- *   use it.
+ *   reserves the `__ecstatic_` prefix and the own property names of `Object.prototype`. Resource
+ *   fields never land on a descriptor, and resource writes read only own keys, so they may use
+ *   both.
  * @param ownerName - Name of the component or resource declaring the field.
  * @param fieldName - Candidate field name.
  * @throws If `fieldName` does not match the ASCII identifier pattern.
- * @throws If `fieldName` is `__proto__`, or starts with `__ecstatic_` in a component.
+ * @throws If `fieldName` is `__proto__`.
+ * @throws If `kind` is `"component"` and `fieldName` is an own property name of `Object.prototype`
+ *   or starts with `__ecstatic_`.
  */
 export function validateFieldName(
   kind: "component" | "resource",
@@ -192,7 +207,8 @@ export function validateFieldName(
 
   if (
     fieldName === "__proto__" ||
-    (kind === "component" && fieldName.startsWith(INTERNAL_KEY_PREFIX))
+    (kind === "component" &&
+      (INHERITED_NAMES.has(fieldName) || fieldName.startsWith(INTERNAL_KEY_PREFIX)))
   ) {
     throw new Error(`${kind} field name '${fieldName}' is reserved: ${ownerName}`);
   }
@@ -458,7 +474,8 @@ export function component<N extends string>(name: N): Tag<N>;
  * @returns The registered descriptor with one typed field descriptor per field, shared by every
  *   caller that declares this name.
  * @throws If `fields` is not a plain object.
- * @throws If a field name is not an ASCII identifier, is `__proto__`, or starts with `__ecstatic_`.
+ * @throws If a field name is not an ASCII identifier, is an own property name of `Object.prototype`
+ *   (`constructor`, `toString`, `__proto__` and the rest), or starts with `__ecstatic_`.
  * @throws If a default is an object or array that neither `ref()` nor a width constructor made.
  * @throws If `name` is already registered with a different shape.
  */
@@ -481,7 +498,8 @@ export function component(name: string, fields?: Record<string, unknown>): unkno
  * @returns A fresh object with the same keys mapping to registered descriptors; a name already
  *   registered with equal shape maps to the existing descriptor rather than a new one.
  * @throws If an entry's defaults are not a plain object.
- * @throws If any field name is not an ASCII identifier, is `__proto__`, or starts with
+ * @throws If any field name is not an ASCII identifier, is an own property name of
+ *   `Object.prototype` (`constructor`, `toString`, `__proto__` and the rest), or starts with
  *   `__ecstatic_`.
  * @throws If any default is an object or array that neither `ref()` nor a width constructor made.
  * @throws If any name is already registered with a different shape.

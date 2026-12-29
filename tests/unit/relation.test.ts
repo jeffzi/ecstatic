@@ -102,13 +102,16 @@ describe("relation", () => {
     }).toThrow("RelSpec_SharedNs");
   });
 
-  it("does not register the name when the target-reserved error throws", () => {
+  it.each([
+    { field: "target", name: "RelSpec_TargetNoRegister" },
+    { field: "constructor", name: "RelSpec_InheritedNoRegister" },
+  ])("does not register the name when the field name $field is rejected", ({ field, name }) => {
     expect(() => {
-      // @ts-expect-error target is a reserved relation field name
-      relation("RelSpec_TargetNoRegister", { target: 0 });
-    }).toThrow(/'target'.*RelSpec_TargetNoRegister/);
-    // The failed call must not have claimed the name
-    relation("RelSpec_TargetNoRegister");
+      // @ts-expect-error a computed key could be the reserved target
+      relation(name, { [field]: 0 });
+    }).toThrow(new RegExp(`'${field}'.*${name}`));
+
+    expect(() => relation(name)).not.toThrow();
   });
 });
 

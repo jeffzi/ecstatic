@@ -28,9 +28,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ecstatic are installed and each declares a component with that name
 - **Breaking:** Reject an array as a component or relation field's default, as an object already is.
   Declare the field with `ref()` and set it on each entity
-- **Breaking:** Reject field names that overwrite a declaration's own data: `__proto__` everywhere,
-  names starting with `__ecstatic_` in components and relations, and `isRelation` and `constraints`
-  in relations. Rename any field that uses one
+- **Breaking:** Reject field names that clash with a declaration's own data or with what every
+  object inherits: `__proto__` everywhere, every other `Object.prototype` member name
+  (`constructor`, `toString`, `valueOf`, and the rest) and names starting with `__ecstatic_` in
+  components and relations, and `isRelation` and `constraints` in relations. Rename any field that
+  uses one
 - **Breaking:** Reject an assignment to a view's component slot (`e.Position = {...}`), which wrote
   no column and broke later passes. Write the component's fields instead: `e.Position.x = 1`
 - **Breaking:** Reject a relation at compile time in the record passed with a typed storage to

@@ -131,10 +131,10 @@ function cloneUnknown(value: unknown, name: string, path?: Set<object>): unknown
  *
  * @param name - Registry key, unique across resources but independent of the component namespace.
  * @param defaults - Initial field values. Field names must be ASCII identifiers other than
- *   `__proto__`; the `__ecstatic_` prefix, which `component()` reserves, is allowed. The object is
- *   deep-copied here, so mutating it afterwards cannot reach any world: the registered snapshot is
- *   what worlds initialize from. See `cloneUnknown` for which values are copied and which are
- *   shared.
+ *   `__proto__`. The other names `component()` reserves are allowed: the `__ecstatic_` prefix and
+ *   the names every object inherits, such as `constructor`. The object is deep-copied here, so
+ *   mutating it afterwards cannot reach any world: the registered snapshot is what worlds
+ *   initialize from. See `cloneUnknown` for which values are copied and which are shared.
  * @returns The numeric ID, branded with `name` and the field shape; a structurally equal
  *   re-declaration returns the same ID.
  *
