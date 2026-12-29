@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { reasonInfo } from "../../src/plugin/optimizer/diagnostics.js";
 import { moverSource } from "../benchmarks/fixtures.js";
 import { createProject, REPO_ROOT, removeTempDirs } from "../unit/plugin/tsconfig-fixtures.js";
 
@@ -13,9 +14,6 @@ const VITE_PLUGIN = pathToFileURL(join(REPO_ROOT, "src", "plugin", "vite.ts")).h
 
 /** How long one build may take, the compiler process's start included, on a slow CI runner. */
 const BUILD_TIMEOUT_MS = 60_000;
-
-/** The reason an async `each()` callback stays a runtime call. */
-const ASYNC_REASON = "the callback is async";
 
 /**
  * Runs `vite.build()` in a child process, so whatever channel the plugin warns through (Vite's
@@ -185,9 +183,7 @@ describe("ecstatic() Vite plugin", () => {
 
         const result = await viteBuild(project);
 
-        expect(result.stderr).toContain(
-          `The each() call cannot be optimized (${ASYNC_REASON}). It compiles to the runtime call`,
-        );
+        expect(result.stderr).toContain(reasonInfo("CALLBACK_ASYNC").text);
         expect(result.status).toBe(0);
       },
       BUILD_TIMEOUT_MS,
@@ -200,9 +196,7 @@ describe("ecstatic() Vite plugin", () => {
 
         const result = await viteBuild(project, { strict: true });
 
-        expect(result.stderr).toContain(
-          `(${ASYNC_REASON}). It compiles to the runtime call (strict mode).`,
-        );
+        expect(result.stderr).toContain(reasonInfo("CALLBACK_ASYNC").text);
         expect(result.status).not.toBe(0);
       },
       BUILD_TIMEOUT_MS,

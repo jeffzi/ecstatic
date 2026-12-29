@@ -1,60 +1,43 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import {
-  archetype,
-  createWorld,
-  type EntityId,
-  each,
-  register,
-} from "../../../src/ecstatic/index.js";
-import { Payload, Position } from "../_fixtures.js";
+import { archetype, createWorld, each, register, relation } from "../../../src/ecstatic/index.js";
+import { OnFire, Position, Shield } from "../_fixtures.js";
+
+const DataRel = relation("ViewTd_Data", [], { weight: 0 });
+const PureRel = relation("ViewTd_Pure");
 
 describe("view — per-entity view type", () => {
   const world = createWorld();
-  const storage = register(world, archetype([Position, Payload]));
+  const storage = register(world, archetype([Position, DataRel, PureRel]));
 
-  it("required data components produce mutable scalar-field objects", () => {
+  it("types a required data component as an object of scalar fields", () => {
     each(storage, (e) => {
       expectTypeOf(e.Position).toEqualTypeOf<{ x: number; y: number }>();
-      e.Position.x = 5;
-      e.Position.y += 1;
     });
   });
 
-  it("includes readonly entity id", () => {
+  it("types a relation as its data fields, without the target", () => {
     each(storage, (e) => {
-      expectTypeOf(e.id).toExtend<EntityId>();
-      // @ts-expect-error the entity id is read-only
-      e.id = 0 as EntityId;
+      expectTypeOf(e.ViewTd_Data).toEqualTypeOf<{ weight: number }>();
     });
   });
 
-  it("unwraps ref fields to T | undefined", () => {
+  it("types a relation without data fields as literal true", () => {
     each(storage, (e) => {
-      expectTypeOf(e.Payload.data).toEqualTypeOf<number[] | undefined>();
-      e.Payload.data = undefined;
-      e.Payload.data = [1, 2];
+      expectTypeOf(e.ViewTd_Pure).toEqualTypeOf<true>();
     });
   });
-});
 
-describe("wrong-arity callback locks", () => {
-  const world = createWorld();
-  const storage = register(world, archetype([Position]));
+  it("rejects an assignment to a slot", () => {
+    const burning = register(world, archetype([Position, OnFire], [Shield]));
 
-  it("2-param callback is rejected", () => {
-    // @ts-expect-error the callback receives only the view
-    each(storage, (_e, _i) => {});
-  });
-
-  it("3-param callback is rejected", () => {
-    // @ts-expect-error the callback receives only the view
-    each(storage, (_e, _i, _n) => {});
-  });
-
-  it("1-param view callback infers without annotation", () => {
-    each(storage, (e) => {
-      expectTypeOf(e.Position.x).toEqualTypeOf<number>();
+    each(burning, (e) => {
+      // @ts-expect-error a required data slot is read-only — write its fields instead
+      e.Position = { x: 1, y: 1 };
+      // @ts-expect-error a required tag slot is read-only
+      e.OnFire = true;
+      // @ts-expect-error an optional slot is read-only — write its fields instead
+      e.Shield = { hp: 1 };
     });
   });
 });

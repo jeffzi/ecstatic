@@ -67,7 +67,7 @@ const NESTED_RULES: Readonly<Record<PatternSite, Rule>> = {
  * @param context - The lowering, and where the pattern of the view stands.
  * @param node - A `const` or `let` declaration, or the pattern itself.
  * @param use - The destructure use of `node`.
- * @returns The declarations.
+ * @returns The declarations, none for an empty pattern of anything but an optional slot.
  * @throws Error when the pattern is no object pattern, one of its properties has no view use or a
  *   use with no lowering in a pattern, the loop's shape has no field a property reads, or an alias
  *   property binds no name.

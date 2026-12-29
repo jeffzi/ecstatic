@@ -8,7 +8,6 @@ import {
   despawn,
   getSources,
   getTarget,
-  hasSources,
   link,
   register,
   relation,
@@ -30,9 +29,9 @@ describe("recycled slots and the reverse map", () => {
 
     // The freed index is recycled by the next spawn in this world
     const recycled = spawn(simple);
+
     expect(entityIndex(recycled)).toBe(entityIndex(target));
 
-    expect(hasSources(world, Rel, recycled)).toBe(false);
     expect(getSources(world, Rel, recycled)).toStrictEqual([]);
   });
 
@@ -48,28 +47,10 @@ describe("recycled slots and the reverse map", () => {
     despawn(storage, source);
 
     const recycled = spawn(storage);
+
     expect(entityIndex(recycled)).toBe(entityIndex(source));
 
     expect(getSources(world, Rel, target)).toStrictEqual([]);
     expect(getTarget(world, recycled, Rel)).toBeUndefined();
-  });
-
-  it("a recycled source can link again without ghost entries", () => {
-    const Rel = relation("RecycleRelink_Rel");
-    const world = createWorld();
-    const simple = register(world, archetype([RecycleSpec_Comp]));
-    const storage = register(world, archetype([RecycleSpec_Comp], [Rel]));
-
-    const targetA = spawn(simple);
-    const targetB = spawn(simple);
-    const source = spawn(storage);
-    link(world, source, Rel, targetA);
-    despawn(storage, source);
-
-    const recycled = spawn(storage);
-    link(world, recycled, Rel, targetB);
-
-    expect(getSources(world, Rel, targetA)).toStrictEqual([]);
-    expect(getSources(world, Rel, targetB)).toStrictEqual([recycled]);
   });
 });

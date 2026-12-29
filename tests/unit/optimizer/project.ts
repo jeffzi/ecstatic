@@ -23,32 +23,41 @@ import { waitUntilDead } from "./processes.js";
 /** How long opening a compiler session may take on a slow CI runner. */
 export const SPAWN_TIMEOUT_MS = 30_000;
 
+const REPO_TSCONFIG = fileURLToPath(new URL("../../../tsconfig.json", import.meta.url));
+
 /** The repository's compiler options, so the runtime sources type-check in a project as they do here. */
-export const RUNTIME_TSCONFIG = `{
-  "compilerOptions": {
-    "target": "es2024",
-    "lib": ["es2024"],
-    "module": "nodenext",
-    "exactOptionalPropertyTypes": true,
-    "noUncheckedIndexedAccess": true,
-    "allowUnreachableCode": false,
-    "allowUnusedLabels": false,
-    "noImplicitOverride": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
-    "noPropertyAccessFromIndexSignature": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "types": []
-  },
-  "include": ["**/*.ts"]
-}`;
+const RUNTIME_OPTIONS = { ...compilerOptionsOf(REPO_TSCONFIG), types: [] };
+
+/** The tsconfig of a project holding the runtime sources. */
+export const RUNTIME_TSCONFIG = runtimeTsconfig();
 
 const RUNTIME_SOURCES = fileURLToPath(new URL("../../../src/ecstatic/", import.meta.url));
 
 const written: string[] = [];
+
+/** The `compilerOptions` of the tsconfig at `file`, which holds plain JSON. */
+function compilerOptionsOf(file: string): object {
+  const config: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof config === "object" && config !== null && "compilerOptions" in config) {
+    const { compilerOptions } = config;
+    if (typeof compilerOptions === "object" && compilerOptions !== null) return compilerOptions;
+  }
+  throw new Error(`${file} holds no compilerOptions`);
+}
+
+/**
+ * A tsconfig type-checking the runtime sources under the repository's compiler options.
+ *
+ * @param extraOptions - Compiler options over the repository's.
+ * @param include - The globs of the program's files.
+ * @returns The tsconfig's JSON text.
+ */
+export function runtimeTsconfig(
+  extraOptions: Readonly<Record<string, unknown>> = {},
+  include: readonly string[] = ["**/*.ts"],
+): string {
+  return JSON.stringify({ compilerOptions: { ...RUNTIME_OPTIONS, ...extraOptions }, include });
+}
 
 /**
  * A strict, non-emitting tsconfig for a project whose sources sit under `app/`.
@@ -66,7 +75,7 @@ export function appTsconfig(extraOptions: Readonly<Record<string, unknown>> = {}
       types: [],
       ...extraOptions,
     },
-    include: ["app/**/*.ts"],
+    include: ["app"],
   });
 }
 

@@ -7,6 +7,8 @@ import { basename } from "node:path";
 
 import {
   isExpressionStatement,
+  isFunctionDeclaration,
+  isModuleDeclaration,
   isStringLiteral,
   type Node,
   type SourceFile,
@@ -65,9 +67,10 @@ const LINE_END = /(?<=\n)/u;
  * mark included. Each replacement is spliced over its target from the target's first token, so the
  * comments around it stay, and no comment inside the target is printed. Its continuation lines take
  * the indentation of the line its target starts on, except lines that continue a string literal, a
- * template literal, or JSX text, whose value the prefix would change. The preamble goes after the
- * directive prologue, or else after the shebang, or else at the start of the file. Every printed
- * line ends with the line break that ends the source's first line.
+ * template literal, or JSX text, whose value the prefix would change. A `;` goes ahead of a
+ * replacement that would otherwise read as the body of the declaration before it. The preamble goes
+ * after the directive prologue, or else after the shebang, or else at the start of the file. Every
+ * printed line ends with the line break that ends the source's first line.
  *
  * The map takes every token copied from the source to its own position, and the first token of
  * every line of a replacement to the first token of its target, in 0-based lines and UTF-16
@@ -139,17 +142,41 @@ async function spliced(
     start: firstTokenOffset(source, target),
     end: target.end,
     printed,
+    separator: printed.startsWith("{") && followsOpenDeclaration(source, target) ? ";" : "",
   }));
   const fileName = sourceFileName(source);
   assertDisjoint(fileName, at, loops);
   const loopSplices = await Promise.all(
-    loops.map(async ({ start, end, printed: loop }) => {
+    loops.map(async ({ start, end, printed: loop, separator }) => {
       const indentation = lineIndentation(source.text, start - shift);
       const text = withNewline(await indent(session, fileName, loop, indentation), newline);
-      return { text, start, end, mapped: true };
+      return { text: separator + text, start, end, mapped: true };
     }),
   );
   return [preambleSplice, ...loopSplices];
+}
+
+/**
+ * Whether a target follows a declaration that a `{` in the target's place would complete: a function
+ * or module declaration that has neither a body nor a closing semicolon, and so ends only because
+ * the target's first token cannot continue it.
+ *
+ * @param source - The file `target` belongs to.
+ * @param target - The node a loop replaces.
+ * @returns Whether the node before `target` under the same parent is such a declaration.
+ */
+function followsOpenDeclaration(source: SourceFile, target: Node): boolean {
+  let previous: Node | undefined;
+  target.parent.forEachChild((child) => {
+    if (child === target) return true;
+    previous = child;
+    return undefined;
+  });
+  if (previous === undefined) return false;
+  if (!isFunctionDeclaration(previous) && !isModuleDeclaration(previous)) return false;
+  return (
+    previous.body === undefined && source.text[previous.end - positionShift(source) - 1] !== ";"
+  );
 }
 
 /**

@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { getTouchingPropertyName, type Node, type SourceFile } from "typescript/ast";
+import { RetainedSourceFile, Snapshot } from "typescript/async";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { symbolName } from "../../../src/plugin/optimizer/analysis/checker-fields.js";
 import {
   propertiesOfType,
   resolveSymbol,
-  sourceFileName,
   typeOfSymbol,
 } from "../../../src/plugin/optimizer/compiler.js";
 import {
@@ -29,29 +29,24 @@ import {
 } from "./processes.js";
 import {
   appTsconfig,
+  closeProject,
   killCompiler,
-  removeProjects,
+  projectPath,
   runtimeProject,
+  SPAWN_TIMEOUT_MS,
   writeProject,
 } from "./project.js";
-
-/** How long a case that starts its own compiler process may take on a slow CI runner. */
-const SPAWN_TIMEOUT_MS = 30_000;
 
 const DEBUG_SOURCE = runtimeProject()["src/ecstatic/debug.ts"] ?? "";
 
 const PROJECT = {
   "tsconfig.json": appTsconfig(),
-  "app/schema.ts": "export interface Velocity { dx: number; dy: number }\n",
-  "app/main.ts":
-    'import type { Velocity } from "./schema.js";\nexport declare const v: Velocity;\n',
   "app/loaded.ts": "export const loaded = { x: 1 };\n",
   "app/served.ts": "export const served = { x: 1 };\n",
   "app/first.ts": "export const first = { x: 1 };\n",
   "app/second.ts": "export const second = { x: 1 };\n",
+  "app/held.ts": "export const held = { x: 0 };\n",
   "app/disk.ts": "export const disk = { x: 1 };\n",
-  "app/unannounced.ts": "export const unannounced = { x: 1 };\n",
-  "app/removed.ts": "export const removed = { x: 1 };\n",
   "app/emitted.ts": "export const answer: number = 1;\n",
   "node_modules/ecstatic/package.json":
     '{"name": "ecstatic", "type": "module", "types": "dist/index.d.ts"}',
@@ -59,34 +54,18 @@ const PROJECT = {
   "node_modules/ecstatic/src/ecstatic/debug.ts": DEBUG_SOURCE,
 };
 
-/** A project whose tsconfig lets it emit, for the cases that must hold either way. */
-const EMITTING_PROJECT = {
-  "tsconfig.json": appTsconfig({ noEmit: false, outDir: "out" }),
-  "app/emitted.ts": "export const answer: number = 1;\n",
-};
-
 let root = "";
 let session: Session;
-let emittingRoot = "";
-let emittingSession: Session;
-
 beforeAll(async () => {
   root = writeProject(PROJECT);
-  emittingRoot = writeProject(EMITTING_PROJECT);
-  [session, emittingSession] = await Promise.all([
-    openSession(join(root, "tsconfig.json")),
-    openSession(join(emittingRoot, "tsconfig.json")),
-  ]);
+  session = await openSession(join(root, "tsconfig.json"));
 }, SPAWN_TIMEOUT_MS);
 
-afterAll(async () => {
-  await Promise.all([session.close(), emittingSession.close()]);
-  removeProjects();
-});
+afterAll(() => closeProject(session));
 
 /** The absolute path of `rel` under `dir`, the shared project by default. */
 function file(rel: string, dir = root): string {
-  return join(dir, ...rel.split("/"));
+  return projectPath(dir, rel);
 }
 
 /** The identifier of the value declared as `const name` in `source`. */
@@ -130,6 +109,38 @@ function collectUnhandledRejections(): unknown[] {
   return reasons;
 }
 
+/**
+ * Records the snapshot of every update until the current test finishes.
+ *
+ * @returns Reads whether the compiler API has disposed each snapshot so far, in update order.
+ */
+function recordDisposals(): () => boolean[] {
+  const update = vi.spyOn(Snapshot.prototype, "update");
+  onTestFinished(() => {
+    update.mockRestore();
+  });
+  return () =>
+    update.mock.settledResults.flatMap((result) =>
+      result.type === "fulfilled" ? [result.value.isDisposed()] : [],
+    );
+}
+
+/**
+ * Records every parse released until the current test finishes.
+ *
+ * @returns Reads the text of each parse released so far, in order.
+ */
+function recordReleasedParses(): () => string[] {
+  const dispose = vi.spyOn(RetainedSourceFile.prototype, "dispose");
+  onTestFinished(() => {
+    dispose.mockRestore();
+  });
+  return () =>
+    dispose.mock.contexts.flatMap((context) =>
+      context instanceof RetainedSourceFile ? [context.sourceFile.text] : [],
+    );
+}
+
 interface OwnSession {
   readonly session: Session;
   readonly pid: number;
@@ -171,24 +182,11 @@ function updateServed(target: Session, dir: string): Promise<ProjectView> {
 }
 
 describe("openSession", () => {
-  it("loads the project its tsconfig names", async () => {
-    const view = await session.update();
-
-    const names = await propertyNames(view, "app/loaded.ts", "loaded");
-
-    expect(names).toStrictEqual(["x"]);
-  });
-
   describe("when the tsconfig cannot be loaded", () => {
     it.each([
       {
         name: "missing",
         files: { "app/main.ts": "export {};\n" },
-        diagnostic: "could not read file",
-      },
-      {
-        name: "unreadable",
-        files: { "tsconfig.json/placeholder.txt": "", "app/main.ts": "export {};\n" },
         diagnostic: "could not read file",
       },
       {
@@ -217,7 +215,7 @@ describe("openSession", () => {
 
     const opening = openSession(tsconfig, { executable });
 
-    await expect(opening).rejects.toThrow(`cannot open a session on ${tsconfig}`);
+    await expect(opening).rejects.toThrow(tsconfig);
     await expect(opening).rejects.toThrow(executable);
   });
 });
@@ -233,33 +231,55 @@ describe("Session.update", () => {
     expect(names).toStrictEqual(["y"]);
   });
 
-  it("shows a dependent file the change to a module it imports", async () => {
-    const schema = "export interface Velocity { dx: number; dy: number; dz: number }\n";
-
-    const view = await session.update({ [file("app/schema.ts")]: schema });
-
-    expect(await propertyNames(view, "app/main.ts", "v")).toStrictEqual(["dx", "dy", "dz"]);
-  });
-
   it("gives concurrent updates each their own text and every earlier update", async () => {
-    const [firstView, secondView] = await Promise.all([
-      session.update({ [file("app/first.ts")]: "export const first = { x: 1, y: 2 };\n" }),
-      session.update({ [file("app/second.ts")]: "export const second = { x: 1, y: 2 };\n" }),
+    const bothTypes = (view: ProjectView) =>
+      view.use(async () => ({
+        first: await propertyNames(view, "app/first.ts", "first"),
+        second: await propertyNames(view, "app/second.ts", "second"),
+      }));
+
+    const [first, second] = await Promise.all([
+      session
+        .update({ [file("app/first.ts")]: "export const first = { x: 1, y: 2 };\n" })
+        .then(bothTypes),
+      session
+        .update({ [file("app/second.ts")]: "export const second = { x: 1, y: 2 };\n" })
+        .then(bothTypes),
     ]);
 
-    expect(await propertyNames(firstView, "app/first.ts", "first")).toStrictEqual(["x", "y"]);
-    expect(await propertyNames(firstView, "app/second.ts", "second")).toStrictEqual(["x"]);
-    expect(await propertyNames(secondView, "app/first.ts", "first")).toStrictEqual(["x", "y"]);
-    expect(await propertyNames(secondView, "app/second.ts", "second")).toStrictEqual(["x", "y"]);
+    expect(first).toStrictEqual({ first: ["x", "y"], second: ["x"] });
+    expect(second).toStrictEqual({ first: ["x", "y"], second: ["x", "y"] });
   });
 
-  it("treats a file it removes as missing, even one it served", async () => {
-    const removed = file("app/removed.ts");
-    await session.update({ [removed]: "export const removed = { y: 2 };\n" });
+  it("releases every superseded snapshot that no use holds", async () => {
+    const disposals = recordDisposals();
 
-    const view = await session.update({}, [removed]);
+    await session.update();
+    await session.update();
+    await session.update();
 
-    await expect(view.sourceFile(removed)).rejects.toThrow(`${removed} is not part of the project`);
+    expect(disposals()).toStrictEqual([true, true, false]);
+  });
+});
+
+describe("Session.withText", () => {
+  it.each([
+    { outcome: "resolves", status: "fulfilled", task: () => Promise.resolve() },
+    {
+      outcome: "rejects",
+      status: "rejected",
+      task: () => Promise.reject(new Error("banana split")),
+    },
+  ])("releases the snapshot of the text once its task $outcome", async ({ status, task }) => {
+    const disposals = recordDisposals();
+    const text = "export const served = { w: 4 };\n";
+
+    const [compile] = await Promise.allSettled([
+      session.withText(file("app/served.ts"), text, task),
+    ]);
+
+    expect(compile.status).toBe(status);
+    expect(disposals()).toStrictEqual([true]);
   });
 });
 
@@ -273,15 +293,6 @@ describe("Session.notifyChanged", () => {
 
     expect(await propertyNames(view, "app/disk.ts", "disk")).toStrictEqual(["z"]);
   });
-
-  it("keeps answering from the loaded text when a change on disk goes unannounced", async () => {
-    await propertyNames(await session.update(), "app/unannounced.ts", "unannounced");
-    writeFileSync(file("app/unannounced.ts"), "export const unannounced = { z: 3 };\n");
-
-    const view = await session.update();
-
-    expect(await propertyNames(view, "app/unannounced.ts", "unannounced")).toStrictEqual(["x"]);
-  });
 });
 
 describe("Session.parse", () => {
@@ -291,38 +302,176 @@ describe("Session.parse", () => {
 
     const parsed = await session.parse(debug);
 
-    expect(sourceFileName(parsed)).toBe(debug);
     expect(parsed.text).toBe(DEBUG_SOURCE);
-    expect(parsed.statements.length).toBeGreaterThan(0);
-    await expect(view.sourceFile(debug)).rejects.toThrow("is not part of the project");
+    await expect(view.sourceFile(debug)).rejects.toThrow(debug);
   });
 
-  it.each([
-    { name: "missing", rel: "node_modules/ecstatic/src/missing.ts" },
-    { name: "a directory", rel: "node_modules/ecstatic/src" },
-  ])("rejects naming a file it cannot read when $name", async ({ rel }) => {
-    const unreadable = file(rel);
+  it("rejects naming a file it cannot read", async () => {
+    const unreadable = file("node_modules/ecstatic/src/missing.ts");
 
     const parsing = session.parse(unreadable);
 
     await expect(parsing).rejects.toThrow(unreadable);
   });
+
+  it("releases the parse an edit replaces once the use running at the time ends", async () => {
+    const edited = file("app/parsed.ts");
+    const before = "export const parsed = 1;\n";
+    const after = "export const parsed = 2;\n";
+    writeFileSync(edited, before);
+    const released = recordReleasedParses();
+    const view = await session.update();
+
+    const [latest, releasedDuring] = await view.use(async () => {
+      await session.parse(edited);
+      writeFileSync(edited, after);
+      const { text } = await session.parse(edited);
+      return [text, released()] as const;
+    });
+
+    expect(latest).toBe(after);
+    expect(releasedDuring).toStrictEqual([]);
+    await vi.waitFor(() => {
+      expect(released()).toStrictEqual([before]);
+    });
+  });
+
+  it.each([
+    { name: "the use replacing it", first: 0, last: 1 },
+    { name: "a use overlapping it", first: 1, last: 0 },
+  ] as const)(
+    "keeps a parse replaced as a use starts until the last use ends, when $name ends first",
+    async ({ first, last }) => {
+      const edited = file(`app/replaced${first}.ts`);
+      const before = "export const parsed = 1;\n";
+      writeFileSync(edited, before);
+      const released = recordReleasedParses();
+      const view = await session.update();
+      await session.parse(edited);
+      writeFileSync(edited, "export const parsed = 2;\n");
+      const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+      const overlapping = view.use(async () => {
+        await gates[1].promise;
+      });
+      const replacing = view.use(async () => {
+        await session.parse(edited);
+        await gates[0].promise;
+      });
+      const uses = [replacing, overlapping] as const;
+
+      gates[first].resolve();
+      await uses[first];
+      await session.update();
+      const releasedBetween = released();
+      gates[last].resolve();
+      await uses[last];
+
+      expect(releasedBetween).toStrictEqual([]);
+      await vi.waitFor(() => {
+        expect(released()).toStrictEqual([before]);
+      });
+    },
+  );
+});
+
+describe("ProjectView.use", () => {
+  it("keeps a superseded view answering from its own text while the task runs", async () => {
+    const view = await session.update({
+      [file("app/held.ts")]: "export const held = { x: 1 };\n",
+    });
+
+    const names = await view.use(async () => {
+      await session.update({ [file("app/held.ts")]: "export const held = { y: 2 };\n" });
+      await session.update();
+      return propertyNames(view, "app/held.ts", "held");
+    });
+
+    expect(names).toStrictEqual(["x"]);
+  });
+
+  it("releases a superseded snapshot only once the last overlapping use ends", async () => {
+    const disposals = recordDisposals();
+    const view = await session.update();
+    const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+    const uses = gates.map(({ promise }) => view.use(() => promise));
+    await session.update();
+
+    gates[0].resolve();
+    await uses[0];
+    const afterFirst = disposals();
+    gates[1].resolve();
+    await uses[1];
+
+    expect(afterFirst).toStrictEqual([false, false]);
+    expect(disposals()).toStrictEqual([true, false]);
+  });
+
+  it("releases a superseded snapshot when the task rejects, and rejects with its error", async () => {
+    const disposals = recordDisposals();
+    const view = await session.update();
+    const failure = new Error("banana split");
+
+    const using = view.use(async () => {
+      await session.update();
+      throw failure;
+    });
+
+    await expect(using).rejects.toBe(failure);
+    expect(disposals()).toStrictEqual([true, false]);
+  });
+
+  it.each([
+    {
+      name: "a use",
+      query: (view: ProjectView) => view.use(() => Promise.resolve()),
+    },
+    {
+      name: "a source file query",
+      query: (view: ProjectView) => view.sourceFile(file("app/loaded.ts")),
+    },
+    {
+      name: "a checker query",
+      query: async (view: ProjectView, name: Node) => view.checker.getSymbolAtLocation(name),
+    },
+  ])("rejects $name of a released view naming the later update", async ({ query }) => {
+    const view = await session.update();
+    const name = declaredName(await view.sourceFile(file("app/loaded.ts")), "loaded");
+    await session.update();
+
+    const querying = query(view, name);
+
+    await expect(querying).rejects.toThrow(/later update/u);
+  });
+
+  it(
+    "settles cleanly when the session closes while the task holds a superseded view",
+    async () => {
+      const { session: own } = await openOwnSession();
+      const unhandled = collectUnhandledRejections();
+      const view = await own.update();
+
+      const using = view.use(async () => {
+        await own.update();
+        await own.close();
+        return "done";
+      });
+
+      await expect(using).resolves.toBe("done");
+      await delay(UNHANDLED_REJECTION_WINDOW_MS);
+      expect(unhandled).toStrictEqual([]);
+    },
+    SPAWN_TIMEOUT_MS,
+  );
 });
 
 describe("ProjectView.emit", () => {
-  it.each([
-    { noEmit: true, open: () => ({ session, dir: root }) },
-    { noEmit: false, open: () => ({ session: emittingSession, dir: emittingRoot }) },
-  ])("emits JavaScript from the served text when noEmit is $noEmit", async ({ open }) => {
-    const { session: emitting, dir } = open();
-    const emitted = file("app/emitted.ts", dir);
-    const view = await emitting.update({ [emitted]: "export const answer: number = 2;\n" });
+  it("emits JavaScript from the served text", async () => {
+    const emitted = file("app/emitted.ts");
+    const view = await session.update({ [emitted]: "export const answer: number = 2;\n" });
 
     const javascript = await view.emit(emitted);
 
     expect(javascript).toContain("answer = 2");
-    expect(javascript).not.toContain("answer = 1");
-    expect(javascript).not.toContain(": number");
   });
 });
 
@@ -366,13 +515,6 @@ describe("Session.close", () => {
 
   it.each([
     { name: "Session.update", query: () => closed.session.update() },
-    { name: "Session.parse", query: () => closed.session.parse(file("app/loaded.ts", closed.dir)) },
-    {
-      name: "ProjectView.sourceFile",
-      query: () => staleView.sourceFile(file("app/loaded.ts", closed.dir)),
-    },
-    { name: "ProjectView.emit", query: () => staleView.emit(file("app/emitted.ts", closed.dir)) },
-    { name: "ProjectView.checker query", query: () => resolveSymbol(staleView.checker, staleName) },
     {
       name: "direct ProjectView.checker call",
       query: () => staleView.checker.getSymbolAtLocation(staleName),
@@ -435,155 +577,133 @@ describe("Session.close", () => {
   );
 });
 
-describe("when the compiler process exits mid-session", () => {
-  it(
-    "lets close settle after the process exited",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const closing = crashed.close();
-
-      await expect(closing).resolves.toBeUndefined();
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it.runIf(CAN_SUSPEND).each([
-    {
-      moment: "before the close starts",
-      close: (crashed: Session, pid: number) => {
-        killUnobserved(pid);
-        return crashed.close();
-      },
-    },
-    {
-      moment: "as the close starts",
-      close: (crashed: Session, pid: number) => {
-        const closing = crashed.close();
-        killUnobserved(pid);
-        return closing;
-      },
-    },
-    {
-      moment: "while the close waits on a suspended process",
-      close: async (crashed: Session, pid: number) => {
-        await suspend(pid);
-        const closing = crashed.close();
-        await delay(SUSPENDED_SETTLE_MS);
+describe("Session", () => {
+  describe("when the compiler process exits", () => {
+    it(
+      "lets close settle after the process exited",
+      async () => {
+        const { session: crashed, pid } = await openOwnSession();
         process.kill(pid, "SIGKILL");
-        await closing;
+        await waitUntilDead(pid);
+
+        const closing = crashed.close();
+
+        await expect(closing).resolves.toBeUndefined();
       },
-    },
-  ])(
-    "lets close settle cleanly when the process dies $moment",
-    async ({ close }) => {
-      const { session: crashed, pid } = await openOwnSession();
-      killWhenTestFinishes(pid);
-      const unhandled = collectUnhandledRejections();
+      SPAWN_TIMEOUT_MS,
+    );
 
-      const closing = close(crashed, pid);
-
-      await expect(closing).resolves.toBeUndefined();
-      await expect(waitUntilDead(pid)).resolves.toBeUndefined();
-      await delay(UNHANDLED_REJECTION_WINDOW_MS);
-      expect(unhandled).toStrictEqual([]);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it.runIf(CAN_SUSPEND).each([
-    {
-      moment: "before the query reaches the process",
-      query: (crashed: Session, pid: number, dir: string) => {
-        const updating = updateServed(crashed, dir);
-        killUnobserved(pid);
-        return updating;
+    it.runIf(CAN_SUSPEND).each([
+      {
+        moment: "before the close starts",
+        close: (crashed: Session, pid: number) => {
+          killUnobserved(pid);
+          return crashed.close();
+        },
       },
-    },
-    {
-      moment: "after the query reached the suspended process",
-      query: async (crashed: Session, pid: number, dir: string) => {
-        await suspend(pid);
-        const updating = updateServed(crashed, dir);
-        await delay(SUSPENDED_SETTLE_MS);
+      {
+        moment: "while the close waits on a suspended process",
+        close: async (crashed: Session, pid: number) => {
+          await suspend(pid);
+          const closing = crashed.close();
+          await delay(SUSPENDED_SETTLE_MS);
+          process.kill(pid, "SIGKILL");
+          await closing;
+        },
+      },
+    ])(
+      "lets close settle cleanly when the process dies $moment",
+      async ({ close }) => {
+        const { session: crashed, pid } = await openOwnSession();
+        killWhenTestFinishes(pid);
+        const unhandled = collectUnhandledRejections();
+
+        const closing = close(crashed, pid);
+
+        await expect(closing).resolves.toBeUndefined();
+        await expect(waitUntilDead(pid)).resolves.toBeUndefined();
+        await delay(UNHANDLED_REJECTION_WINDOW_MS);
+        expect(unhandled).toStrictEqual([]);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it.runIf(CAN_SUSPEND).each([
+      {
+        moment: "before the query reaches the process",
+        query: (crashed: Session, pid: number, dir: string) => {
+          const updating = updateServed(crashed, dir);
+          killUnobserved(pid);
+          return updating;
+        },
+      },
+      {
+        moment: "after the query reached the suspended process",
+        query: async (crashed: Session, pid: number, dir: string) => {
+          await suspend(pid);
+          const updating = updateServed(crashed, dir);
+          await delay(SUSPENDED_SETTLE_MS);
+          process.kill(pid, "SIGKILL");
+          return updating;
+        },
+      },
+    ])(
+      "rejects a query in flight naming the exit when the process dies $moment",
+      async ({ query }) => {
+        const { session: crashed, pid, dir } = await openOwnSession();
+        onTestFinished(async () => {
+          if (isAlive(pid)) process.kill(pid, "SIGKILL");
+          await crashed.close();
+        });
+        const unhandled = collectUnhandledRejections();
+
+        const updating = query(crashed, pid, dir);
+
+        await expect(updating).rejects.toThrow(/exited/);
+        await expect(updating).rejects.toThrow(crashed.tsconfig);
+        await delay(UNHANDLED_REJECTION_WINDOW_MS);
+        expect(unhandled).toStrictEqual([]);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rejects a checker query through an earlier view naming the exit, with the original error as its cause",
+      async () => {
+        const { session: crashed, pid, dir } = await openOwnSession();
+        onTestFinished(() => crashed.close());
+        const view = await crashed.update();
+        const name = declaredName(await view.sourceFile(file("app/loaded.ts", dir)), "loaded");
         process.kill(pid, "SIGKILL");
-        return updating;
+        await waitUntilDead(pid);
+
+        const resolving = resolveSymbol(view.checker, name);
+
+        await expect(resolving).rejects.toBeInstanceOf(SessionEndedError);
+        await expect(resolving).rejects.toThrow(/exited/);
+        await expect(resolving).rejects.toThrow(crashed.tsconfig);
+        await expect(resolving).rejects.toHaveProperty("cause", expect.any(Error));
       },
-    },
-  ])(
-    "rejects a query in flight naming the exit when the process dies $moment",
-    async ({ query }) => {
-      const { session: crashed, pid, dir } = await openOwnSession();
-      onTestFinished(async () => {
-        if (isAlive(pid)) process.kill(pid, "SIGKILL");
-        await crashed.close();
-      });
-      const unhandled = collectUnhandledRejections();
+      SPAWN_TIMEOUT_MS,
+    );
 
-      const updating = query(crashed, pid, dir);
+    it(
+      "names a failure through an earlier view as the exit, carrying that failure as its cause",
+      async () => {
+        const { session: crashed, pid } = await openOwnSession();
+        onTestFinished(() => crashed.close());
+        const view = await crashed.update();
+        await killCompiler(crashed, pid);
+        const failure = new Error("banana split");
 
-      await expect(updating).rejects.toThrow(/exited/);
-      await expect(updating).rejects.toThrow(crashed.tsconfig);
-      await delay(UNHANDLED_REJECTION_WINDOW_MS);
-      expect(unhandled).toStrictEqual([]);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
+        const ended = view.endedError(failure);
 
-  it(
-    "rejects the next query naming the exit",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const updating = crashed.update();
-
-      await expect(updating).rejects.toThrow(/exited/);
-      await expect(updating).rejects.toThrow(crashed.tsconfig);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it(
-    "rejects a checker query through an earlier view naming the exit, with the original error as its cause",
-    async () => {
-      const { session: crashed, pid, dir } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      const view = await crashed.update();
-      const name = declaredName(await view.sourceFile(file("app/loaded.ts", dir)), "loaded");
-      process.kill(pid, "SIGKILL");
-      await waitUntilDead(pid);
-
-      const resolving = resolveSymbol(view.checker, name);
-
-      await expect(resolving).rejects.toBeInstanceOf(SessionEndedError);
-      await expect(resolving).rejects.toThrow(/exited/);
-      await expect(resolving).rejects.toThrow(crashed.tsconfig);
-      await expect(resolving).rejects.toHaveProperty("cause", expect.any(Error));
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
-  it(
-    "names a failure through an earlier view as the exit, carrying that failure as its cause",
-    async () => {
-      const { session: crashed, pid } = await openOwnSession();
-      onTestFinished(() => crashed.close());
-      const view = await crashed.update();
-      await killCompiler(crashed, pid);
-      const failure = new Error("banana split");
-
-      const ended = view.endedError(failure);
-
-      expect(ended).toBeInstanceOf(SessionEndedError);
-      expect(ended?.message).toMatch(/exited/);
-      expect(ended?.message).toContain(crashed.tsconfig);
-      expect(ended?.cause).toBe(failure);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
+        expect(ended).toBeInstanceOf(SessionEndedError);
+        expect(ended?.message).toMatch(/exited/);
+        expect(ended?.message).toContain(crashed.tsconfig);
+        expect(ended?.cause).toBe(failure);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+  });
 });

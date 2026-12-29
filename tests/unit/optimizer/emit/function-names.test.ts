@@ -23,21 +23,23 @@ interface Named {
 }
 
 const Hook = component("Hook", { run: ref<Named>(), end: ref<Named>(), on: false });
-const Spare = component("Spare", { run: ref<Named>() });
-const Extra = component("Extra", { run: ref<Named>() });
-const Hooked = archetype([Hook, Spare], [Extra]);
+const Hooked = archetype([Hook]);
 
 const stored = () => 1;
 
 export function scenario(): unknown {
-    const world = createWorld();
-    const storage = register(world, Hooked);
+    const storage = register(createWorld(), Hooked);
     spawn(storage, {});
-    const names: Record<string, unknown> = {};
-    each(storage, ({ Hook: { run = OPERAND, "end": renamed = OPERAND } }) => {
-        names["parameter default"] = run.name;
-        names["renamed parameter default"] = renamed.name;
-    });
+    const none: unknown = undefined;
+    const names = {
+        "default": none,
+        "renamed default": none,
+        "default bound to a pattern": none,
+        "assignment": none,
+        "assignment to a boolean field used as a value": none,
+        "set": none,
+        "record key": none,
+    };
     each(storage, (e) => {
         const { run = OPERAND, "end": renamed = OPERAND } = e.Hook;
         names["default"] = run.name;
@@ -46,20 +48,12 @@ export function scenario(): unknown {
         names["default bound to a pattern"] = destructured;
         e.Hook.run = OPERAND;
         names["assignment"] = e.Hook.run.name;
-        names["assignment used as a value"] = (e.Hook.run = OPERAND).name;
         const yielded: unknown = (e.Hook.on = (OPERAND) as unknown as boolean);
         names["assignment to a boolean field used as a value"] = (yielded as Named).name;
-        e.Spare.run ??= OPERAND;
-        names["nullish assignment"] = e.Spare.run.name;
         set(storage, e.id, Hook.run, OPERAND);
         names["set"] = e.Hook.run.name;
-        set(world, e.id, Hook.run, OPERAND);
-        names["set on the world"] = e.Hook.run.name;
-        set(storage, e.id, Hook, { run: OPERAND, "end": OPERAND });
+        set(storage, e.id, Hook, { run: OPERAND });
         names["record key"] = e.Hook.run.name;
-        names["quoted record key"] = e.Hook.end.name;
-        enable(storage, e.id, Extra, { run: OPERAND });
-        if (e.Extra) names["enable record key"] = e.Extra.run.name;
     });
     return names;
 }
@@ -70,8 +64,6 @@ const STORING_RULES: readonly Rule[] = [
   "write-required-field",
   "row-set-required",
   "row-set-record",
-  "row-enable-values",
-  "row-world-form",
 ];
 
 /** The case file's text after the shared prelude, storing `operand`. */
@@ -81,56 +73,42 @@ function storing(operand: string): string {
 
 /** The names the runtime gives an anonymous function or class stored through each form. */
 const ANONYMOUS_NAMES = {
-  "parameter default": "run",
-  "renamed parameter default": "renamed",
   default: "run",
   "renamed default": "renamed",
   "default bound to a pattern": "",
   assignment: "",
-  "assignment used as a value": "",
   "assignment to a boolean field used as a value": "",
-  "nullish assignment": "",
   set: "",
-  "set on the world": "",
   "record key": "run",
-  "quoted record key": "end",
-  "enable record key": "run",
 };
-
-/** The names of a value that has `name` whichever form stores it. */
-function alwaysNamed(name: string): Record<string, string> {
-  return Object.fromEntries(Object.keys(ANONYMOUS_NAMES).map((form) => [form, name]));
-}
 
 describe("EmitFile", () => {
   describe("inline", () => {
     describe("when the body stores a function or class", () => {
-      it.each<{ operand: string; names: Record<string, string> }>([
-        { operand: "() => 1", names: ANONYMOUS_NAMES },
-        { operand: "function () { return 1; }", names: ANONYMOUS_NAMES },
-        { operand: "class {}", names: ANONYMOUS_NAMES },
-        { operand: "((() => 1) as Named)!", names: ANONYMOUS_NAMES },
-        { operand: "<Named>(class {} satisfies Named)", names: ANONYMOUS_NAMES },
-        { operand: 'class { static name = "own"; }', names: alwaysNamed("own") },
-        { operand: "function named() { return 1; }", names: alwaysNamed("named") },
-        { operand: "(0, () => 1)", names: alwaysNamed("") },
+      it.each([
+        { operand: "() => 1" },
+        { operand: "function () { return 1; }" },
+        { operand: "class {}" },
+        { operand: "((() => 1) as Named)!" },
+        { operand: "<Named>(class {} satisfies Named)" },
       ])(
         "gives $operand the name it has at runtime",
-        async ({ operand, names }) => {
+        async ({ operand }) => {
           const text = storing(operand);
 
           const { applied } = await project.rewrite(CASE_PRELUDE + text);
           const results = await project.runEveryMode(text);
 
           expect(applied).toStrictEqual(expect.arrayContaining([...STORING_RULES]));
-          expect(results).toStrictEqual(everyMode(names));
+          expect(results).toStrictEqual(everyMode(ANONYMOUS_NAMES));
         },
         RUN_TIMEOUT_MS,
       );
 
       it.each([
-        // Neither can be undefined, so a record entry stores both without a test for it.
+        // A named function is never undefined, so a record entry stores it without a test.
         { operand: "function named() { return 1; }", like: '{ name: "stored" }' },
+        // A comma hides the function, so a record entry tests for undefined, as it does for a name.
         { operand: "(0, () => 1)", like: "stored" },
       ])("stores $operand with the code that stores $like", async ({ operand, like }) => {
         const mode = "realloc-safe";

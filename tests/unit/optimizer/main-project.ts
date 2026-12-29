@@ -61,7 +61,7 @@ export const MOVERS_CALL = "each(movers, (e)";
 export const STATUES_CALL = "each(statues";
 
 /**
- * The runtime project with `main` as `app/main.ts`, beside the component files it imports.
+ * The runtime project with {@link MAIN_SOURCE} as `app/main.ts`, beside the component files it imports.
  *
  * @param extra - Files added to the project, keyed by slash-separated path.
  * @returns The project's files keyed by slash-separated path.

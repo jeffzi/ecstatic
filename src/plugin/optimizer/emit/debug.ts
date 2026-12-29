@@ -20,7 +20,8 @@ export function debugPath(root: string): string {
 /**
  * Takes the initializer of the top-level `DEBUG` declaration in `root`'s `src/ecstatic/debug.ts`.
  *
- * @param session - Session that parses the file, which lies outside its program.
+ * @param session - Session that parses the file, which lies outside its program, and keeps the
+ *   parse until the file's text changes.
  * @param root - Directory of the ecstatic package root.
  * @returns The initializer.
  * @throws When the file cannot be read, naming it; when it declares no top-level `DEBUG` with an

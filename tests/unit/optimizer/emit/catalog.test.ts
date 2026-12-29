@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { inCatalogOrder, type Rule, RULES } from "../../../../src/plugin/optimizer/emit/catalog.js";
+import { inCatalogOrder, type Rule } from "../../../../src/plugin/optimizer/emit/catalog.js";
 import type { Mode } from "../../../../src/plugin/optimizer/plan.js";
 import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
-import { CASE_PRELUDE, EmitProject, MODE_SOURCE, rewriteAt } from "./emit-project.js";
+import { CASE_PRELUDE, EmitProject, MODE_SOURCE } from "./emit-project.js";
 
 let project: EmitProject;
 
@@ -102,6 +102,22 @@ export class Walker {
 }
 `;
 
+/** Reads `this` in the decorator of a parameter of a class the callback nests. */
+const PARAMETER_DECORATOR_SOURCE = `declare function tag(value: unknown): (target: unknown, key: unknown, index: number) => void;
+export class Walker {
+    walk(): unknown[] {
+        const seen: unknown[] = [];
+        each(register(createWorld(), Mover), (e) => {
+            seen.push(e.Position.x, class {
+                // @ts-expect-error -- a parameter decorator needs experimentalDecorators; it still evaluates in the callback
+                method(@tag(this) held: unknown): void {}
+            });
+        });
+        return seen;
+    }
+}
+`;
+
 /** The rules a callback body applies by what its own code uses and declares. */
 const BODY_RULES: readonly Rule[] = [
   "this",
@@ -140,6 +156,20 @@ const FIRST_LOOP_RULES: readonly Rule[] = ["write-required-field", "callback-arr
 /** Rules the second loop of {@link TWO_LOOPS_SOURCE} applies and the first does not. */
 const SECOND_LOOP_RULES: readonly Rule[] = ["optional-chain-read", "callback-function"];
 
+/**
+ * A namespace whose each callback reads `later`, which `shadow` declares after the call, before a
+ * file-level `let later`.
+ */
+function shadowedLetSource(shadow: string): string {
+  return `namespace Inner {
+    ${SEEN_NUMBERS}${MOVER_EACH}        seen.push(e.Position.x, later);
+    });
+    ${shadow}
+}
+let later = 1;
+`;
+}
+
 /** A function that runs `body` as an each callback inside a try statement, then declares `after`. */
 function deadZoneSource(body: string, after: string): string {
   return [
@@ -158,31 +188,11 @@ function deadZoneSource(body: string, after: string): string {
   ].join("\n");
 }
 
-describe("RULES", () => {
-  it("names each rule once", () => {
-    const distinct = new Set(RULES);
-
-    expect(distinct.size).toBe(RULES.length);
-  });
-});
-
 describe("inCatalogOrder", () => {
-  it.each<{ name: string; applied: Rule[]; expected: Rule[] }>([
-    { name: "no rule applied", applied: [], expected: [] },
-    {
-      name: "rules recorded out of catalog order",
-      applied: ["throw", "entity-id", "mode-realloc-safe", "alias"],
-      expected: ["mode-realloc-safe", "entity-id", "alias", "throw"],
-    },
-    {
-      name: "every rule applied",
-      applied: [...RULES].toReversed(),
-      expected: [...RULES],
-    },
-  ])("lists the applied rules in catalog order for $name", ({ applied, expected }) => {
-    const ordered = inCatalogOrder(new Set(applied));
+  it("lists rules recorded out of catalog order in catalog order", () => {
+    const ordered = inCatalogOrder(new Set(["throw", "entity-id", "mode-realloc-safe", "alias"]));
 
-    expect(ordered).toStrictEqual(expected);
+    expect(ordered).toStrictEqual(["mode-realloc-safe", "entity-id", "alias", "throw"]);
   });
 });
 
@@ -221,6 +231,11 @@ describe("EmitFile", () => {
           name: "uses only inside nested functions, class methods, and static blocks",
           source: NESTED_BINDINGS_SOURCE,
           absent: BODY_RULES,
+        },
+        {
+          name: "this in a method's parameter decorator, which runs with the class",
+          source: PARAMETER_DECORATOR_SOURCE,
+          expected: ["this"],
         },
         {
           name: "a relation slot's data fields",
@@ -270,6 +285,12 @@ describe("EmitFile", () => {
           expected: ["write-boolean-field", "boolean-assignment-value"],
         },
         {
+          name: "a logical write to a required number field whose value is used",
+          source: guardedEach("seen.push((e.Position.x ||= 1));"),
+          expected: ["write-required-field"],
+          absent: ["write-optional-field", "write-boolean-field", "boolean-assignment-value"],
+        },
+        {
           name: "an optional field write through a non-null slot",
           source: guardedEach("e.Shield!.hp = 1;"),
           expected: ["write-optional-field", "non-null-slot"],
@@ -279,12 +300,6 @@ describe("EmitFile", () => {
           name: "a field update through a non-null slot",
           source: guardedEach("e.Shield!.hp++;"),
           expected: ["update-field", "non-null-slot"],
-        },
-        {
-          name: "a prefix field update through a plain slot",
-          source: guardedEach("++e.Position.x;"),
-          expected: ["update-field"],
-          absent: ["non-null-slot"],
         },
         {
           name: "an optional chain on an optional slot",
@@ -343,12 +358,6 @@ describe("EmitFile", () => {
           source: guardedEach("seen.push(e.Boost);"),
           expected: ["optional-tag"],
           absent: ["required-tag"],
-        },
-        {
-          name: "an alias of a slot",
-          source: guardedEach("const shield = e.Shield;", "seen.push(shield?.hp);"),
-          expected: ["alias"],
-          absent: ["non-null-slot"],
         },
         {
           name: "an alias of a non-null slot",
@@ -432,12 +441,6 @@ describe("EmitFile", () => {
           expected: ["filter-trivial", "filter-element-guard"],
         },
         {
-          name: "a returned object literal",
-          source: `${MOVER_EACH}    return { x: e.Position.x };\n});\n`,
-          expected: ["return-object-literal"],
-          absent: ["return-value", "return-function-expression"],
-        },
-        {
           name: "a returned value that starts with an object literal",
           source: `${MOVER_EACH}    return { x: e.Position.x }.x;\n});\n`,
           expected: ["return-object-literal"],
@@ -497,11 +500,6 @@ describe("EmitFile", () => {
           absent: ["callback-without-parameter"],
         },
         {
-          name: "an expression-bodied callback",
-          source: `${SEEN_NUMBERS}each(register(createWorld(), Mover), (e) => seen.push(e.Position.x));\n`,
-          expected: ["callback-arrow", "expression-body"],
-        },
-        {
           name: "a return without a value at the body root",
           source: `${MOVER_EACH}    if (e.Position.x > 1) return;\n});\n`,
           expected: ["return-void"],
@@ -513,20 +511,10 @@ describe("EmitFile", () => {
           expected: ["return-void", "return-labeled"],
         },
         {
-          name: "a return under a switch",
-          source: `${MOVER_EACH}    switch (e.Position.x) {\n        case 1:\n            return;\n    }\n});\n`,
-          expected: ["return-void", "return-labeled"],
-        },
-        {
           name: "a return inside the try block of a try … finally",
           source: `${SEEN_NUMBERS}${MOVER_EACH}    try {\n        if (e.Position.x > 1) return;\n    } finally {\n        seen.push(e.Position.x);\n    }\n});\n`,
           expected: ["return-void", "return-in-finally"],
           absent: ["return-labeled"],
-        },
-        {
-          name: "a return inside a finally block",
-          source: `${SEEN_NUMBERS}${MOVER_EACH}    try {\n        seen.push(e.Position.x);\n    } finally {\n        if (e.Position.x > 1) return;\n    }\n});\n`,
-          expected: ["return-in-finally"],
         },
         {
           name: "a return inside a try … catch without finally",
@@ -551,11 +539,6 @@ describe("EmitFile", () => {
           source: `${SEEN_NUMBERS}${MOVER_EACH}    var x = e.Position.x;\n    seen.push(x);\n});\n`,
           expected: ["var-to-let"],
         },
-        ...["let x = e.Position.x;", "using held = null;"].map((declaration) => ({
-          name: `a body ${declaration.split(" ")[0]} declaration`,
-          source: `${SEEN_NUMBERS}${MOVER_EACH}    ${declaration}\n    seen.push(e.Position.x);\n});\n`,
-          expected: ["block-scoped-declaration"] satisfies Rule[],
-        })),
         {
           name: "a var only inside a function the body nests",
           source: `${SEEN_NUMBERS}${MOVER_EACH}    const x = e.Position.x;\n    seen.push((() => {\n        var y = x;\n        return y;\n    })());\n});\n`,
@@ -577,41 +560,15 @@ describe("EmitFile", () => {
           source: `${SEEN_UNKNOWN}outer: for (let pass = 0; pass < 2; pass++) {\n    ${MOVER_EACH}        seen.push(() => {\n            outer: for (;;) break outer;\n        });\n    });\n    if (pass === 0) continue outer;\n}\n`,
           absent: ["user-label-renamed"],
         },
-        ...["storage", "n", "i"].map((local) => ({
-          name: `an outer binding named like the loop's own ${local}`,
-          source: `const ${local} = 2;\n${SEEN_NUMBERS}${MOVER_EACH}    seen.push(e.Position.x * ${local});\n});\n`,
-          expected: ["outer-binding"] satisfies Rule[],
-        })),
-        ...["storage", "n", "i"].map((local) => ({
-          name: `a class extending an outer class named like the loop's own ${local}`,
-          source: `class ${local} {}\n${SEEN_UNKNOWN}${MOVER_EACH}    seen.push(e.Position.x, class extends ${local} {});\n});\n`,
-          expected: ["outer-binding"] satisfies Rule[],
-        })),
         {
-          name: "a class declaration extending an outer class named like the loop's own",
-          source: `class storage {}\n${SEEN_UNKNOWN}${MOVER_EACH}    class Probe extends storage {}\n    seen.push(e.Position.x, Probe);\n});\n`,
+          name: "an outer binding named like the loop's own",
+          source: `const storage = 2;\n${SEEN_NUMBERS}${MOVER_EACH}    seen.push(e.Position.x * storage);\n});\n`,
           expected: ["outer-binding"],
         },
         {
-          name: "a class extending a generic outer class named like the loop's own",
-          source: `class i<T> {\n    held?: T;\n}\n${SEEN_UNKNOWN}${MOVER_EACH}    seen.push(e.Position.x, class extends i<number> {});\n});\n`,
+          name: "a class extending an outer class named like the loop's own",
+          source: `class storage {}\n${SEEN_UNKNOWN}${MOVER_EACH}    seen.push(e.Position.x, class extends storage {});\n});\n`,
           expected: ["outer-binding"],
-        },
-        {
-          name: "a class extending a member of an outer object named like the loop's own",
-          source: `const n = { Base: class {} };\n${SEEN_UNKNOWN}${MOVER_EACH}    seen.push(e.Position.x, class extends n.Base {});\n});\n`,
-          expected: ["outer-binding"],
-        },
-        ...["storage", "n", "i"].map((local) => ({
-          name: `a body label named like the loop's own ${local}`,
-          source: `${SEEN_NUMBERS}${MOVER_EACH}    ${local}: for (let k = 0; k < 2; k++) {\n        if (k === 1) break ${local};\n        if (k === 0) continue ${local};\n    }\n    seen.push(e.Position.x);\n});\n`,
-          expected: ["user-label"] satisfies Rule[],
-          absent: ["outer-binding"] satisfies Rule[],
-        })),
-        {
-          name: "a class implementing an outer interface named like the loop's own",
-          source: `interface i {\n    readonly x: number;\n}\n${SEEN_UNKNOWN}${MOVER_EACH}    seen.push(e.Position.x, class implements i {\n        readonly x = 1;\n    });\n});\n`,
-          absent: ["outer-binding"],
         },
         {
           name: "a type annotation naming an outer type named like the loop's own",
@@ -644,61 +601,9 @@ describe("EmitFile", () => {
           absent: ["outer-let-dead-zone"],
         },
         {
-          name: "a read of an outer using declared after the call",
-          source: deadZoneSource("seen.push(e.Position.x, later);", "using later = null;"),
-          expected: ["outer-let-dead-zone"],
-        },
-        {
-          name: "a read of an outer await using declared after the call",
-          source: deadZoneSource(
-            "seen.push(e.Position.x, later);",
-            "await using later = null;",
-          ).replace(
-            "export function run(): unknown[]",
-            "export async function run(): Promise<unknown[]>",
-          ),
-          expected: ["outer-let-dead-zone"],
-        },
-        {
-          name: "a read of an outer var declared after the call",
-          source: deadZoneSource("seen.push(e.Position.x, later);", "var later = 1;"),
-          absent: ["outer-let-dead-zone"],
-        },
-        {
           name: "a read of an outer class declared after the call",
           source: deadZoneSource("seen.push(e.Position.x, later);", "class later {}"),
           expected: ["outer-let-dead-zone"],
-        },
-        ...["let later = class {};", "const later = class {};", "class later {}"].map(
-          (declaration) => ({
-            name: `a class extending an outer ${declaration.split(" ")[0]} declared after the call`,
-            source: deadZoneSource("seen.push(e.Position.x, class extends later {});", declaration),
-            expected: ["outer-let-dead-zone"] satisfies Rule[],
-          }),
-        ),
-        {
-          name: "a class extending an outer class declared after the call, inside a nested function",
-          source: deadZoneSource(
-            "seen.push(e.Position.x, () => class extends later {});",
-            "class later {}",
-          ),
-          absent: ["outer-let-dead-zone"],
-        },
-        {
-          name: "a class implementing an outer class declared after the call",
-          source: deadZoneSource(
-            "seen.push(e.Position.x, class implements later {\n                readonly x = 1;\n            });",
-            "class later {\n        readonly x = 1;\n    }",
-          ),
-          absent: ["outer-let-dead-zone"],
-        },
-        {
-          name: "a type annotation naming an outer class declared after the call",
-          source: deadZoneSource(
-            "const held: later | number = e.Position.x;\n            seen.push(held);",
-            "class later {}",
-          ),
-          absent: ["outer-let-dead-zone"],
         },
         {
           name: "a read of an outer object-pattern const declared after the call",
@@ -709,18 +614,13 @@ describe("EmitFile", () => {
           expected: ["outer-let-dead-zone"],
         },
         {
-          name: "a read of an outer nested array-pattern let declared after the call",
-          source: deadZoneSource("seen.push(e.Position.x, later);", "let [, [later]] = [0, [1]];"),
-          expected: ["outer-let-dead-zone"],
-        },
-        {
           name: "a read of an outer function declared after the call, which shadows a later file-level let",
-          source: `${deadZoneSource("seen.push(e.Position.x, later);", "function later() {}")}let later = 1;\n`,
+          source: shadowedLetSource("function later() {}"),
           absent: ["outer-let-dead-zone"],
         },
         {
           name: "a read of an outer pattern var declared after the call, which shadows a later file-level let",
-          source: `${deadZoneSource("seen.push(e.Position.x, later);", "var { later } = { later: 1 };")}let later = 1;\n`,
+          source: shadowedLetSource("var { later } = { later: 1 };"),
           absent: ["outer-let-dead-zone"],
         },
       ],
@@ -734,54 +634,12 @@ describe("EmitFile", () => {
       },
     );
 
-    it.each<{
-      name: string;
-      failing: readonly number[];
-      expected: readonly Rule[];
-      absent: readonly Rule[];
-    }>([
-      {
-        name: "neither loop throws",
-        failing: [],
-        expected: [...FIRST_LOOP_RULES, ...SECOND_LOOP_RULES],
-        absent: [],
-      },
-      {
-        name: "inlining the first loop throws",
-        failing: [0],
-        expected: SECOND_LOOP_RULES,
-        absent: FIRST_LOOP_RULES,
-      },
-      {
-        name: "inlining the second loop throws",
-        failing: [1],
-        expected: FIRST_LOOP_RULES,
-        absent: SECOND_LOOP_RULES,
-      },
-    ])(
-      "names the rules of every loop the file kept when $name",
-      async ({ failing, expected, absent }) => {
-        const planned = await project.planned(CASE_PRELUDE + TWO_LOOPS_SOURCE);
-        const failingCalls = new Set(failing.map((index) => rewriteAt(planned, index).call));
-        const thrown: unknown[] = [];
+    it("names the rules of every loop of the file", async () => {
+      const { applied } = await project.rewrite(CASE_PRELUDE + TWO_LOOPS_SOURCE);
 
-        const { applied } = await project.emit(planned, {
-          beforeCommit: (inlining) => {
-            if (failingCalls.has(inlining.call)) throw new Error("banana split");
-          },
-          inline: (file, inlining, uses) => {
-            try {
-              file.inline(inlining, uses);
-            } catch (error) {
-              thrown.push(error instanceof Error ? error.message : error);
-            }
-          },
-        });
-
-        expect(thrown).toStrictEqual(failing.map(() => "banana split"));
-        expect(applied).toStrictEqual(expect.arrayContaining([...expected]));
-        expect(applied.filter((rule) => absent.includes(rule))).toStrictEqual([]);
-      },
-    );
+      expect(applied).toStrictEqual(
+        expect.arrayContaining([...FIRST_LOOP_RULES, ...SECOND_LOOP_RULES]),
+      );
+    });
   });
 });

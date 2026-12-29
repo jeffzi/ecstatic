@@ -1,5 +1,5 @@
 import type { CallExpression, Expression, Node, SourceFile } from "typescript/ast";
-import { isArrayLiteralExpression, isCallExpression } from "typescript/ast/is";
+import { isArrayLiteralExpression, isCallExpression, isSpreadElement } from "typescript/ast/is";
 
 import { type Checker, sourceFileName } from "../compiler.js";
 import {
@@ -16,7 +16,7 @@ import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import type { InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
-import { calleeFiles } from "./consulted.js";
+import { calleeFiles, unnamedCalleeFiles } from "./consulted.js";
 import { type FilterReading, readFilter } from "./filter.js";
 import { readQueryTarget } from "./query-target.js";
 import { statementContext } from "./roles.js";
@@ -25,16 +25,24 @@ import { resolveShapes, type ShapeResolution } from "./shape.js";
 
 /** The ecstatic call sites of one source file, with the node table their node IDs index. */
 export interface FileAnalysis {
-  /** The top-level sites in source order; a site inside an inline callback is in its call's `nested`. */
+  /**
+   * The top-level sites in source order; a site inside an `each` or `query` is in the innermost
+   * one's `nested`.
+   */
   readonly sites: readonly Site[];
+  /**
+   * The files whose edit can turn a call that names nothing yet into a site, in no order and with
+   * duplicates, listed as {@link Site.declarationFiles} lists a site's.
+   */
+  readonly unnamed: readonly string[];
   readonly table: NodeTable;
 }
 
 /**
- * Reports the ecstatic call sites of a file in source order. A site found inside the inline
- * callback of an `each` or `query` call is listed in that site's `nested`, not at the top level. A
- * file inside an ecstatic package's runtime (its `src/` or `dist/`) yields no sites, so the runtime
- * never rewrites its own calls.
+ * Reports the ecstatic call sites of a file in source order. A site found inside an `each` or
+ * `query` call is listed in the `nested` of the innermost one, not at the top level. A file inside
+ * an ecstatic package's runtime (its `src/` or `dist/`) yields no sites, so the runtime never
+ * rewrites its own calls.
  *
  * Every query the file needs is issued concurrently; the nodes the sites report are then
  * registered depth-first in source order, so analyzing the same file again gives equal sites.
@@ -42,7 +50,7 @@ export interface FileAnalysis {
  * @param checker - Checker of the program holding `file`.
  * @param file - The file to analyze.
  * @param roots - The package root cache, shared across the files of a run.
- * @returns The sites and the table their node IDs index.
+ * @returns The sites, the table their node IDs index, and the files that can add a site.
  * @throws When a consulted declaration's source file is no longer available.
  */
 export async function analyze(
@@ -51,13 +59,18 @@ export async function analyze(
   roots: PackageRoots,
 ): Promise<FileAnalysis> {
   const table = new NodeTable();
-  if (roots.runtimeRoot(sourceFileName(file)) !== undefined) return { sites: [], table };
+  if (roots.runtimeRoot(sourceFileName(file)) !== undefined)
+    return { sites: [], unnamed: [], table };
   const calls = callsIn(file);
   const found = new Map<Node, RecognizedCall>();
+  const unnamed: string[] = [];
   await Promise.all(
     calls.map(async (call) => {
       const site = await recognize(checker, roots, call);
-      if (site === undefined) return;
+      if (site === undefined) {
+        unnamed.push(...(await unnamedCalleeFiles(checker, call.expression, roots)));
+        return;
+      }
       found.set(call, { ...site, call, files: await calleeFiles(checker, call.expression, roots) });
     }),
   );
@@ -65,7 +78,7 @@ export async function analyze(
   collect(file, found, table, drafts);
   const scope: CallbackScope = { checker, roots, table, file };
   const prepared = await Promise.all(drafts.map(async (draft) => prepareTree(scope, draft)));
-  return { sites: prepared.map(finish), table };
+  return { sites: prepared.map(finish), unnamed, table };
 }
 
 /** A call into an ecstatic runtime, with its node. */
@@ -79,7 +92,7 @@ interface RecognizedCall extends Recognized {
 interface Draft extends RecognizedCall {
   readonly id: NodeID;
   readonly callback: InlineCallback | undefined;
-  /** The drafts inside the call's inline callback, in source order. */
+  /** The drafts whose innermost enclosing `each` or `query` is this one, in source order. */
   readonly nested: Draft[];
 }
 
@@ -109,9 +122,10 @@ function callsIn(node: Node, calls: CallExpression[] = []): CallExpression[] {
 }
 
 /**
- * Appends the drafts in a subtree, in source order, registering each call. The drafts in an
- * iteration callback become its call's nested drafts; any other operand's drafts follow the call's
- * own at the same level.
+ * Appends the drafts in a subtree, in source order, registering each call. The drafts inside an
+ * iteration call become nested drafts of the innermost one: a loop replaces the whole
+ * call, so the planner has to see every site the call holds. The drafts inside any other call follow
+ * its own at the same level.
  *
  * @param node - The subtree's root.
  * @param found - The recognized calls of the file, keyed by node.
@@ -134,8 +148,9 @@ function collect(
   const callback = inlineCallback(recognized.call, recognized.op);
   const draft: Draft = { ...recognized, id: table.register(node), callback, nested: [] };
   drafts.push(draft);
+  const held = iterates(recognized.op) ? draft.nested : drafts;
   node.forEachChild((child) => {
-    collect(child, found, table, child === callback ? draft.nested : drafts);
+    collect(child, found, table, held);
   });
 }
 
@@ -163,7 +178,7 @@ const FILTERED_EACH_ARG_COUNT = 3;
  * for its callee, how an `each` passes its storages and filter and what they resolve to, how a `query`
  * passes its target and which components the target names, and the queries its inline callback needs.
  * Its declaration files leave out the file holding the call, and take in those its callee, and that
- * of every ecstatic call inside the callback, is read through.
+ * of every ecstatic call nested in it, is read through.
  *
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft of the site.
@@ -179,7 +194,9 @@ async function prepareSite(
   const { call, op } = draft;
   const pos = nodePosition(scope.file, call);
   const args = call.arguments;
-  const mismatch = iterates(op) && !matchesArgCount(op, args.length);
+  // A spread passes a number of arguments the source does not show, so it matches no overload.
+  const mismatch =
+    iterates(op) && (args.some(isSpreadElement) || !matchesArgCount(op, args.length));
   const kept = iterates(op) && !mismatch && !(await hasDroppableCallee(scope.checker, call));
   // A call that keeps its runtime form never needs what its arguments resolve to.
   const reading = mismatch || kept ? NO_READING : await readArguments(scope, draft);
@@ -216,7 +233,7 @@ async function prepareSite(
   };
 }
 
-/** Lists a draft and every draft inside its inline callback, at any depth. */
+/** Lists a draft and every draft nested in it, at any depth. */
 function withNested(draft: Draft): Draft[] {
   return [draft, ...draft.nested.flatMap(withNested)];
 }
@@ -234,7 +251,7 @@ interface ArgumentsReading extends ShapeResolution {
 
 /**
  * The reading of a call whose arguments are not read: one that does not iterate, keeps its runtime
- * form, or has a mismatched argument count.
+ * form, or has an argument count that matches no overload.
  */
 const NO_READING: ArgumentsReading = {
   shapes: [],

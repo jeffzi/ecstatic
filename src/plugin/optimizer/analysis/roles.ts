@@ -121,13 +121,14 @@ export function isTestPosition(expr: Node): boolean {
 
 /**
  * Whether an expression is written: the target of an assignment, an update, a destructuring
- * assignment, or a `for…in` or `for…of` head.
+ * assignment, or a `for…in` or `for…of` head. The parentheses, non-null assertions, and casts
+ * around it leave it the target it is without them.
  *
  * @param expr - The expression to test.
  * @returns Whether `expr` is a write target.
  */
 export function isWriteTarget(expr: Node): boolean {
-  const node = outermostParens(expr);
+  const node = outermostErased(expr);
   const up = node.parent;
   return isPatternTarget(node) || isUpdateOf(up, node) || isAssignmentTo(up, node);
 }

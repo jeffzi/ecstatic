@@ -7,15 +7,15 @@
  * separate from the component namespace.
  *
  * Records, arrays, `Date`s, `Map`s, and `Set`s in the defaults are deep-cloned
- * per world, so two worlds never alias the registered defaults or each other's
- * data. Class instances and functions are shared by reference.
+ * per world. Functions, `Map` keys, `Set` members, and class instances, those of
+ * `Array`, `Date`, `Map`, and `Set` subclasses included, are shared by reference.
  *
  * Registration is idempotent: re-declaring a name with structurally equal
  * defaults returns the existing ID; a different shape throws.
  */
 
 import { validateFieldName } from "./component.js";
-import { isPlainRecord, structurallyEqual } from "./structural-equality.js";
+import { isExactly, isPlainRecord, structurallyEqual } from "./structural-equality.js";
 import type { World } from "./world.js";
 
 /**
@@ -46,56 +46,80 @@ const resourceRegistry = new Map<number, ResourceMeta>();
 const resourceNames = new Map<string, number>();
 
 /**
- * Recursively copies records, arrays, `Date`s, `Map`s, and `Set`s.
+ * Copies a record, array or `Map` whose nested values may need copying too.
  *
- * Every other value — primitives, functions, and class instances — is returned
- * as-is: a resource field holding one of those is shared between worlds, since
- * copying it would need semantics only its owner knows. `Map` keys and `Set`
- * members are likewise kept by reference, so identity-based membership survives
- * the copy; only the containers themselves and their values are fresh.
+ * @param container - Container to copy; already on `path`.
+ * @param name - Resource the value belongs to, named in the error.
+ * @param path - Containers being copied, from the field value down to `container`.
+ * @returns A fresh container of the same kind, holding copies of the nested values.
  *
- * @param value - Any value, including `null` and `undefined`; containers are copied, everything else is shared.
- * @returns A fresh container when `value` is one of the copied kinds, otherwise `value` itself.
+ * @throws If a nested value is already on `path`
  */
-function cloneUnknown(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) {
-    return value;
+function cloneContents(
+  container: unknown[] | Map<unknown, unknown> | Record<string, unknown>,
+  name: string,
+  path: Set<object>,
+): unknown {
+  if (Array.isArray(container)) {
+    return container.map((nested: unknown) => cloneUnknown(nested, name, path));
   }
-  if (Array.isArray(value)) {
-    return value.map(cloneUnknown);
-  }
-  if (value instanceof Date) {
-    return new Date(value.getTime());
-  }
-  if (value instanceof Map) {
+  if (container instanceof Map) {
     const copy = new Map<unknown, unknown>();
-    for (const [key, nested] of value) {
-      copy.set(key, cloneUnknown(nested));
+    for (const [key, nested] of container) {
+      copy.set(key, cloneUnknown(nested, name, path));
     }
     return copy;
   }
-  if (value instanceof Set) {
-    return new Set(value);
-  }
-  if (!isPlainRecord(value)) {
-    return value;
-  }
   const copy: Record<string, unknown> = {};
-  for (const key in value) {
-    copy[key] = cloneUnknown(value[key]);
+  for (const key in container) {
+    copy[key] = cloneUnknown(container[key], name, path);
   }
   return copy;
 }
 
 /**
- * Deep copy of a resource field value. See `cloneUnknown` for what is copied and what is shared.
+ * Recursively copies plain records, arrays, `Date`s, `Map`s, and `Set`s.
  *
- * @param value - Field value to copy; its declared type is preserved because the copy mirrors the input's shape.
- * @returns The copy, typed as the input so it can be stored or returned in its place.
+ * Primitives, functions, and class instances are shared between worlds instead, since copying an
+ * instance would need semantics only its owner knows. An instance of a subclass of `Array`, `Date`,
+ * `Map`, or `Set` is a class instance here. `Map` keys and `Set` members are likewise kept by
+ * reference, so identity-based membership survives the copy.
+ *
+ * `structurallyEqual` compares by the same dispatch: a kind copied here must compare by content
+ * there, or re-declaring a resource that holds one would conflict with its own registered copy.
+ *
+ * @param value - Any value, including `null` and `undefined`.
+ * @param name - Resource the value belongs to, named in the error.
+ * @param path - Containers being copied around `value`, omitted when `value` is the field value
+ *   itself. The set is created at the first container, so copying a primitive allocates
+ *   nothing.
+ * @returns A fresh container when `value` is one of the copied kinds, otherwise `value` itself. An
+ *   object held twice yields two copies.
+ *
+ * @throws If a container holds itself through record values, array elements, or `Map` values
  */
-function cloneValue<T>(value: T): T {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the clone preserves the input's shape
-  return cloneUnknown(value) as T;
+function cloneUnknown(value: unknown, name: string, path?: Set<object>): unknown {
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  if (isExactly(value, Date)) {
+    return new Date(value.getTime());
+  }
+  if (isExactly(value, Set)) {
+    return new Set(value);
+  }
+  if (!isExactly(value, Array) && !isExactly(value, Map) && !isPlainRecord(value)) {
+    return value;
+  }
+
+  const currentPath = path ?? new Set<object>();
+  if (currentPath.has(value)) {
+    throw new Error(`resource value contains itself: ${name}`);
+  }
+  currentPath.add(value);
+  const copy = cloneContents(value, name, currentPath);
+  currentPath.delete(value);
+  return copy;
 }
 
 /**
@@ -106,15 +130,20 @@ function cloneValue<T>(value: T): T {
  * returned.
  *
  * @param name - Registry key, unique across resources but independent of the component namespace.
- * @param defaults - Initial field values. Field names must be ASCII identifiers, the same rule
- *   `component()` applies. The object is deep-copied here, so mutating it afterwards cannot reach
- *   any world: the registered snapshot is what worlds initialize from. See `cloneUnknown` for
- *   which values are copied and which are shared.
+ * @param defaults - Initial field values. Field names must be ASCII identifiers other than
+ *   `__proto__`. The other names `component()` reserves are allowed: the `__ecstatic_` prefix and
+ *   the names every object inherits, such as `constructor`. The object is deep-copied here, so
+ *   mutating it afterwards cannot reach any world: the registered snapshot is what worlds
+ *   initialize from. See `cloneUnknown` for which values are copied and which are shared.
  * @returns The numeric ID, branded with `name` and the field shape; a structurally equal
  *   re-declaration returns the same ID.
  *
  * @throws If a key of `defaults` is not an ASCII identifier (`^[A-Za-z_][A-Za-z0-9_]*$`)
+ * @throws If a key of `defaults` is `__proto__`
+ * @throws If a value in `defaults` contains itself through record values, array elements, or `Map`
+ *   values
  * @throws If `name` is already registered with structurally different defaults
+ * @throws Whatever a getter on `defaults` throws; nothing is registered
  */
 export function resource<N extends string, T extends object>(name: N, defaults: T): Resource<N, T> {
   const existingId = resourceNames.get(name);
@@ -131,7 +160,7 @@ export function resource<N extends string, T extends object>(name: N, defaults: 
   // Object.entries widens the declared shape to an indexable record without a cast
   for (const [field, value] of Object.entries(defaults)) {
     validateFieldName("resource", name, field);
-    defaultsRecord[field] = cloneValue(value);
+    defaultsRecord[field] = cloneUnknown(value, name);
   }
 
   const id = nextResourceId;
@@ -183,7 +212,7 @@ function fillFromDefaults(data: Record<string, unknown>, meta: ResourceMeta): vo
     const field = fields[i];
     /* istanbul ignore next */
     if (field === undefined) throw new Error("invariant: field index out of bounds");
-    data[field] = cloneValue(defaults[field]);
+    data[field] = cloneUnknown(defaults[field], meta.name);
   }
 }
 
@@ -234,6 +263,8 @@ export function getResource<R extends Resource>(world: World, res: R): ResourceF
  *   `cloneUnknown`), so later mutation of `values` does not reach the record.
  *
  * @throws If `res` is not a registered resource ID
+ * @throws If a value contains itself through record values, array elements, or `Map` values; fields
+ *   written before it keep their new values
  * @throws Whatever a getter on `values` throws; fields written before it keep their new values
  */
 export function setResource<R extends Resource>(
@@ -247,7 +278,9 @@ export function setResource<R extends Resource>(
     // write set. Keep the undefined-skip in step with `writeFieldOverrides`.
     if (!Object.hasOwn(values, key)) continue;
     const value = values[key];
-    if (value !== undefined) data[key] = cloneValue(value);
+    if (value === undefined) continue;
+    // Only an object can fail to clone, so only an object pays for the name lookup.
+    data[key] = typeof value === "object" ? cloneUnknown(value, getResourceMeta(res).name) : value;
   }
 }
 
@@ -260,8 +293,8 @@ export function setResource<R extends Resource>(
  * If the resource has been accessed before, the existing live record is reused
  * (no new allocation) and each field is overwritten with a fresh clone of the
  * registered default, so `getResource` returns the same reference before and
- * after the reset. Object-typed defaults are deep-cloned, so resetting two
- * worlds with the same resource does not alias their data.
+ * after the reset. See `cloneUnknown` for which values are copied and which are
+ * shared.
  *
  * @param world - World whose record is reset; other worlds keep their data.
  * @param res - Resource ID from `resource()`.

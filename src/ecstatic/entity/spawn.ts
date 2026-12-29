@@ -14,11 +14,15 @@ import {
 } from "../entity-id.js";
 import { growMatcherArrays, maskSatisfies, refreshMatchersMask } from "../matcher.js";
 import type { RelationFields } from "../relation.js";
-import { getRelationMeta } from "../relation.js";
 import { syncColumnCaches } from "../world.js";
-import type { SoAColumns, Storage, TypedArray, WorldState } from "../world.js";
-import { insertRequiredRelationEntries, writeBirthRelations } from "./spawn-link.js";
-import { holdSpawnOverrides, writeHeldOverrides } from "./spawn-values.js";
+import type { Storage, TypedArray, WorldState } from "../world.js";
+import { writeBirthRelations } from "./spawn-link.js";
+import {
+  holdSpawnOverrides,
+  releaseSpawnOverrides,
+  writeDefaults,
+  writeHeldOverrides,
+} from "./spawn-values.js";
 
 // ---------------------------------------------------------------------------
 // Spawn override types
@@ -39,7 +43,6 @@ export type SpawnOverrides = Record<string, Record<string, unknown> | boolean>;
  */
 export type IsTagFields<F> = F extends Record<string, never> ? true : false;
 
-/** True when the component slot is a relation descriptor. */
 type IsRelationSlot<P> = P extends { readonly __ecstatic_relation_meta: unknown } ? true : false;
 
 /**
@@ -90,8 +93,8 @@ type RequiredSpawnValue<P> =
  * disabled, and data-carrying optionals additionally accept a field record
  * (enable + patch). Tag optionals accept only booleans. Optional relations
  * birth-link with the `{target, ...fields}` form (`false`/omitted stays
- * disabled; `true` cannot link). Shared with the `enable`/`enableMany`
- * record grammar.
+ * disabled; `true` cannot link). The `enable`/`enableMany` record grammar
+ * shares the tag and data forms, but takes no relations.
  */
 export type OptionalSpawnValue<P> =
   IsRelationSlot<P> extends true
@@ -145,7 +148,7 @@ export type SpawnOverridesFor<A extends ArchetypeDescriptor> = ArchetypeDescript
  *
  * Atomic: an exhausted index space is rejected before any override is read,
  * and every override is read and validated before any allocation, so a
- * rejected spawn or a throwing getter leaves the world untouched.
+ * rejected spawn or a throwing getter adds no row.
  *
  * Every override value is read exactly once, even through a getter, before the
  * row exists: a relation links to the target that was validated, and a getter
@@ -160,7 +163,8 @@ export type SpawnOverridesFor<A extends ArchetypeDescriptor> = ArchetypeDescript
  *   optional component `false` or absence leaves it disabled. Omitted means every required
  *   component takes its defaults and no optional is enabled.
  * @returns The packed generational id of the new entity, branded with the storage's archetype.
- * @throws If the world is out of entity indices, before any getter on `overrides` runs
+ * @throws If the world is out of entity indices, before any getter on `overrides` runs, or once
+ *   those getters have used up the remaining ones
  * @throws If an override sets a required component or required relation to `false`
  * @throws (checked mode) If a relation birth-link target is missing, 0, or stale
  * @throws Whatever a getter on `overrides` throws; nothing is allocated or written
@@ -178,11 +182,14 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
 
   assertBatchCapacity(state, 1);
   const heldBase = holdSpawnOverrides(storage, overrides);
+  if (overrides !== undefined) {
+    recheckCapacity(storage, 1, heldBase);
+  }
 
   const index = allocateOneIndex(state);
 
-  // The slot's packed ID is precomputed — spawn packs nothing. A slot freed at the generation
-  // wrap holds its ID negated, so the entry is stored back positive. Not `Math.abs`: V8 returns
+  // The slot's packed ID is precomputed — spawn packs nothing. A recycled slot holds its ID
+  // negated, so the entry is stored back positive. Not `Math.abs`: V8 returns
   // its result as a small integer while `spawnMany` ids stay doubles, and an id list mixing the
   // two drops `despawnMany`'s id loop out of optimized code.
   // oxlint-disable-next-line typescript/no-non-null-assertion -- allocated index is inside the generation table
@@ -202,7 +209,7 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
   state.entityArch[index] = storage;
 
   if (storage.hasOptionalData) {
-    writeOptionalDefaults(storage, di, 1);
+    writeDefaults(storage, storage.archetype.optionals, di, 1);
   }
   const relationBits = storage.relationN > 0 ? writeBirthRelations(storage, di, 1) : 0;
   const spawnMask = writeHeldOverrides(storage, di, heldBase) | relationBits;
@@ -210,11 +217,6 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
   // Unconditional refresh: a recycled row holds the previous occupant's
   // matched flags.
   refreshMatchersMask(storage, di, spawnMask);
-
-  // Guarded so relation-free archetypes skip the call entirely.
-  if (storage.relationN > 0) {
-    insertRequiredRelationEntries(storage, di, 1);
-  }
 
   return eid;
 }
@@ -231,8 +233,8 @@ export function spawn(storage: Storage, overrides?: SpawnOverrides): EntityId {
  *   allocation may replace `generation` and `sparse` with grown arrays, so re-read them after
  *   the call.
  * @returns The allocated entity index. A recycled slot keeps the entry despawn stored: its next
- *   packed id, negated when the slot's generation wrapped. A fresh slot is initialized to
- *   generation 1. The caller hands out the entry's absolute value and stores it back.
+ *   packed id, negated. A fresh slot holds its generation 1 id, positive. The caller hands out the
+ *   entry's absolute value and stores it back.
  * @throws If every index below `MAX_INDEX` is in use and the freelist is empty.
  */
 function allocateOneIndex(state: WorldState): number {
@@ -337,74 +339,6 @@ function growStorageArrays(storage: Storage): void {
 }
 
 // ---------------------------------------------------------------------------
-// Field initialization
-// ---------------------------------------------------------------------------
-
-/**
- * Reset a relation's target column to the unlinked sentinel for a run of rows. Unlinked
- * relations store 0 (not undefined) so liveness checks fail naturally — no live packed id is ever
- * 0 (generations start at MAX_INDEX + index), so 0 exclusively means "not linked".
- *
- * @param soa - The relation component's column record; a record without a `target` column is a
- *   no-op.
- * @param denseStart - First dense row of the run.
- * @param count - Number of consecutive rows written.
- */
-function initRelationTarget(soa: SoAColumns, denseStart: number, count: number): void {
-  const targetCol = soa["target"];
-  if (targetCol === undefined) {
-    return;
-  }
-  for (let i = 0; i < count; i++) {
-    targetCol[denseStart + i] = 0;
-  }
-}
-
-/**
- * Pre-populate optional-component columns with declared defaults (column-major). Runs on every
- * spawn — fresh and recycled — so a previous occupant's values never resurface; override patches
- * land on top afterwards. Ref fields stay untouched: despawn already cleared their slots.
- *
- * @param storage - Storage whose optional components' columns are written; field-less tag
- *   optionals have no column record and are skipped, and relation optionals get the 0 target
- *   sentinel.
- * @param denseStart - First dense row of the run.
- * @param count - Number of consecutive rows written.
- */
-function writeOptionalDefaults(storage: Storage, denseStart: number, count: number): void {
-  for (const comp of storage.archetype.optionals) {
-    const soa = storage.columns.get(comp);
-    if (soa === undefined) {
-      continue;
-    }
-
-    // Relation target sentinel: write 0 so despawn's target !== 0 check never
-    // reads a previous occupant's target on a recycled row.
-    if (getRelationMeta(comp) !== undefined) {
-      initRelationTarget(soa, denseStart, count);
-    }
-
-    const fields = comp.__ecstatic_fields;
-    const defaultValues = comp.__ecstatic_default_values;
-    const isRef = comp.__ecstatic_is_reference;
-
-    for (let fieldIdx = 0; fieldIdx < fields.length; fieldIdx++) {
-      if (isRef[fieldIdx] === true) {
-        continue;
-      }
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- fieldIdx < fields.length
-      const fieldName = fields[fieldIdx]!;
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- SoA column exists for every declared field
-      const col = soa[fieldName]!;
-      const defaultValue = defaultValues[fieldIdx];
-      for (let i = 0; i < count; i++) {
-        col[denseStart + i] = defaultValue;
-      }
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Batch spawn and override resolution
 // ---------------------------------------------------------------------------
 
@@ -448,9 +382,9 @@ function refreshBatchMatchers(storage: Storage, start: number, count: number, ma
  *   been advanced past the batch and the arrays grown to hold it.
  * @param count - Number of entities to allocate and fill; `assertBatchCapacity` must have passed
  *   for this count so no allocation overflows.
- * @param heldBase - The `heldTop` captured before `holdSpawnOverrides` read this batch's
- *   overrides; every row takes the values it held, and this call releases them and the relation
- *   slots `readBirthTargets` reserved.
+ * @param heldBase - The frame `holdSpawnOverrides` returned for this batch's overrides; every row
+ *   takes the values it held, and this call releases them and the relation slots
+ *   `readBirthTargets` reserved.
  * @param out - Receives the spawned ids at indices `[0, count)`. The caller's buffer on the
  *   out-parameter path and a fresh array otherwise — one code shape, so a reused buffer costs no
  *   extra allocation or copy. Ids are written at ascending indices (growing a short buffer in
@@ -463,8 +397,9 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
 
   for (let i = 0; i < count; i++) {
     const index = allocateOneIndex(state);
-    // Positive again if the slot was freed at the generation wrap (see `spawn`). A sign test, not
-    // the unconditional store `spawn` uses: per-row stores measured slower in this loop.
+    // Positive again if the slot is recycled (see `spawn`). A sign test, not the unconditional
+    // store `spawn` uses: a fresh slot's entry is already positive, and storing it again measured
+    // slower in this loop.
     // oxlint-disable-next-line typescript/no-non-null-assertion -- allocated index is inside the generation table
     let packedId = state.generation[index]!;
     if (packedId < 0) {
@@ -484,7 +419,7 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
   out.length = count;
 
   if (storage.hasOptionalData) {
-    writeOptionalDefaults(storage, denseStart, count);
+    writeDefaults(storage, storage.archetype.optionals, denseStart, count);
   }
   const relationBits = storage.relationN > 0 ? writeBirthRelations(storage, denseStart, count) : 0;
   const optionalBits = writeHeldOverrides(storage, denseStart, heldBase) | relationBits;
@@ -495,10 +430,6 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
   }
 
   refreshBatchMatchers(storage, denseStart, count, optionalBits);
-
-  if (storage.relationN > 0) {
-    insertRequiredRelationEntries(storage, denseStart, count);
-  }
 }
 
 /**
@@ -508,9 +439,9 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
  * each slot's precomputed packed ID, appends dense rows, and initializes
  * component fields with the same defaults or override values applied to all.
  *
- * Atomic: no mutation occurs if allocation would overflow MAX_INDEX, and
- * every override is read and validated before any allocation, so a rejected
- * batch or a throwing getter leaves the world untouched.
+ * Atomic: an invalid count or an overflow of MAX_INDEX is rejected before
+ * any row is added, and every override is read and validated before any
+ * allocation, so a rejected batch or a throwing getter adds no row.
  *
  * Every override value is read exactly once for the whole batch, even through
  * a getter, before any row exists: every entity links to the target that was
@@ -520,7 +451,8 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
  * @param storage - Archetype storage the entities join. This form takes no overrides, so it
  *   accepts only archetypes without a required relation (nothing could supply the mandatory
  *   birth-link target); the overrides forms accept any storage.
- * @param count - Number of entities to spawn; `0` allocates nothing and returns `out` emptied.
+ * @param count - Number of entities to spawn, a non-negative integer; `0` allocates nothing and
+ *   returns `out` emptied.
  * @param overrides - Per-component values applied identically to every row, keyed by component
  *   name; omitted means defaults everywhere with no optional enabled. Each value is read once
  *   for the whole batch.
@@ -530,7 +462,9 @@ function fillBatch(storage: Storage, count: number, heldBase: number, out: Entit
  *   argument instead, and omitting it altogether returns a fresh array.
  * @returns `out` itself, holding the ids in allocation order (recycled freelist slots first,
  *   then fresh indices), each branded with the storage's archetype.
- * @throws If the batch would exceed entity index capacity
+ * @throws If `count` is negative, fractional, `NaN`, or infinite
+ * @throws If the batch would exceed entity index capacity, before any getter on the overrides
+ *   runs, or once those getters have used up the remaining capacity
  * @throws If an override sets a required component or required relation to `false`
  * @throws (checked mode) If a relation birth-link target is missing, 0, or stale
  * @throws Whatever a getter on the overrides throws; nothing is allocated or written
@@ -558,24 +492,28 @@ export function spawnMany(
   overridesOrOut?: SpawnOverrides | EntityId[],
   out?: EntityId[],
 ): EntityId[] {
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error(`spawnMany count must be a non-negative integer, got ${count}`);
+  }
+
   const isOutBuffer = Array.isArray(overridesOrOut);
   const overrides = isOutBuffer ? undefined : overridesOrOut;
   const outBuffer = isOutBuffer ? overridesOrOut : out;
 
-  const state = storage.world;
+  const result = outBuffer ?? [];
 
   if (count === 0) {
-    if (outBuffer !== undefined) {
-      outBuffer.length = 0;
-      return outBuffer;
-    }
-    return [];
+    result.length = 0;
+    return result;
   }
 
-  assertBatchCapacity(state, count);
+  assertBatchCapacity(storage.world, count);
   const heldBase = holdSpawnOverrides(storage, overrides);
+  if (overrides !== undefined) {
+    recheckCapacity(storage, count, heldBase);
+  }
 
-  // Grow storage arrays for dense rows in one shot (after we know count)
+  // Grow by doubling until the whole batch fits, before any row is written
   const denseStart = storage.n;
   const denseEnd = denseStart + count;
   while (denseEnd > storage.entities.length) {
@@ -586,29 +524,36 @@ export function spawnMany(
   // be committed first.
   storage.n = denseEnd;
 
-  // Allocate indices (may grow world arrays) and fill dense rows and component
-  // fields, writing ids straight into the caller's buffer when one was supplied
-  const result = outBuffer ?? [];
   fillBatch(storage, count, heldBase, result);
 
   return result;
 }
 
 /**
- * Atomic overflow pre-check for a spawn of `count` entities: only the cold near-ceiling path walks the
- * freelist to count recycled slots; the common case is a single comparison. Runs before any
- * mutation.
+ * Reject a spawn of `count` entities the world has no room for. Runs before any mutation.
+ *
+ * The freelist walk near the ceiling is a call of its own: kept small, this check stays inlined
+ * in `spawn`, which measured 10% slower otherwise.
  *
  * @param state - World whose `nextIndex` and freelist decide how many fresh indices the batch
  *   needs; read only.
- * @param count - Batch size; the check passes when the fresh indices still required after
- *   recycling every free slot all stay below `MAX_INDEX`.
+ * @param count - Number of entities to allocate.
  * @throws If `count` entities cannot be allocated without an index reaching `MAX_INDEX`.
  */
 function assertBatchCapacity(state: WorldState, count: number): void {
-  if (state.nextIndex + count - 1 < MAX_INDEX) {
-    return;
+  if (state.nextIndex + count - 1 >= MAX_INDEX) {
+    assertFreelistCovers(state, count);
   }
+}
+
+/**
+ * Reject a spawn that recycling every free slot still leaves without room.
+ *
+ * @param state - World whose freelist is walked; read only.
+ * @param count - Number of entities to allocate; the walk stops once it has counted that many.
+ * @throws If the fresh indices still required after recycling do not all stay below `MAX_INDEX`.
+ */
+function assertFreelistCovers(state: WorldState, count: number): void {
   let freeCount = 0;
   let freeWalk = state.freeHead;
   while (freeWalk !== NO_FREE_SLOT && freeCount < count) {
@@ -618,5 +563,23 @@ function assertBatchCapacity(state: WorldState, count: number): void {
   }
   if (state.nextIndex + (count - freeCount) > MAX_INDEX) {
     throw new Error(OVERFLOW_MSG);
+  }
+}
+
+/**
+ * Check the capacity again once a spawn's overrides are held: a getter on them may itself have
+ * spawned.
+ *
+ * @param storage - Storage being spawned into.
+ * @param count - Number of entities the spawn allocates.
+ * @param heldBase - The frame `holdSpawnOverrides` returned; released when this throws.
+ * @throws If `count` entities can no longer be allocated; nothing is left held.
+ */
+function recheckCapacity(storage: Storage, count: number, heldBase: number): void {
+  try {
+    assertBatchCapacity(storage.world, count);
+  } catch (error) {
+    releaseSpawnOverrides(storage, heldBase);
+    throw error;
   }
 }

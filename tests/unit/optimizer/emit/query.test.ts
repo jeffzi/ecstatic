@@ -100,6 +100,62 @@ export function scenario(): unknown {
 `,
     expected: [[11, 28, 63, 22, 28, 63, 1, 3, 2, 4], 13],
   },
+  {
+    name: "a destructured view follows a this parameter",
+    source: `${MIXED_SCENARIO}    const x = 100;
+    query(world, [Position, Shield], function (this: void, { Position: { x } }) {
+        seen.push(x);
+    });
+    return [seen, x];
+}
+`,
+    expected: [[1, 2], 100],
+  },
+  {
+    name: "a pattern of the view binds nothing",
+    source: `${MIXED_SCENARIO}    query(world, [Position, Shield], ({}) => {
+        seen.push("parameter");
+    });
+    query(world, [Position, Shield], (e) => {
+        const {} = e;
+        seen.push(e.Position.x);
+    });
+    return seen;
+}
+`,
+    expected: ["parameter", "parameter", 1, 2],
+  },
+  {
+    name: "a callback redeclares its view with var, beside a query that is inlined",
+    source: `${MIXED_SCENARIO}    const other = { id: 0, Position: { x: 50, y: 0 } };
+    query(world, [Position, Shield], (e) => {
+        var e = other as typeof e;
+        seen.push(e.Position.x);
+    });
+    query(world, [Position, Shield], (e) => {
+        seen.push(e.Position.x);
+    });
+    return seen;
+}
+`,
+    expected: [50, 50, 1, 2],
+  },
+  {
+    name: "the call follows a function without a body or a semicolon",
+    source: `const world = createWorld();
+spawn(register(world, Mover), { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+const seen: number[] = [];
+declare function log(): void
+query(world, [Position], (e) => {
+    seen.push(e.Position.x);
+});
+
+export function scenario(): unknown {
+    return seen;
+}
+`,
+    expected: [1],
+  },
 ];
 
 /**

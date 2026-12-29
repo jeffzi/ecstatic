@@ -1,6 +1,7 @@
 {
   "name": "ecstatic",
   "version": "0.5.0",
+  "private": true,
   "description": "Statically typed archetype-based ECS",
   "keywords": [
     "ecs",
@@ -77,8 +78,7 @@
       "qs": "^6.17.2"
     },
     "markdownlint-cli2": {
-      "katex": "^0.19.1",
-      "smol-toml": "^1.9.0"
+      "katex": "^0.19.1"
     }
   },
   "engines": {

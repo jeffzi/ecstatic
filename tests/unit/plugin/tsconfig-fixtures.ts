@@ -15,9 +15,11 @@ export function removeTempDirs(): void {
 }
 
 /**
- * Creates an empty temp directory and returns its real path. The native real path expands a
- * Windows 8.3 short name such as `RUNNER~1`, as Vite does with its root, so a module id built from
- * the directory matches the ids Vite gives.
+ * Creates an empty temp directory.
+ *
+ * @returns The directory's native real path. It expands a Windows 8.3 short name such as
+ *   `RUNNER~1`, as Vite does with its root, so a module id built from the directory matches the ids
+ *   Vite gives.
  */
 function makeTempDir(): string {
   return mkdtempSync(join(realpathSync.native(tmpdir()), "ecstatic-plugin-"));

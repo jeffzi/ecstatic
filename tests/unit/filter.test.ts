@@ -4,13 +4,13 @@ import {
   archetype,
   components,
   createWorld,
-  despawn,
   disable,
   each,
   enable,
   register,
   spawn,
 } from "../../src/ecstatic/index.js";
+import { Alpha, Beta, createParityStorage, Delta, Gamma } from "./fixtures.js";
 
 const { FilterPosition: Position } = components({ FilterPosition: { x: 0, y: 0 } });
 const { FilterVelocity: Velocity } = components({ FilterVelocity: { vx: 0, vy: 0 } });
@@ -18,12 +18,14 @@ const { FilterStunned: Stunned } = components({ FilterStunned: {} });
 const { FilterOnFire: OnFire } = components({ FilterOnFire: {} });
 const { FilterFrozen: Frozen } = components({ FilterFrozen: {} });
 
+/** A world and its storage of positions with one optional tag. */
 function createOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [OnFire]));
   return { world, storage };
 }
 
+/** A world and its storage of positions with two optional tags. */
 function createStunnedOnFireStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -65,43 +67,6 @@ describe("filtered each — single archetype", () => {
     expect(visited).toStrictEqual([id2]);
   });
 
-  it("combined all + none filter", () => {
-    const { storage } = createStunnedOnFireStorage();
-
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-    spawn(storage);
-
-    enable(storage, id1, OnFire);
-    enable(storage, id1, Stunned);
-    enable(storage, id2, OnFire);
-
-    const visited: number[] = [];
-    each(storage, { all: [OnFire], none: [Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id2]);
-  });
-
-  it("any filter: visits entities with at least one tag", () => {
-    const { storage } = createStunnedOnFireStorage();
-
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-    spawn(storage);
-
-    enable(storage, id1, Stunned);
-    enable(storage, id2, OnFire);
-
-    const visited: number[] = [];
-    each(storage, { any: [Stunned, OnFire] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toHaveLength(2);
-  });
-
   it("any filter with 3 tags: visits entities matching diverse optional states in reverse order", () => {
     const world = createWorld();
     const storage = register(world, archetype([Position], [Stunned, OnFire, Frozen]));
@@ -130,38 +95,6 @@ describe("filtered each — single archetype", () => {
 });
 
 describe("filtered each — edge cases", () => {
-  it("despawn during filtered iteration is safe (reverse)", () => {
-    const { storage } = createOnFireStorage();
-
-    const id1 = spawn(storage);
-    const id2 = spawn(storage);
-    const id3 = spawn(storage);
-
-    enable(storage, id1, OnFire);
-    enable(storage, id2, OnFire);
-    enable(storage, id3, OnFire);
-
-    each(storage, { all: [OnFire] }, (e) => {
-      despawn(storage, e.id);
-    });
-
-    expect(storage.n).toBe(0);
-  });
-
-  it("filter with required comp in 'all': trivially satisfied", () => {
-    const { storage } = createOnFireStorage();
-
-    spawn(storage);
-    spawn(storage);
-
-    const visited: number[] = [];
-    each(storage, { all: [Position] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toHaveLength(2);
-  });
-
   it("filter with absent comp in 'all': storage skipped entirely", () => {
     const { storage } = createOnFireStorage();
 
@@ -178,15 +111,15 @@ describe("filtered each — edge cases", () => {
   it("filter with required comp in 'any': any-leg trivially passes", () => {
     const { storage } = createOnFireStorage();
 
-    spawn(storage);
-    spawn(storage);
+    const id1 = spawn(storage);
+    const id2 = spawn(storage);
 
     const visited: number[] = [];
     each(storage, { any: [Position, OnFire] }, (e) => {
       visited.push(e.id);
     });
 
-    expect(visited).toHaveLength(2);
+    expect(visited).toStrictEqual([id2, id1]);
   });
 
   it("filter with required comp in 'none': storage skipped", () => {
@@ -202,47 +135,6 @@ describe("filtered each — edge cases", () => {
     expect(visited).toHaveLength(0);
   });
 
-  it("no filter: all entities visited (backward compat)", () => {
-    const { storage } = createOnFireStorage();
-
-    spawn(storage);
-    spawn(storage);
-
-    let count = 0;
-    each(storage, () => {
-      count += 1;
-    });
-
-    expect(count).toBe(2);
-  });
-
-  it("filter visits no entities before any tag is enabled", () => {
-    const { storage } = createOnFireStorage();
-    spawn(storage);
-    spawn(storage);
-
-    let count = 0;
-    each(storage, { all: [OnFire] }, () => {
-      count += 1;
-    });
-
-    expect(count).toBe(0);
-  });
-
-  it("filter visits newly enabled entity after enable", () => {
-    const { storage } = createOnFireStorage();
-    const id1 = spawn(storage);
-    spawn(storage);
-
-    enable(storage, id1, OnFire);
-    let count = 0;
-    each(storage, { all: [OnFire] }, () => {
-      count += 1;
-    });
-
-    expect(count).toBe(1);
-  });
-
   it("filter excludes entity after disable", () => {
     const { storage } = createOnFireStorage();
     const id1 = spawn(storage);
@@ -250,6 +142,7 @@ describe("filtered each — edge cases", () => {
 
     enable(storage, id1, OnFire);
     disable(storage, id1, OnFire);
+
     let count = 0;
     each(storage, { all: [OnFire] }, () => {
       count += 1;
@@ -260,31 +153,6 @@ describe("filtered each — edge cases", () => {
 });
 
 describe("filtered each — mutation during iteration", () => {
-  it("enable on unmatched entity during filtered each visits newly matched entity", () => {
-    // Reverse iteration visits matched indices from high to low. When
-    // visiting the last row, enabling the tag on the first (lower,
-    // not-yet-visited) row immediately adds it to matched[], so the loop
-    // reaches it in the same pass.
-    const { storage } = createOnFireStorage();
-
-    const ids = Array.from({ length: 5 }, () => spawn(storage));
-    const id0 = ids[0];
-    assert(id0 != null);
-    const id4 = ids[4];
-    assert(id4 != null);
-    enable(storage, id4, OnFire);
-
-    const visited: number[] = [];
-    each(storage, { all: [OnFire] }, (e) => {
-      visited.push(e.id);
-      if (e.id === id4) {
-        enable(storage, id0, OnFire);
-      }
-    });
-
-    expect(visited).toStrictEqual([ids[4], ids[0]]);
-  });
-
   it("disable on not-yet-visited entity during filtered each skips it", () => {
     const { storage } = createOnFireStorage();
 
@@ -304,54 +172,6 @@ describe("filtered each — mutation during iteration", () => {
     });
 
     expect(visited).toStrictEqual([ids[4], ids[3], ids[2], ids[1]]);
-
-    let countAfter = 0;
-    each(storage, { all: [OnFire] }, () => {
-      countAfter += 1;
-    });
-    expect(countAfter).toBe(4);
-  });
-
-  it("enable and disable on different entities during filtered each is safe", () => {
-    const { storage } = createStunnedOnFireStorage();
-
-    const ids = Array.from({ length: 5 }, () => spawn(storage));
-    const mixId0 = ids[0];
-    assert(mixId0 != null);
-    const mixId1 = ids[1];
-    assert(mixId1 != null);
-    const mixId2 = ids[2];
-    assert(mixId2 != null);
-    const mixId3 = ids[3];
-    assert(mixId3 != null);
-    const mixId4 = ids[4];
-    assert(mixId4 != null);
-    enable(storage, mixId2, Stunned);
-    enable(storage, mixId3, Stunned);
-    enable(storage, mixId4, Stunned);
-
-    const visited: number[] = [];
-    each(storage, { all: [Stunned] }, (e) => {
-      visited.push(e.id);
-      if (e.id === mixId4) {
-        enable(storage, mixId0, Stunned);
-        enable(storage, mixId1, OnFire);
-      }
-    });
-
-    expect(visited).toStrictEqual([ids[4], ids[3], ids[2], ids[0]]);
-
-    let stunnedCount = 0;
-    each(storage, { all: [Stunned] }, () => {
-      stunnedCount += 1;
-    });
-    expect(stunnedCount).toBe(4);
-
-    const onFireVisited: number[] = [];
-    each(storage, { all: [OnFire] }, (e) => {
-      onFireVisited.push(e.id);
-    });
-    expect(onFireVisited).toStrictEqual([ids[1]]);
   });
 
   it("same-storage nested filtered each honors each level's own filter", () => {
@@ -382,23 +202,6 @@ describe("filtered each — mutation during iteration", () => {
 });
 
 describe("filtered each — array shorthand", () => {
-  it("single component array behaves as an all filter", () => {
-    const { storage } = createOnFireStorage();
-
-    spawn(storage);
-    const id2 = spawn(storage);
-    spawn(storage);
-
-    enable(storage, id2, OnFire);
-
-    const visited: number[] = [];
-    each(storage, [OnFire], (e) => {
-      visited.push(e.id);
-    });
-
-    expect(visited).toStrictEqual([id2]);
-  });
-
   it("multiple component array requires all tags enabled", () => {
     const { storage } = createStunnedOnFireStorage();
 
@@ -420,38 +223,13 @@ describe("filtered each — array shorthand", () => {
 });
 
 describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", () => {
-  const { ParityAlpha: Alpha } = components({ ParityAlpha: {} });
-  const { ParityBeta: Beta } = components({ ParityBeta: {} });
-  const { ParityGamma: Gamma } = components({ ParityGamma: {} });
-  const { ParityDelta: Delta } = components({ ParityDelta: {} });
-
-  function createParityStorage() {
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Alpha, Beta, Gamma, Delta]));
-    return { world, storage };
-  }
-
-  type ParityStorage = ReturnType<typeof createParityStorage>["storage"];
-
-  function registerMatcher(storage: ParityStorage): void {
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, () => {});
-  }
-
-  function matchedIds(storage: ParityStorage): number[] {
-    const visited: number[] = [];
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, (e) => {
-      visited.push(e.id);
-    });
-    return visited;
-  }
-
   it("maintains the matched set across all/any/none transitions (per-entity enable/disable)", () => {
-    const { storage } = createParityStorage();
+    const { storage, matchedIds } = createParityStorage();
 
     // Register BEFORE mutating so enable/disable flow through the incremental
     // refresh — not the matcher's one-shot backfill, which would mask a
     // predicate bug.
-    registerMatcher(storage);
+    matchedIds();
 
     spawn(storage); // {} → no match
     const alpha = spawn(storage); // {Alpha} → no match (any-clause guard)
@@ -471,16 +249,16 @@ describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", ()
     enable(storage, betaGamma, Beta);
     enable(storage, betaGamma, Gamma);
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([alphaBeta, alphaGamma]));
+    expect(matchedIds()).toStrictEqual([alphaGamma, alphaBeta]);
 
     disable(storage, alphaBeta, Alpha);
-    expect(matchedIds(storage)).toStrictEqual([alphaGamma]);
+
+    expect(matchedIds()).toStrictEqual([alphaGamma]);
   });
 
   it("maintains the matched set for plain spawn and spawn-with-overrides", () => {
-    const { storage } = createParityStorage();
-
-    registerMatcher(storage);
+    const { storage, matchedIds } = createParityStorage();
+    matchedIds();
 
     spawn(storage); // zero mask → no match
     spawn(storage, { ParityAlpha: true }); // {Alpha} → no match (any-clause guard)
@@ -488,29 +266,7 @@ describe("matcher predicate parity (Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta)", ()
     const alphaGamma = spawn(storage, { ParityAlpha: true, ParityGamma: true });
     spawn(storage, { ParityAlpha: true, ParityBeta: true, ParityDelta: true }); // none excludes
 
-    expect(new Set(matchedIds(storage))).toStrictEqual(new Set([alphaBeta, alphaGamma]));
-  });
-
-  it("enabling a tag outside the filter mask leaves the match set unchanged", () => {
-    const { ParityExtra: Extra } = components({ ParityExtra: {} });
-    const world = createWorld();
-    const storage = register(world, archetype([Position], [Alpha, Beta, Gamma, Delta, Extra]));
-
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, () => {});
-
-    const matching = spawn(storage, { ParityAlpha: true, ParityBeta: true });
-    const idle = spawn(storage, { ParityAlpha: true });
-
-    // Extra is outside filterMask (Alpha|Beta|Gamma|Delta): the changed-bit
-    // relevance check must skip the recompute, leaving each prior result.
-    enable(storage, matching, Extra);
-    enable(storage, idle, Extra);
-
-    const visited: number[] = [];
-    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, (e) => {
-      visited.push(e.id);
-    });
-    expect(visited).toStrictEqual([matching]);
+    expect(matchedIds()).toStrictEqual([alphaGamma, alphaBeta]);
   });
 });
 

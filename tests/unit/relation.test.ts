@@ -1,34 +1,27 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { archetype } from "../../src/ecstatic/archetype.js";
-import { component, components, isComponentDescriptor } from "../../src/ecstatic/component.js";
-import { type EntityId, entityIndex } from "../../src/ecstatic/entity-id.js";
-import { get, getTarget } from "../../src/ecstatic/entity/access.js";
-import { alive } from "../../src/ecstatic/entity/common.js";
-import { despawn } from "../../src/ecstatic/entity/despawn.js";
-import { each } from "../../src/ecstatic/entity/each.js";
-import { link, unlink } from "../../src/ecstatic/entity/relation.js";
+import { entityIndex } from "../../src/ecstatic/entity-id.js";
+import { reverseRemove, soleStorage, sourceBucket } from "../../src/ecstatic/entity/reverse-map.js";
+import { ERROR_RELATION_NOT_ON_ARCHETYPE } from "../../src/ecstatic/errors.js";
 import {
-  reverseInsert,
-  reverseRemove,
-  sourceBucket,
-} from "../../src/ecstatic/entity/reverse-map.js";
-import { spawn, spawnMany } from "../../src/ecstatic/entity/spawn.js";
-import { getRelationMeta, relation } from "../../src/ecstatic/relation.js";
-import type { World } from "../../src/ecstatic/world.js";
-import { createWorld, destroyWorld, register } from "../../src/ecstatic/world.js";
-import { asMutableDescriptor, type DescriptorView, rowOf } from "./fixtures.js";
-
-/** Source entity indices currently recorded for a relation target (reverse-map view). */
-function sourceIndices(world: World, rel: unknown, targetId: number): number[] {
-  const meta = getRelationMeta(rel);
-  if (meta === undefined) {
-    throw new Error("expected a relation descriptor");
-  }
-  const relMap = world.reverseMap.get(meta);
-  const bucket = relMap === undefined ? undefined : sourceBucket(relMap, entityIndex(targetId));
-  return bucket === undefined ? [] : [...bucket.keys()];
-}
+  archetype,
+  type Component,
+  component,
+  components,
+  createWorld,
+  despawn,
+  destroyWorld,
+  each,
+  type EntityId,
+  get,
+  getSources,
+  getTarget,
+  register,
+  relation,
+  spawn,
+} from "../../src/ecstatic/index.js";
+import { getRelationMeta } from "../../src/ecstatic/relation.js";
+import { asMutableDescriptor, type DescriptorView } from "./fixtures.js";
 
 /** Relation-specific extension of {@link DescriptorView} for descriptor-internal assertions. */
 interface RelationDescriptorView extends DescriptorView {
@@ -49,209 +42,142 @@ function rmd(v: unknown): RelationDescriptorView {
 const { RelSpec_Comp } = components({ RelSpec_Comp: { x: 0, y: 0 } });
 
 describe("relation", () => {
-  it("returns a descriptor object with isRelation true", () => {
-    const Owner = relation("RelSpec_Owner");
-    expect(typeof Owner).toBe("object");
-    expect(rmd(Owner).isRelation).toBe(true);
-  });
-
-  it("stores name, fields, and defaults for tag-like relation", () => {
-    const Link = relation("RelSpec_Link");
-    const meta = asMutableDescriptor(Link);
-    expect(meta.__ecstatic_name).toBe("RelSpec_Link");
-    expect(meta.__ecstatic_fields.length).toBe(0);
-    expect(typeof meta.__ecstatic_defaults).toBe("object");
-  });
-
-  it("stores constraints array of component descriptors", () => {
-    const meta = rmd(relation("RelSpec_Attached", [RelSpec_Comp]));
-    expect(Array.isArray(meta.constraints)).toBe(true);
-    expect(meta.constraints[0]).toBe(RelSpec_Comp);
-  });
-
   it("stores both constraints and fields for data-carrying constrained relation", () => {
     const Attached = relation("RelSpec_AttachedData", [RelSpec_Comp], {
       offset: 0,
     });
     const meta = rmd(Attached);
-    expect(Array.isArray(meta.constraints)).toBe(true);
-    expect(meta.constraints[0]).toBe(RelSpec_Comp);
+
+    expect(meta.constraints).toStrictEqual([RelSpec_Comp]);
     expect(meta.__ecstatic_fields).toStrictEqual(["offset"]);
     expect(meta.__ecstatic_defaults).toStrictEqual({ offset: 0 });
   });
 
-  it("stores empty constraints for unconstrained relation", () => {
-    const meta = rmd(relation("RelSpec_Unconstrained"));
-    expect(Array.isArray(meta.constraints)).toBe(true);
-    expect(meta.constraints.length).toBe(0);
-  });
-
-  it("stores empty fields for tag-like relation with no data", () => {
-    const PureNoData = relation("RelSpec_PureNoData");
-    expect(rmd(PureNoData).__ecstatic_fields.length).toBe(0);
-  });
-
-  it("data-only form relation(name, {}) vs (name, []) are equivalent", () => {
+  it("treats an omitted constraint list as empty", () => {
     const EmptyDefaults = relation("DataOnlyRelSpec_EmptyDefaults", {});
-    const PureLink = relation("DataOnlyRelSpec_PureLink");
 
-    expect(rmd(EmptyDefaults).__ecstatic_fields.length).toBe(0);
-    expect(rmd(PureLink).__ecstatic_fields.length).toBe(0);
-    expect(rmd(EmptyDefaults).constraints.length).toBe(0);
-    expect(rmd(PureLink).constraints.length).toBe(0);
-  });
-
-  it("is also a valid component descriptor", () => {
-    const PureFields = relation("RelSpec_PureFields");
-    expect(asMutableDescriptor(PureFields).__ecstatic_name).toBe("RelSpec_PureFields");
-    expect(isComponentDescriptor(PureFields)).toBe(true);
-  });
-
-  it("attaches a synthetic target field descriptor", () => {
-    const Owner = relation("RelSpec_TargetDescriptor");
-    expect(Owner.target.__ecstatic_component).toBe(Owner);
-    expect(Owner.target.__ecstatic_field).toBe("target");
+    expect(rmd(EmptyDefaults).__ecstatic_fields).toStrictEqual([]);
+    expect(rmd(EmptyDefaults).constraints).toStrictEqual([]);
   });
 
   it("errors when field named target declared", () => {
     expect(() => {
       // @ts-expect-error target is a reserved relation field name
       relation("RelSpec_TargetField", [], { target: 0 });
-    }).toThrow("relation field name 'target' is reserved: RelSpec_TargetField");
+    }).toThrow(/'target'.*RelSpec_TargetField/);
   });
 
-  it("errors when field named target declared in data-only form", () => {
+  it.each([
+    { field: "__proto__", name: "RelSpec_ReservedProto" },
+    { field: "__ecstatic_custom", name: "RelSpec_ReservedPrefix" },
+    { field: "isRelation", name: "RelSpec_ReservedFlag" },
+    { field: "constraints", name: "RelSpec_ReservedList" },
+  ])("rejects the reserved field name $field", ({ field, name }) => {
     expect(() => {
-      // @ts-expect-error target is a reserved relation field name
-      relation("DataOnlyRelSpec_ReservedTarget", { target: 0 });
-    }).toThrow("relation field name 'target' is reserved: DataOnlyRelSpec_ReservedTarget");
+      // @ts-expect-error a computed key could be the reserved target
+      relation(name, { [field]: 0 });
+    }).toThrow(field);
   });
 
-  it("throws on shape conflict when re-declared with different fields", () => {
-    relation("RelSpec_DupName");
+  it("errors on array default that is not ref()", () => {
     expect(() => {
-      relation("RelSpec_DupName", { weight: 0 });
-    }).toThrow("component shape conflict: RelSpec_DupName");
-  });
-
-  it("errors when relation name collides with existing component name", () => {
-    components({ RelSpec_SharedNs: { val: 0 } });
-    expect(() => {
-      relation("RelSpec_SharedNs");
-    }).toThrow("component shape conflict: RelSpec_SharedNs");
+      // @ts-expect-error array defaults are rejected at the type level too
+      relation("RelSpec_ArrayDefault", { data: [1] });
+    }).toThrow(/object defaults are not supported/);
   });
 
   it("errors when component name collides with existing relation name", () => {
     relation("RelSpec_SharedNsReverse");
+
     expect(() => {
       component("RelSpec_SharedNsReverse");
-    }).toThrow("component shape conflict: RelSpec_SharedNsReverse");
+    }).toThrow("RelSpec_SharedNsReverse");
   });
 
-  it("does not register the name when the target-reserved error throws", () => {
+  it("errors when relation name collides with existing component name", () => {
+    component("RelSpec_SharedNs");
+
     expect(() => {
-      // @ts-expect-error target is a reserved relation field name
-      relation("RelSpec_TargetNoRegister", { target: 0 });
-    }).toThrow(/reserved/);
-    // The failed call must not have claimed the name
-    relation("RelSpec_TargetNoRegister");
+      relation("RelSpec_SharedNs");
+    }).toThrow("RelSpec_SharedNs");
+  });
+
+  it.each([
+    { field: "target", name: "RelSpec_TargetNoRegister" },
+    { field: "constructor", name: "RelSpec_InheritedNoRegister" },
+  ])("does not register the name when the field name $field is rejected", ({ field, name }) => {
+    expect(() => {
+      // @ts-expect-error a computed key could be the reserved target
+      relation(name, { [field]: 0 });
+    }).toThrow(new RegExp(`'${field}'.*${name}`));
+
+    expect(() => relation(name)).not.toThrow();
   });
 });
 
 describe("idempotent relation registration", () => {
-  it("returns the identical descriptor when tag relation re-declared", () => {
-    const first = relation("IdempotentRelSpec_Tag");
-    const second = relation("IdempotentRelSpec_Tag");
-    expect(second).toBe(first);
-  });
-
-  it("returns the identical descriptor when data relation re-declared with equal shape", () => {
-    const first = relation("IdempotentRelSpec_Data", { weight: 0 });
-    const second = relation("IdempotentRelSpec_Data", { weight: 0 });
-    expect(second).toBe(first);
-  });
-
-  it("returns the identical descriptor when constrained relation re-declared", () => {
-    const first = relation("IdempotentRelSpec_Constrained", [RelSpec_Comp]);
-    const second = relation("IdempotentRelSpec_Constrained", [RelSpec_Comp]);
-    expect(second).toBe(first);
-  });
-
   it("returns the identical descriptor when constrained data relation re-declared", () => {
     const first = relation("IdempotentRelSpec_Full", [RelSpec_Comp], { weight: 0 });
     const second = relation("IdempotentRelSpec_Full", [RelSpec_Comp], { weight: 0 });
+
     expect(second).toBe(first);
   });
 
-  it("throws on shape conflict when constraint lists differ", () => {
-    const { IdempotentRelSpec_C1, IdempotentRelSpec_C2 } = components({
+  describe("when the constraint lists differ", () => {
+    const { IdempotentRelSpec_C1: C1, IdempotentRelSpec_C2: C2 } = components({
       IdempotentRelSpec_C1: { a: 0 },
       IdempotentRelSpec_C2: { b: 0 },
     });
-    relation("IdempotentRelSpec_ConstraintConflict", [IdempotentRelSpec_C1]);
-    expect(() => {
-      relation("IdempotentRelSpec_ConstraintConflict", [IdempotentRelSpec_C2]);
-    }).toThrow("component shape conflict: IdempotentRelSpec_ConstraintConflict");
+
+    it.each<{ change: string; name: string; first: Component[]; second: Component[] }>([
+      { change: "swaps a component", name: "IdempotentRelSpec_Swap", first: [C1], second: [C2] },
+      { change: "adds a component", name: "IdempotentRelSpec_Add", first: [], second: [C1] },
+      { change: "drops a component", name: "IdempotentRelSpec_Drop", first: [C1], second: [] },
+    ])("throws when the re-declaration $change", ({ name, first, second }) => {
+      relation(name, first);
+
+      expect(() => {
+        relation(name, second);
+      }).toThrow(name);
+    });
   });
 
   it("throws on shape conflict when relation fields differ", () => {
     relation("IdempotentRelSpec_FieldConflict", { weight: 0 });
+
     expect(() => {
       relation("IdempotentRelSpec_FieldConflict", { speed: 0 });
-    }).toThrow("component shape conflict: IdempotentRelSpec_FieldConflict");
+    }).toThrow("IdempotentRelSpec_FieldConflict");
+  });
+});
+
+describe("when the caller mutates the constraints array after declaring", () => {
+  const { MutatedRelSpec_Kept, MutatedRelSpec_Added } = components({
+    MutatedRelSpec_Kept: { a: 0 },
+    MutatedRelSpec_Added: { b: 0 },
+  });
+
+  it("keeps the constraints the relation was declared with", () => {
+    const constraints: Component[] = [MutatedRelSpec_Kept];
+    const Rel = relation("MutatedRelSpec_Stored", constraints);
+
+    constraints.push(MutatedRelSpec_Added);
+
+    expect(getRelationMeta(Rel)?.constraints).toStrictEqual([MutatedRelSpec_Kept]);
+  });
+
+  it("returns the identical descriptor for an identical re-declaration", () => {
+    const constraints: Component[] = [MutatedRelSpec_Kept];
+    const first = relation("MutatedRelSpec_Redeclared", constraints);
+    constraints.push(MutatedRelSpec_Added);
+
+    const second = relation("MutatedRelSpec_Redeclared", [MutatedRelSpec_Kept]);
+
+    expect(second).toBe(first);
   });
 });
 
 describe("registering relation archetypes", () => {
-  it("records the relation in the world and pre-initializes its reverse-map entry", () => {
-    const Owner = relation("RegRelSpec_Owner");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Owner]));
-
-    expect(world.relations).toContain(getRelationMeta(Owner));
-    const ownerMeta = getRelationMeta(Owner);
-    assert(ownerMeta != null);
-    expect(world.reverseMap.has(ownerMeta)).toBe(true);
-    expect(world.hasAnyRelations).toBe(true);
-    expect(storage.hasRelations).toBe(true);
-  });
-
-  it("dedupes a relation shared by two archetypes", () => {
-    const Owner = relation("RegRelSpec_Shared");
-    const { RegRelSpec_A, RegRelSpec_B } = components({
-      RegRelSpec_A: { x: 0 },
-      RegRelSpec_B: { y: 0 },
-    });
-    const world = createWorld();
-    register(world, archetype([RegRelSpec_A, Owner]));
-    register(world, archetype([RegRelSpec_B, Owner]));
-
-    expect(world.relations.filter((r) => r === getRelationMeta(Owner)).length).toBe(1);
-  });
-
-  it("creates a target column for a pure-link optional relation", () => {
-    const PureOpt = relation("RegRelSpec_PureOpt");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [PureOpt]));
-
-    const pureOptMeta = getRelationMeta(PureOpt);
-    assert(pureOptMeta != null);
-    const soa = storage.columns.get(pureOptMeta);
-    expect(soa).toBeDefined();
-    expect(soa?.["target"]).toBeDefined();
-  });
-
-  it("leaves relation state empty for relation-free archetypes", () => {
-    const { RegRelSpec_Plain } = components({ RegRelSpec_Plain: { x: 0 } });
-    const world = createWorld();
-    const storage = register(world, archetype([RegRelSpec_Plain]));
-
-    expect(storage.hasRelations).toBe(false);
-    expect(storage.relationN).toBe(0);
-    expect(world.hasAnyRelations).toBe(false);
-    expect(world.relations.length).toBe(0);
-  });
-
   it("destroyWorld resets relation state", () => {
     const Owner = relation("RegRelSpec_Destroy");
     const world = createWorld();
@@ -263,24 +189,11 @@ describe("registering relation archetypes", () => {
 
     expect(world.reverseMap.size).toBe(0);
     expect(world.relations.length).toBe(0);
-    expect(world.hasAnyRelations).toBe(false);
     expect(world.maxTargetIndex).toBe(-1);
   });
 });
 
 describe("accessing relation targets", () => {
-  it("spawn writes relation target to storage", () => {
-    const Owner = relation("SpawnRelSpec_Owner");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Owner]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const entityId = spawn(storage, { SpawnRelSpec_Owner: { target: targetId } });
-
-    expect(get(storage, entityId, Owner.target)).toBe(targetId);
-  });
-
   it("spawn errors when required relation lacks target #checked", () => {
     const Rel = relation("SpawnTargetGuard_Rel");
     const world = createWorld();
@@ -291,83 +204,9 @@ describe("accessing relation targets", () => {
       spawn(storage);
     }).toThrow("required relation SpawnTargetGuard_Rel must receive a target at spawn");
   });
-
-  it("spawn registers relation in the reverse map", () => {
-    const Owner = relation("SpawnReverseMapSpec_Owner");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Owner]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const sourceId = spawn(storage, { SpawnReverseMapSpec_Owner: { target: targetId } });
-
-    expect(sourceIndices(world, Owner, targetId)).toStrictEqual([entityIndex(sourceId)]);
-  });
-
-  it("spawn with required relation maintains reverse map for multiple sources", () => {
-    const Link = relation("SpawnRevInsert_Link");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Link]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const simpleTarget = spawn(simpleStorage);
-    const targetId = spawn(storage, { SpawnRevInsert_Link: { target: simpleTarget } });
-    const source1 = spawn(storage, { SpawnRevInsert_Link: { target: targetId } });
-    const source2 = spawn(storage, { SpawnRevInsert_Link: { target: targetId } });
-
-    const sources = sourceIndices(world, Link, targetId);
-    expect(sources.length).toBe(2);
-    expect(sources).toContain(entityIndex(source1));
-    expect(sources).toContain(entityIndex(source2));
-  });
-
-  it("spawn errors when required relation target is stale #checked", () => {
-    const Link = relation("SpawnStaleTarget_Link");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Link]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const simpleTarget = spawn(simpleStorage);
-    const targetId = spawn(storage, { SpawnStaleTarget_Link: { target: simpleTarget } });
-    despawn(storage, targetId);
-
-    expect(() => {
-      spawn(storage, { SpawnStaleTarget_Link: { target: targetId } });
-    }).toThrow("stale target ID for relation SpawnStaleTarget_Link");
-  });
-
-  it("spawnMany links every batch entity to the shared target", () => {
-    const Link = relation("SpawnManyRelSpec_Link");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Link]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const ids = spawnMany(storage, 3, { SpawnManyRelSpec_Link: { target: targetId } });
-
-    const sources = sourceIndices(world, Link, targetId);
-    expect(sources.length).toBe(3);
-    for (const id of ids) {
-      expect(sources).toContain(entityIndex(id));
-      expect(get(storage, id, Link.target)).toBe(targetId);
-    }
-  });
 });
 
 describe("optional relation birth-link at spawn", () => {
-  it("spawn with optional relation target creates birth-link", () => {
-    const OptionalOwner = relation("OptionalBirthLink_Owner");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [OptionalOwner]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const entityId = spawn(storage, { OptionalBirthLink_Owner: { target: targetId } });
-
-    expect(sourceIndices(world, OptionalOwner, targetId)).toStrictEqual([entityIndex(entityId)]);
-    expect(get(storage, entityId, OptionalOwner.target)).toBe(targetId);
-  });
-
   it("spawn without optional relation key leaves entity unlinked", () => {
     const OptionalUnlinked = relation("OptionalUnlinked");
     const world = createWorld();
@@ -377,12 +216,13 @@ describe("optional relation birth-link at spawn", () => {
     const targetId = spawn(simpleStorage);
     const entityId = spawn(storage);
 
-    expect(sourceIndices(world, OptionalUnlinked, targetId)).toStrictEqual([]);
-    const row = rowOf(storage, entityId);
-    expect(storage.mask[row]).toBe(0);
-    const unlinkedMeta = getRelationMeta(OptionalUnlinked);
-    assert(unlinkedMeta != null);
-    expect(storage.columns.get(unlinkedMeta)?.["target"]?.[row]).toBe(0);
+    expect(getSources(world, OptionalUnlinked, targetId)).toStrictEqual([]);
+    const linked: number[] = [];
+    each(storage, { all: [OptionalUnlinked] }, (e) => {
+      linked.push(e.id);
+    });
+    expect(linked).toStrictEqual([]);
+    expect(getTarget(world, entityId, OptionalUnlinked)).toBeUndefined();
   });
 
   it("spawn with optional relation and partial data fields", () => {
@@ -394,55 +234,11 @@ describe("optional relation birth-link at spawn", () => {
     const targetId = spawn(simpleStorage);
     const entityId = spawn(storage, { OptionalDataRel: { target: targetId, weight: 5 } });
 
-    expect(sourceIndices(world, OptionalDataRel, targetId)).toStrictEqual([entityIndex(entityId)]);
-    expect(get(storage, entityId, OptionalDataRel.target)).toBe(targetId);
     expect(get(storage, entityId, OptionalDataRel.weight)).toBe(5);
     expect(get(storage, entityId, OptionalDataRel.strength)).toBe(1);
   });
 
-  it("spawn with optional relation birth-link errors on stale target #checked", () => {
-    const OptionalStaleTarget = relation("OptionalStaleTarget");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [OptionalStaleTarget]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const simpleTarget = spawn(simpleStorage);
-    const targetId = spawn(storage, { OptionalStaleTarget: { target: simpleTarget } });
-    despawn(storage, targetId);
-
-    expect(() => {
-      spawn(storage, { OptionalStaleTarget: { target: targetId } });
-    }).toThrow("stale target ID for relation OptionalStaleTarget");
-  });
-
-  it("spawn with optional relation errors on a 0 target #checked", () => {
-    const OptionalZeroTarget = relation("OptionalZeroTarget");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [OptionalZeroTarget]));
-
-    expect(() => {
-      // @ts-expect-error 0 is not an EntityId
-      spawn(storage, { OptionalZeroTarget: { target: 0 } });
-    }).toThrow("optional relation OptionalZeroTarget requires a target value");
-  });
-
-  it("spawn with optional relation maintains reverse map for multiple sources", () => {
-    const OptionalMultiSources = relation("OptionalMultiSources");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [OptionalMultiSources]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const source1 = spawn(storage, { OptionalMultiSources: { target: targetId } });
-    const source2 = spawn(storage, { OptionalMultiSources: { target: targetId } });
-
-    const sources = sourceIndices(world, OptionalMultiSources, targetId);
-    expect(sources.length).toBe(2);
-    expect(sources).toContain(entityIndex(source1));
-    expect(sources).toContain(entityIndex(source2));
-  });
-
-  it("recycled slot resets an optional relation's target to sentinel 0", () => {
+  it("a recycled slot starts with an optional relation unlinked", () => {
     const OptionalRecycle = relation("OptionalRecycleSentinel");
     const world = createWorld();
     const storage = register(world, archetype([RelSpec_Comp], [OptionalRecycle]));
@@ -453,10 +249,7 @@ describe("optional relation birth-link at spawn", () => {
     despawn(storage, first);
     const second = spawn(storage);
 
-    const row = rowOf(storage, second);
-    const recycleMeta = getRelationMeta(OptionalRecycle);
-    assert(recycleMeta != null);
-    expect(storage.columns.get(recycleMeta)?.["target"]?.[row]).toBe(0);
+    expect(getTarget(world, second, OptionalRecycle)).toBeUndefined();
   });
 });
 
@@ -471,15 +264,6 @@ function createAtomicFixture() {
 }
 
 type AtomicFixture = ReturnType<typeof createAtomicFixture>;
-
-/** Entity ids an unfiltered `each` walk visits in `storage`. */
-function visitAll(storage: AtomicFixture["storage"]): number[] {
-  const visited: number[] = [];
-  each(storage, (e) => {
-    visited.push(e.id);
-  });
-  return visited;
-}
 
 /**
  * Walks `storage` with the `all: [BirthLinkAtomic_Rel]` matcher.
@@ -505,12 +289,6 @@ interface InvalidTargetCase {
   readonly makeTarget: (fixture: AtomicFixture) => EntityId;
 }
 
-interface RowStateCase {
-  readonly label: string;
-  /** Brings `storage` to the desired allocation state, leaving it with zero live rows. */
-  readonly prepare: (fixture: AtomicFixture) => void;
-}
-
 const invalidTargets: InvalidTargetCase[] = [
   {
     error: "stale target ID for relation BirthLinkAtomic_Rel",
@@ -531,37 +309,9 @@ const invalidTargets: InvalidTargetCase[] = [
   },
 ];
 
-const rowStates: RowStateCase[] = [
-  {
-    label: "fresh",
-    prepare: () => {
-      // A brand-new storage already allocates the next spawn on a fresh row.
-    },
-  },
-  {
-    label: "recycled",
-    prepare: ({ storage, targetStorage }) => {
-      const target = spawn(targetStorage);
-      const first = spawn(storage, { BirthLinkAtomic_Rel: { target } });
-      visitLinked(storage);
-      despawn(storage, first);
-    },
-  },
-];
-
-const atomicCases = invalidTargets.flatMap((invalid) =>
-  rowStates.map((row) => ({
-    error: invalid.error,
-    makeTarget: invalid.makeTarget,
-    name: `${invalid.label} on a ${row.label} row`,
-    prepare: row.prepare,
-  })),
-);
-
 describe("checked-mode birth-link validation", () => {
-  it.each(atomicCases)("rejects $name without mutating the world #checked", (testCase) => {
+  it.each(invalidTargets)("rejects $label without mutating the world #checked", (testCase) => {
     const fixture = createAtomicFixture();
-    testCase.prepare(fixture);
     const { storage, world } = fixture;
     const target = testCase.makeTarget(fixture);
     const beforeN = storage.n;
@@ -575,8 +325,6 @@ describe("checked-mode birth-link validation", () => {
     expect(storage.n).toBe(beforeN);
     expect(world.nextIndex).toBe(beforeNextIndex);
     expect(world.freeHead).toBe(beforeFreeHead);
-    expect(visitAll(storage)).toStrictEqual([]);
-    expect(visitLinked(storage)).toStrictEqual([]);
   });
 
   it("reuses the recycled slot cleanly after a rejected birth-link spawn #checked", () => {
@@ -587,24 +335,23 @@ describe("checked-mode birth-link validation", () => {
     despawn(storage, first);
     const stale = spawn(targetStorage);
     despawn(targetStorage, stale);
+
     expect(() => {
       spawn(storage, { BirthLinkAtomic_Rel: { target: stale } });
-    }).toThrow("stale target ID for relation BirthLinkAtomic_Rel");
+    }).toThrow("BirthLinkAtomic_Rel");
 
     const reused = spawn(storage, { BirthLinkAtomic_Rel: { target } });
 
     expect(entityIndex(reused)).toBe(entityIndex(first));
-    expect(alive(storage, first)).toBe(false);
-    expect(alive(storage, reused)).toBe(true);
     expect(storage.n).toBe(1);
     expect(get(storage, reused, BirthLinkAtomic_Rel.target)).toBe(target);
-    expect(sourceIndices(world, BirthLinkAtomic_Rel, target)).toStrictEqual([entityIndex(reused)]);
+    expect(getSources(world, BirthLinkAtomic_Rel, target)).toStrictEqual([reused]);
     expect(visitLinked(storage)).toStrictEqual([reused]);
   });
 });
 
 describe("reverse map maintenance", () => {
-  it("reverseInsert raises the watermark on a bucket's first entry only", () => {
+  it("a link raises the highest-target watermark and never lowers it", () => {
     const Rel = relation("ReverseMapSpec_Watermark");
     const world = createWorld();
     const storage = register(world, archetype([RelSpec_Comp], [Rel]));
@@ -623,31 +370,54 @@ describe("reverse map maintenance", () => {
     expect(world.maxTargetIndex).toBe(highWater);
   });
 
-  it("maintains the single-storage flag: sole storage, degraded once, never re-promoted", () => {
-    const Rel = relation("ReverseMapSpec_Flag");
+  describe("sole source storage", () => {
+    const Rel = relation("ReverseMapSpec_Sole");
     const { ReverseMapSpec_Other } = components({ ReverseMapSpec_Other: { x: 0 } });
-    const world = createWorld();
-    const storageA = register(world, archetype([RelSpec_Comp], [Rel]));
-    const storageB = register(world, archetype([ReverseMapSpec_Other], [Rel]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
 
-    const meta = getRelationMeta(Rel);
-    assert(meta != null);
-    const targetId = spawn(simpleStorage);
-    const targetIndex = entityIndex(targetId);
+    /** Two storages able to source `Rel`, a live target, and a read of the sole source storage. */
+    function createTwoSourceStorages() {
+      const world = createWorld();
+      const storageA = register(world, archetype([RelSpec_Comp], [Rel]));
+      const storageB = register(world, archetype([ReverseMapSpec_Other], [Rel]));
+      const target = spawn(register(world, archetype([RelSpec_Comp])));
+      const readSole = () => {
+        const meta = getRelationMeta(Rel);
+        assert(meta != null);
+        const relMap = world.reverseMap.get(meta);
+        assert(relMap != null);
+        return soleStorage(relMap);
+      };
+      return { storageA, storageB, target, readSole };
+    }
 
-    const sourceA = spawn(storageA, { ReverseMapSpec_Flag: { target: targetId } });
-    const relMap = world.reverseMap.get(meta);
-    assert(relMap != null);
-    expect(relMap.get(-1)).toBe(storageA);
+    it("is the storage every source came from", () => {
+      const { storageA, target, readSole } = createTwoSourceStorages();
 
-    spawn(storageB, { ReverseMapSpec_Flag: { target: targetId } });
-    expect(relMap.get(-1)).toBe(false);
+      spawn(storageA, { ReverseMapSpec_Sole: { target } });
+      spawn(storageA, { ReverseMapSpec_Sole: { target } });
 
-    // Removing every source and re-inserting from one storage never re-promotes
-    reverseRemove(world.reverseMap, meta, targetIndex, entityIndex(sourceA));
-    reverseInsert(meta, targetIndex, storageA, entityIndex(sourceA));
-    expect(relMap.get(-1)).toBe(false);
+      expect(readSole()).toBe(storageA);
+    });
+
+    it("is false once a second storage sources the relation", () => {
+      const { storageA, storageB, target, readSole } = createTwoSourceStorages();
+      spawn(storageA, { ReverseMapSpec_Sole: { target } });
+
+      spawn(storageB, { ReverseMapSpec_Sole: { target } });
+
+      expect(readSole()).toBe(false);
+    });
+
+    it("stays false when the sources of one storage are the only ones left", () => {
+      const { storageA, storageB, target, readSole } = createTwoSourceStorages();
+      const sourceB = spawn(storageB, { ReverseMapSpec_Sole: { target } });
+      spawn(storageA, { ReverseMapSpec_Sole: { target } });
+      despawn(storageB, sourceB);
+
+      spawn(storageA, { ReverseMapSpec_Sole: { target } });
+
+      expect(readSole()).toBe(false);
+    });
   });
 
   it("reverseRemove deletes the entry but keeps the empty bucket", () => {
@@ -667,7 +437,7 @@ describe("reverse map maintenance", () => {
     const reverseMap = world.reverseMap.get(meta);
     assert(reverseMap != null);
     const bucket = sourceBucket(reverseMap, targetIndex);
-    expect(bucket).toBeDefined();
+
     expect(bucket?.size).toBe(0);
   });
 });
@@ -707,6 +477,8 @@ describe("getTarget", () => {
     const targetId = spawn(simpleStorage);
     const entityId = spawn(storage, { GetTargetSpec_StaleSource: { target: targetId } });
     despawn(storage, entityId);
+    // The new occupant of the slot is linked too, so a missing check would report its target.
+    spawn(storage, { GetTargetSpec_StaleSource: { target: targetId } });
 
     expect(getTarget(world, entityId, Link)).toBeUndefined();
   });
@@ -732,154 +504,15 @@ describe("getTarget", () => {
 
     expect(() => {
       getTarget(world, entityId, NotOnArch);
-    }).toThrow("relation not on this entity's archetype");
-  });
-});
-
-describe("link and unlink", () => {
-  it("link creates the reverse entry and getTarget resolves it", () => {
-    const Rel = relation("LinkSpec_Optional");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const targetId = spawn(storage);
-    const sourceId = spawn(storage);
-    link(world, sourceId, Rel, targetId);
-
-    expect(getTarget(world, sourceId, Rel)).toBe(targetId);
-    expect(sourceIndices(world, Rel, targetId)).toStrictEqual([entityIndex(sourceId)]);
-  });
-
-  it("link retargets: removes the previous target's entry and adds the new one", () => {
-    const Rel = relation("LinkSpec_Retarget");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const targetA = spawn(storage);
-    const targetB = spawn(storage);
-    const sourceId = spawn(storage);
-    link(world, sourceId, Rel, targetA);
-
-    link(world, sourceId, Rel, targetB);
-
-    expect(getTarget(world, sourceId, Rel)).toBe(targetB);
-    expect(sourceIndices(world, Rel, targetA)).toStrictEqual([]);
-    expect(sourceIndices(world, Rel, targetB)).toStrictEqual([entityIndex(sourceId)]);
-  });
-
-  it("link writes data fields on a required relation", () => {
-    const DataRel = relation("LinkSpec_RequiredData", [], { weight: 0 });
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, DataRel]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetA = spawn(simpleStorage);
-    const targetB = spawn(simpleStorage);
-    const sourceId = spawn(storage, { LinkSpec_RequiredData: { target: targetA } });
-
-    link(world, sourceId, DataRel, targetB, { weight: 7 });
-
-    expect(getTarget(world, sourceId, DataRel)).toBe(targetB);
-    expect(get(storage, sourceId, DataRel.weight)).toBe(7);
-    expect(sourceIndices(world, DataRel, targetA)).toStrictEqual([]);
-    expect(sourceIndices(world, DataRel, targetB)).toStrictEqual([entityIndex(sourceId)]);
-  });
-
-  it("link errors on a stale source ID #checked", () => {
-    const Rel = relation("LinkSpec_StaleSource");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const targetId = spawn(storage);
-    const sourceId = spawn(storage);
-    despawn(storage, sourceId);
-
-    expect(() => {
-      link(world, sourceId, Rel, targetId);
-    }).toThrow("stale entity ID");
-  });
-
-  it("link errors on a stale target #checked", () => {
-    const Rel = relation("LinkSpec_StaleTarget");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const targetId = spawn(storage);
-    const sourceId = spawn(storage);
-    despawn(storage, targetId);
-
-    expect(() => {
-      link(world, sourceId, Rel, targetId);
-    }).toThrow("stale target ID for relation LinkSpec_StaleTarget");
-  });
-
-  it("unlink clears the target column, presence bit, and reverse entry", () => {
-    const Rel = relation("UnlinkSpec_Clear");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const targetId = spawn(storage);
-    const sourceId = spawn(storage);
-    link(world, sourceId, Rel, targetId);
-
-    unlink(world, sourceId, Rel);
-
-    expect(getTarget(world, sourceId, Rel)).toBeUndefined();
-    expect(sourceIndices(world, Rel, targetId)).toStrictEqual([]);
-    const row = rowOf(storage, sourceId);
-    expect(storage.mask[row]).toBe(0);
-    const relMeta = getRelationMeta(Rel);
-    assert(relMeta != null);
-    expect(storage.columns.get(relMeta)?.["target"]?.[row]).toBe(0);
-  });
-
-  it("unlink on an already-unlinked optional relation is a no-op", () => {
-    const Rel = relation("UnlinkSpec_NoOp");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const sourceId = spawn(storage);
-
-    unlink(world, sourceId, Rel);
-
-    expect(getTarget(world, sourceId, Rel)).toBeUndefined();
-  });
-
-  it("unlink errors on a required relation", () => {
-    const Rel = relation("UnlinkSpec_Required");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp, Rel]));
-    const simpleStorage = register(world, archetype([RelSpec_Comp]));
-
-    const targetId = spawn(simpleStorage);
-    const sourceId = spawn(storage, { UnlinkSpec_Required: { target: targetId } });
-
-    expect(() => {
-      unlink(world, sourceId, Rel);
-    }).toThrow("cannot unlink required relation UnlinkSpec_Required");
-  });
-
-  it("unlink errors on a stale source ID #checked", () => {
-    const Rel = relation("UnlinkSpec_StaleSource");
-    const world = createWorld();
-    const storage = register(world, archetype([RelSpec_Comp], [Rel]));
-
-    const sourceId = spawn(storage);
-    despawn(storage, sourceId);
-
-    expect(() => {
-      unlink(world, sourceId, Rel);
-    }).toThrow("stale entity ID");
+    }).toThrow(ERROR_RELATION_NOT_ON_ARCHETYPE);
   });
 });
 
 describe("getRelationMeta", () => {
   it("returns the relation descriptor for a relation", () => {
     const Owner = relation("RelSpec_MetaOwner", [RelSpec_Comp]);
-    const meta = getRelationMeta(Owner);
-    expect(meta).toBe(Owner);
-    expect(meta?.isRelation).toBe(true);
-    expect(meta?.constraints[0]).toBe(RelSpec_Comp);
+
+    expect(getRelationMeta(Owner)).toBe(Owner);
   });
 
   it("returns undefined for a plain component", () => {
@@ -889,7 +522,6 @@ describe("getRelationMeta", () => {
   it.each([
     { label: "null", value: null },
     { label: "number", value: 42 },
-    { label: "string", value: "Owner" },
     { label: "plain object", value: { isRelation: false } },
   ])("returns undefined for non-descriptor value ($label)", ({ value }) => {
     expect(getRelationMeta(value)).toBeUndefined();

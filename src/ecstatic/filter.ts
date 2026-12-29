@@ -57,7 +57,7 @@ export const EMPTY_COMPONENT_IDS: readonly ComponentDescriptor[] = [];
  * - The spawn/despawn refresh loops are skipped entirely.
  * - The refresh layer never sees this sentinel — it is never registered.
  *
- * Safe because dispatch checks the three masks for zero before reading
+ * Safe because dispatch checks `filterMask` for zero before reading
  * `matched`, so the empty array is never accessed.
  */
 export const TRIVIAL_MATCHER: Matcher = {

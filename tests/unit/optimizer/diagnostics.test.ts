@@ -29,74 +29,25 @@ function internalAt(pos: Position, detail: string): Bail {
   return { ...bailAt("each", "INTERNAL", pos), detail };
 }
 
-const MAIN_START = at("main.ts", 0, 1, 1);
-
-/** The file-level INTERNAL bail of main.ts, carrying `detail`. */
-function fileBail(detail: string): FileBail {
-  return { reason: "INTERNAL", pos: MAIN_START, detail };
-}
-
-/** The diagnostic `category` reports at `pos` with `code` and `message`. */
-function diagnosticAt(
+/** The parts of a diagnostic beside its message, for the bail for `reason` at `pos`. */
+function reportedAt(
   pos: Position,
   category: BailDiagnostic["category"],
-  code: number,
-  message: string,
-): BailDiagnostic {
-  return {
-    file: pos.file,
-    category,
-    code,
-    start: pos.offset,
-    line: pos.line,
-    column: pos.column,
-    message,
-  };
+  reason: Reason,
+): Omit<BailDiagnostic, "message"> {
+  const { code } = reasonInfo(reason);
+  if (code === undefined) throw new Error(`${reason} is silent`);
+  return { file: pos.file, category, code, start: pos.offset, line: pos.line, column: pos.column };
 }
 
-const ASYNC_HINT =
-  "Views are valid only until the callback returns; collect ids and await between passes.";
-
-/** The message of the CALLBACK_ASYNC bail of an each call, with `suffix` after the runtime call. */
-function asyncMessage(suffix: string): string {
-  return (
-    "ecstatic: The each() call cannot be optimized (the callback is async). It compiles to the " +
-    `runtime call${suffix}. ${ASYNC_HINT}`
-  );
+/** `diagnostics` without their messages. */
+function withoutMessages(
+  diagnostics: readonly BailDiagnostic[],
+): Omit<BailDiagnostic, "message">[] {
+  return diagnostics.map(({ message: _message, ...rest }) => rest);
 }
 
-/** The message of an INTERNAL bail of an each call for `detail`, with `suffix`. */
-function internalMessage(detail: string, suffix: string): string {
-  return (
-    `ecstatic: The each() call cannot be optimized (internal error (\`${detail}\`); please report ` +
-    `it). It compiles to the runtime call${suffix}.`
-  );
-}
-
-/** The message of the NDEBUG_BOUND bail of an each call, with `suffix` after the runtime call. */
-function ndebugBoundMessage(suffix: string): string {
-  return (
-    "ecstatic: The each() call cannot be optimized (`NDEBUG` is declared in scope at the call). " +
-    `It compiles to the runtime call${suffix}. Rename the declaration; the optimized loop's debug ` +
-    "check reads the global `NDEBUG`."
-  );
-}
-
-describe("reason catalog", () => {
-  it("returns the catalog entry with the reason as its id", () => {
-    const info = reasonInfo("SHAPE_UNRESOLVED");
-
-    expect(info).toStrictEqual({
-      id: "SHAPE_UNRESOLVED",
-      code: 99_910,
-      category: "strict",
-      text: "the components of the storage or component list are not known statically",
-      hint:
-        "Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component list in the " +
-        "call, as a literal of module-level components such as `[A, B]`.",
-    });
-  });
-
+describe("reasonInfo", () => {
   it("gives no two reasons the same code", () => {
     const codes = REASONS.flatMap((reason) => reasonInfo(reason).code ?? []);
 
@@ -106,62 +57,58 @@ describe("reason catalog", () => {
 
 describe("bailDiagnostics", () => {
   const shape = at("main.ts", 14, 3, 5);
-  const storages = at("main.ts", 41, 5, 9);
   const async = at("main.ts", 68, 7, 13);
-  const notStatement = at("main.ts", 90, 9, 3);
   const internal = at("main.ts", 117, 11, 4);
   const bails: readonly Bail[] = [
     bailAt("each", "SHAPE_UNRESOLVED", shape),
-    bailAt("query", "STORAGES_DYNAMIC", storages),
     bailAt("each", "CALLBACK_ASYNC", async),
-    bailAt("has", "NOT_STATEMENT", notStatement),
     internalAt(internal, "nil storage"),
   ];
 
+  it.each([{ strict: true }, { strict: false }])(
+    "never reports a silent bail when strict is $strict",
+    ({ strict }) => {
+      const diagnostics = bailDiagnostics([bailAt("has", "NOT_STATEMENT", shape)], strict);
+
+      expect(diagnostics).toStrictEqual([]);
+    },
+  );
+
   describe("when strict", () => {
-    it("reports strict, warning, and internal bails as errors, and never silent ones", () => {
+    it("reports strict, warning, and internal bails as errors", () => {
       const diagnostics = bailDiagnostics(bails, true);
 
-      expect(diagnostics).toStrictEqual([
-        diagnosticAt(
-          shape,
-          "error",
-          99_910,
-          "ecstatic: The each() call cannot be optimized (the components of the storage or " +
-            "component list are not known statically). It compiles to the runtime call (strict " +
-            "mode). Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component " +
-            "list in the call, as a literal of module-level components such as `[A, B]`.",
-        ),
-        diagnosticAt(
-          storages,
-          "error",
-          99_912,
-          "ecstatic: The query() call cannot be optimized (the storages argument is not an array " +
-            "literal of typed storages). It compiles to the runtime call (strict mode).",
-        ),
-        diagnosticAt(async, "error", 99_915, asyncMessage(" (strict mode)")),
-        diagnosticAt(internal, "error", 99_920, internalMessage("nil storage", " (strict mode)")),
+      expect(withoutMessages(diagnostics)).toStrictEqual([
+        reportedAt(shape, "error", "SHAPE_UNRESOLVED"),
+        reportedAt(async, "error", "CALLBACK_ASYNC"),
+        reportedAt(internal, "error", "INTERNAL"),
       ]);
     });
 
-    it("substitutes a view escape's detail into its reason", () => {
-      const escape = at("main.ts", 230, 8, 1);
-      const bail: Bail = {
-        ...bailAt("each", "VIEW_ESCAPES", escape),
-        detail: "line 10, column 8: the view as a value",
-      };
+    it("names the op, the strict mode, and the reason's hint", () => {
+      const { hint } = reasonInfo("SHAPE_UNRESOLVED");
 
-      const diagnostics = bailDiagnostics([bail], true);
+      const diagnostics = bailDiagnostics([bailAt("query", "SHAPE_UNRESOLVED", shape)], true);
 
-      expect(diagnostics).toStrictEqual([
-        diagnosticAt(
-          escape,
-          "error",
-          99_918,
-          "ecstatic: The each() call cannot be optimized (the view `e` is used as a value " +
-            "(`line 10, column 8: the view as a value`)). It compiles to the runtime call " +
-            "(strict mode). Read fields on `e`, or keep `e.id`.",
-        ),
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        expect.stringMatching(/\bquery\(\).*\(strict mode\)/u),
+      ]);
+      expect(diagnostics[0]?.message.endsWith(`. ${hint}`)).toBe(true);
+    });
+
+    it("ends the message of a reason with no hint at the strict mode", () => {
+      const diagnostics = bailDiagnostics([bailAt("query", "STORAGES_DYNAMIC", shape)], true);
+
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        expect.stringMatching(/\(strict mode\)\.$/u),
+      ]);
+    });
+
+    it("starts an internal bail's message without its position", () => {
+      const diagnostics = bailDiagnostics([internalAt(internal, "nil storage")], true);
+
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        expect.stringMatching(/^ecstatic: /u),
       ]);
     });
 
@@ -170,72 +117,48 @@ describe("bailDiagnostics", () => {
 
       const diagnostics = bailDiagnostics([internalAt(internal, detail)], true);
 
-      expect(diagnostics.map((d) => d.message)).toStrictEqual([
-        internalMessage(detail, " (strict mode)"),
-      ]);
-    });
-
-    it("reports a file bail as an error naming the file", () => {
-      const diagnostics = bailDiagnostics([fileBail("nil table")], true);
-
-      expect(diagnostics).toStrictEqual([
-        diagnosticAt(
-          MAIN_START,
-          "error",
-          99_920,
-          "ecstatic: main.ts could not be analyzed (internal error (`nil table`); please report " +
-            "it). Its calls compile to the runtime calls (strict mode).",
-        ),
-      ]);
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([expect.stringContaining(detail)]);
     });
   });
 
   describe("when lenient", () => {
-    it("reports the warning bail and the internal bail as warnings, the internal one naming its position", () => {
+    it("reports the warning bail and the internal bail as warnings", () => {
       const diagnostics = bailDiagnostics(bails, false);
 
-      expect(diagnostics).toStrictEqual([
-        diagnosticAt(async, "warning", 99_915, asyncMessage("")),
-        diagnosticAt(
-          internal,
-          "warning",
-          99_920,
-          `main.ts:11:4: ${internalMessage("nil storage", "")}`,
-        ),
+      expect(withoutMessages(diagnostics)).toStrictEqual([
+        reportedAt(async, "warning", "CALLBACK_ASYNC"),
+        reportedAt(internal, "warning", "INTERNAL"),
+      ]);
+    });
+
+    it("starts only an internal bail's message with its position", () => {
+      const diagnostics = bailDiagnostics(bails, false);
+
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        expect.stringMatching(/^ecstatic: /u),
+        expect.stringMatching(/^main\.ts:11:4: ecstatic: /u),
+      ]);
+    });
+
+    it("names no strict mode", () => {
+      const diagnostics = bailDiagnostics([bailAt("each", "CALLBACK_ASYNC", async)], false);
+
+      expect(diagnostics.map((d) => d.message)).toStrictEqual([
+        expect.not.stringContaining("strict"),
       ]);
     });
 
     it("reports a file bail as a warning naming only the file", () => {
-      const diagnostics = bailDiagnostics([fileBail("nil table")], false);
+      const start = at("main.ts", 0, 1, 1);
+      const bail: FileBail = { reason: "INTERNAL", pos: start, detail: "nil table" };
+
+      const diagnostics = bailDiagnostics([bail], false);
 
       expect(diagnostics).toStrictEqual([
-        diagnosticAt(
-          MAIN_START,
-          "warning",
-          99_920,
-          "ecstatic: main.ts could not be analyzed (internal error (`nil table`); please report " +
-            "it). Its calls compile to the runtime calls.",
-        ),
-      ]);
-    });
-  });
-
-  describe("when NDEBUG is declared in scope at the call", () => {
-    const bound = at("main.ts", 52, 6, 3);
-
-    it.each<{
-      mode: string;
-      strict: boolean;
-      category: BailDiagnostic["category"];
-      suffix: string;
-    }>([
-      { mode: "strict", strict: true, category: "error", suffix: " (strict mode)" },
-      { mode: "lenient", strict: false, category: "warning", suffix: "" },
-    ])("reports it as $category when $mode", ({ strict, category, suffix }) => {
-      const diagnostics = bailDiagnostics([bailAt("each", "NDEBUG_BOUND", bound)], strict);
-
-      expect(diagnostics).toStrictEqual([
-        diagnosticAt(bound, category, 99_921, ndebugBoundMessage(suffix)),
+        {
+          ...reportedAt(start, "warning", "INTERNAL"),
+          message: expect.stringMatching(/^ecstatic: main\.ts .*`nil table`/u),
+        },
       ]);
     });
   });

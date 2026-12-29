@@ -30,7 +30,7 @@ import {
   type Operand,
   type UseKind,
 } from "../facts.js";
-import { arithmeticOperator, outermostParens, outermostWrapper, skipWrappers } from "../syntax.js";
+import { arithmeticOperator, outermostErased, outermostWrapper, skipWrappers } from "../syntax.js";
 import {
   blockScope,
   destructuredPattern,
@@ -478,38 +478,25 @@ export class ViewClassifier {
   }
 
   /**
-   * Records the reference `S.f` on a slot `S` makes to the field `f`.
+   * Records the reference `S.f` or `S?.f` on a slot `S` makes to the field `f`.
    *
-   * @param access - The access `S.f`.
+   * @param access - The access.
    * @param slot - The slot.
    * @param alias - Whether `S` is an alias of the slot.
    */
   #classifySlotKey(access: PropertyAccessExpression, slot: SlotRef, alias: boolean): void {
     const field = fieldOf(slot.info, access.name.text);
-    if (field === undefined) {
-      this.escape(access, "key");
-      return;
-    }
-    if (access.questionDotToken === undefined) {
-      this.#classifyField(access, field, slot, alias);
-      return;
-    }
-    const parent = access.parent;
-    if (
-      (parent.flags & NodeFlags.OptionalChain) !== 0 &&
-      hasExpression(parent) &&
-      parent.expression === access
-    ) {
-      this.escape(access, "chain");
-    } else {
-      this.#use(access, "optional-read", slot, { alias, field: field.name });
-    }
+    if (field === undefined) this.escape(access, "key");
+    else if (startsChain(access)) this.escape(access, "chain");
+    else this.#classifyField(access, field, slot, alias);
   }
 
   /**
-   * Records the reference a field `S.f` makes by the position it stands in.
+   * Records the reference a field makes by the position it stands in, past the parentheses,
+   * non-null assertions, and casts around it, which leave it the target, operand, or callee it is
+   * without them.
    *
-   * @param access - The access `S.f`.
+   * @param access - The access `S.f`, or an `S?.f` that ends its optional chain.
    * @param field - The field.
    * @param slot - The slot.
    * @param alias - Whether `S` is an alias of the slot.
@@ -520,23 +507,20 @@ export class ViewClassifier {
     slot: SlotRef,
     alias: boolean,
   ): void {
-    const outer = outermostParens(access);
+    const outer = outermostErased(access);
     const up = outer.parent;
+    const how = { alias, field: field.name };
+    const write = fieldWrite(up, outer);
     if (isPatternTarget(outer) || isDeleteExpression(up)) {
       this.escape(access, "target");
-    } else if (isAssignmentTo(up, outer)) {
-      if (field.boolean && arithmeticOperator(up.operatorToken.kind) !== undefined) {
-        this.escape(access, "boolean-arithmetic");
-      } else {
-        this.#use(up, "field-assign", slot, { alias, field: field.name });
-      }
-    } else if (isUpdateOf(up, outer)) {
-      if (field.boolean) this.escape(access, "boolean-arithmetic");
-      else this.#use(up, "field-update", slot, { alias, field: field.name });
+    } else if (write !== undefined) {
+      if (field.boolean && write.arithmetic) this.escape(access, "boolean-arithmetic");
+      else this.#use(up, write.kind, slot, how);
     } else if (isCallee(access)) {
       this.escape(access, "field-call");
     } else {
-      this.#use(access, "field-read", slot, { alias, field: field.name });
+      const kind = access.questionDotToken === undefined ? "field-read" : "optional-read";
+      this.#use(access, kind, slot, how);
     }
   }
 
@@ -582,6 +566,28 @@ export class ViewClassifier {
   }
 }
 
+/** How a node writes the field it holds. */
+interface FieldWrite {
+  readonly kind: "field-assign" | "field-update";
+  /** Whether it stores the result of arithmetic on the field: `+=` and its kin, `++`, or `--`. */
+  readonly arithmetic: boolean;
+}
+
+/**
+ * How a node writes one of its operands.
+ *
+ * @param node - The node to test.
+ * @param operand - The operand.
+ * @returns The write, or undefined when `node` neither assigns nor updates `operand`.
+ */
+function fieldWrite(node: Node, operand: Node): FieldWrite | undefined {
+  if (isAssignmentTo(node, operand)) {
+    const arithmetic = arithmeticOperator(node.operatorToken.kind) !== undefined;
+    return { kind: "field-assign", arithmetic };
+  }
+  return isUpdateOf(node, operand) ? { kind: "field-update", arithmetic: true } : undefined;
+}
+
 /**
  * Whether a node is a property access whose object is an operand.
  *
@@ -602,6 +608,22 @@ function isPropertyAccessOn(node: Node, object: Node): node is PropertyAccessExp
  */
 function isElementAccessOn(node: Node, object: Node): node is ElementAccessExpression {
   return isElementAccessExpression(node) && node.expression === object;
+}
+
+/**
+ * Whether an access is an `S?.f` whose optional chain continues past the field.
+ *
+ * @param access - The access to test.
+ * @returns Whether `access` opens a chain it does not end.
+ */
+function startsChain(access: PropertyAccessExpression): boolean {
+  const { parent, questionDotToken } = access;
+  return (
+    questionDotToken !== undefined &&
+    (parent.flags & NodeFlags.OptionalChain) !== 0 &&
+    hasExpression(parent) &&
+    parent.expression === access
+  );
 }
 
 /**

@@ -46,22 +46,18 @@ export const FIXTURES = CORPUS_FILES.filter((file) => basename(file) === INPUT_F
   .map(fixtureOf)
   .toSorted();
 
-/** The fixture whose comments the harness cases feed their parsers. */
-export const SAMPLE_FIXTURE = "bail/sample";
-
 /**
- * Reads every `.ts` file of `fixture`, held in `dir`, with `read`.
+ * Reads every `.ts` file of `fixture` with `read`.
  *
  * @param fixture - The fixture whose files are read.
- * @param dir - The directory that holds the fixture's files.
  * @param read - Reads one file: the fixture, the file's name, and its text.
  * @returns What `read` gave, in file order.
  */
 export function readFixtureFiles<T>(
   fixture: string,
-  dir: string,
   read: (fixture: string, file: string, content: string) => T[],
 ): T[] {
+  const dir = fixturePath(fixture, "");
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
     .map((entry) => entry.name)

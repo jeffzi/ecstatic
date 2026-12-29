@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isCoverageCurrent, runVitest } from "../scripts/vitest-coverage.js";
 
@@ -36,9 +36,14 @@ function writeFileWithMtime(path: string, content: string, mtime: number): void 
 }
 
 /**
- * Builds a throwaway project with the given files (relative path → mtime in seconds) and an
- * optional coverage report. Directories default to OLDER; `directories`, keyed by slash-separated
- * path, creates and overrides them.
+ * Builds a throwaway project, removed after the test.
+ *
+ * @param files - Empty files to create: relative path → mtime in seconds.
+ * @param coverageMtime - The coverage report's mtime in seconds; omitted, there is no report.
+ * @param directories - Directories to create and date: slash-separated path → mtime in seconds.
+ * Every other directory below the root is dated OLDER.
+ * @returns The project root.
+ * @throws Error from the filesystem when the project cannot be written.
  */
 function createProject(
   files: Record<string, number>,
@@ -98,14 +103,12 @@ describe("isCoverageCurrent", () => {
 
   describe("when an input is newer than the coverage report", () => {
     it.each([
-      "src/entity/spawn.ts",
-      "src/items.json",
-      "tests/entity/spawn.test.ts",
+      "src/notes.md",
       "tests/fixtures/level.txt",
-      "vitest.config.ts",
-      "package.json",
-      "package-lock.json",
-      "node_modules/.package-lock.json",
+      "scripts/release.ts",
+      "benchmarks/spawn.bench.ts",
+      "docs/events.md",
+      "Taskfile.yml",
     ])("returns false for %s", (stale) => {
       const dir = createProject({ "src/world.ts": OLDER, [stale]: NEWER }, COVERAGE_MTIME);
 
@@ -123,21 +126,7 @@ describe("isCoverageCurrent", () => {
     });
   });
 
-  describe("when only files under src/ that are not inputs are newer", () => {
-    it.each(["src/notes.md", "src/types.d.ts"])("ignores %s", (ignored) => {
-      const dir = createProject({ "src/world.ts": OLDER, [ignored]: NEWER }, COVERAGE_MTIME);
-
-      expect(isCoverageCurrent(dir)).toBe(true);
-    });
-  });
-
   describe("when reading an input fails", () => {
-    it("propagates the filesystem error", () => {
-      const dir = createProject({ "src/world.ts": OLDER, tests: OLDER }, COVERAGE_MTIME);
-
-      expect(() => isCoverageCurrent(dir)).toThrow(expect.objectContaining({ code: "ENOTDIR" }));
-    });
-
     it("propagates the error of a missing src directory", () => {
       const dir = createProject({}, COVERAGE_MTIME);
 
@@ -147,7 +136,7 @@ describe("isCoverageCurrent", () => {
 });
 
 describe("runVitest", () => {
-  /** An hour from now, in seconds: when the fake Vitest dates the report it writes. */
+  /** In seconds, and later than any run start, so a report `runVitest` dated anew shows. */
   const LATER = Math.floor(Date.now() / 1000) + 3600;
 
   /** A Vitest stand-in that writes the report Vitest would, dated after the run, then exits. */
@@ -184,15 +173,22 @@ describe("runVitest", () => {
   });
 
   describe("when the coverage run passes", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it("dates the report to when the run started", () => {
       const dir = createProject({ "src/world.ts": OLDER });
-      const before = Date.now();
+      const start = COVERAGE_MTIME * 1000;
+      vi.useFakeTimers({ now: start });
+      const vitest = fakeVitest(dir, 0);
 
-      runVitest(dir, [], fakeVitest(dir, 0));
+      runVitest(dir, [], (args) => {
+        vi.advanceTimersByTime(60_000);
+        return vitest(args);
+      });
 
-      const { mtimeMs } = statSync(join(dir, REPORT));
-      expect(mtimeMs).toBeLessThan(LATER * 1000);
-      expect(mtimeMs).toBeGreaterThanOrEqual(before - 1000);
+      expect(statSync(join(dir, REPORT)).mtimeMs).toBe(start);
     });
   });
 

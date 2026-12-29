@@ -6,9 +6,10 @@
  * All state is mutable; world operations (spawn, despawn, set) mutate storages in place.
  */
 
-import type { ArchetypeDescriptor, ArchetypeRef, ComponentDescriptor } from "./archetype.js";
+import type { ArchetypeDescriptor, ArchetypeRef } from "./archetype.js";
 import { resolveArchetype } from "./archetype.js";
-import { NO_FREE_SLOT } from "./entity-id.js";
+import type { ComponentDescriptor } from "./component.js";
+import { NEVER_SPAWNED, NO_FREE_SLOT } from "./entity-id.js";
 import { despawnMany } from "./entity/despawn.js";
 import type { RelationReverseMap } from "./entity/reverse-map.js";
 import { ERROR_WORLD_DESTROYED } from "./errors.js";
@@ -38,7 +39,8 @@ export interface WorldState {
 
   /**
    * Entity ID table for staleness checks: the occupant's full packed ID per index, or, while the
-   * slot is on the freelist, the slot's next ID — negated when that generation wrapped back to 1
+   * slot is on the freelist, the slot's next ID negated. Slots never spawned into hold 0, except
+   * slot 0, which holds {@link NEVER_SPAWNED}.
    */
   generation: Float64Array;
 
@@ -56,9 +58,6 @@ export interface WorldState {
 
   /** Relation descriptors registered in this world (deduped across archetypes) */
   relations: RelationDescriptor[];
-
-  /** True once any registered archetype carries a relation */
-  hasAnyRelations: boolean;
 
   /** Relation → reverse index (target index → source bucket; key -1 = single-storage flag) */
   readonly reverseMap: Map<ComponentDescriptor, RelationReverseMap>;
@@ -139,13 +138,6 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
   /** Registered bitmask matchers, deduped by (all, any, none) triple */
   matchers: Matcher[];
 
-  /**
-   * Flat parallel view over `matchers[]`: `matcherMatched[i]` is always the
-   * same object as `matchers[i].matched` (both rebuilt together on growth,
-   * mirroring the flatColumns pattern).
-   */
-  matcherMatched: Uint8Array[];
-
   /** Map of component → SoA columns for that component */
   columns: Map<ComponentDescriptor, SoAColumns>;
 
@@ -165,6 +157,11 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
 
   /** Ref-marked columns whose freed slots are cleared on despawn (GC release) */
   despawnClear: Array<unknown>[];
+
+  /**
+   * True when `despawnClear` holds a column. Single despawn tests it on every
+   * call: looping over an empty `despawnClear` instead is measurably slower.
+   */
   hasDespawnClear: boolean;
 
   /**
@@ -186,14 +183,10 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
   relationOptionalBits: number[];
   relationN: number;
 
-  /** True when the archetype carries any relation (required or optional) */
-  hasRelations: boolean;
-
   /** Cached descriptor lookups for all components (required + optional) */
   readonly componentByName: Map<string, ComponentDescriptor>;
   readonly componentLookup: Set<ComponentDescriptor>;
   readonly optionalBitLookup: Map<ComponentDescriptor, number>;
-  readonly optionalNotBitLookup: Map<ComponentDescriptor, number>;
 
   /** Named SoA aliases (e.g., storage.Position.x accesses the Position component's x column) */
   [componentName: string]: unknown;
@@ -206,12 +199,14 @@ export interface Storage<A extends ArchetypeDescriptor = ArchetypeDescriptor> {
 export type World = WorldState & { readonly __brand: "World" };
 
 /**
- * Internal view of Storage used only by world lifecycle functions: exposes
- * `world` as mutable and possibly `undefined` to represent a storage detached
- * by destroyWorld, without weakening the public `Storage.world` contract.
+ * Build the generation table of a world without entities.
+ *
+ * @returns A fresh table of `INITIAL_WORLD_CAPACITY` slots that no id matches, id 0 included.
  */
-interface MutableStorage extends Omit<Storage, "world"> {
-  world: WorldState | undefined;
+function createGenerationTable(): Float64Array {
+  const generation = new Float64Array(INITIAL_WORLD_CAPACITY);
+  generation[0] = NEVER_SPAWNED;
+  return generation;
 }
 
 /**
@@ -224,13 +219,12 @@ export function createWorld(): World {
   const state: WorldState = {
     storages: new Map(),
     entityArch: Array.from({ length: INITIAL_WORLD_CAPACITY }),
-    generation: new Float64Array(INITIAL_WORLD_CAPACITY),
+    generation: createGenerationTable(),
     sparse: new Int32Array(INITIAL_WORLD_CAPACITY),
     freeHead: NO_FREE_SLOT,
     nextIndex: 0,
     resources: new Map(),
     relations: [],
-    hasAnyRelations: false,
     reverseMap: new Map(),
     maxTargetIndex: -1,
     queryEpoch: 0,
@@ -397,24 +391,17 @@ export function syncColumnCaches(storage: Storage): void {
  * reverse-map operations (deduped across archetypes, reverse-map entries
  * pre-initialized).
  *
- * @param state - World whose `relations`, `reverseMap`, and `hasAnyRelations` are updated.
+ * @param state - World whose `relations` and `reverseMap` are updated.
  * @param arch - Archetype being registered; both its required and optional components are scanned.
- * @returns `true` when the archetype carries any relation, required or optional.
  */
-function registerWorldRelations(state: WorldState, arch: ArchetypeDescriptor): boolean {
-  let hasRelations = false;
+function registerWorldRelations(state: WorldState, arch: ArchetypeDescriptor): void {
   for (const comp of [...arch.components, ...arch.optionals]) {
     const relMeta = getRelationMeta(comp);
-    if (relMeta !== undefined) {
-      hasRelations = true;
-      state.hasAnyRelations = true;
-      if (!state.relations.includes(relMeta)) {
-        state.relations.push(relMeta);
-        state.reverseMap.set(relMeta, new Map());
-      }
+    if (relMeta !== undefined && !state.relations.includes(relMeta)) {
+      state.relations.push(relMeta);
+      state.reverseMap.set(relMeta, new Map());
     }
   }
-  return hasRelations;
 }
 
 /** The parallel relation bookkeeping arrays of a storage (see Storage docs). */
@@ -442,25 +429,12 @@ function collectRelationColumns(
   const relationDescriptors: ComponentDescriptor[] = [];
   const relationOptionalBits: number[] = [];
 
-  for (const comp of arch.components) {
-    if (getRelationMeta(comp) !== undefined) {
-      const targetCol = columns.get(comp)?.["target"];
-      if (targetCol instanceof Float64Array) {
-        relationTargetColumns.push(targetCol);
-        relationDescriptors.push(comp);
-        relationOptionalBits.push(0);
-      }
-    }
-  }
-  for (const comp of arch.optionals) {
-    if (getRelationMeta(comp) !== undefined) {
-      const targetCol = columns.get(comp)?.["target"];
-      const optBit = arch.optionalBitLookup.get(comp);
-      if (targetCol instanceof Float64Array && optBit !== undefined) {
-        relationTargetColumns.push(targetCol);
-        relationDescriptors.push(comp);
-        relationOptionalBits.push(optBit);
-      }
+  for (const comp of [...arch.components, ...arch.optionals]) {
+    const targetColumn = columns.get(comp)?.["target"];
+    if (getRelationMeta(comp) !== undefined && targetColumn instanceof Float64Array) {
+      relationTargetColumns.push(targetColumn);
+      relationDescriptors.push(comp);
+      relationOptionalBits.push(arch.optionalBitLookup.get(comp) ?? 0);
     }
   }
 
@@ -479,7 +453,6 @@ function collectRelationColumns(
  * @returns `columns`: component → SoA map with every column sized to `INITIAL_ARCH_CAPACITY`;
  *   `despawnClear`: the plain-array columns of reference-marked fields, whose freed slots are
  *   cleared on despawn.
- * @throws If a reference mark has no matching field name (invariant guard, unreachable)
  */
 function buildColumns(arch: ArchetypeDescriptor): {
   columns: Map<ComponentDescriptor, SoAColumns>;
@@ -498,19 +471,14 @@ function buildColumns(arch: ArchetypeDescriptor): {
   ];
 
   for (const comp of allComps) {
-    const soa = createSoA(comp, INITIAL_ARCH_CAPACITY);
+    const soa = createSoA(comp);
     columns.set(comp, soa);
 
-    const isRef = comp.__ecstatic_is_reference;
-    const fields = comp.__ecstatic_fields;
-
-    for (let i = 0; i < fields.length; i++) {
-      if (isRef[i] !== true) continue;
-      const fieldName = fields[i];
-      /* istanbul ignore next */
-      if (fieldName === undefined) throw new Error("invariant: field index out of bounds");
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ref column is always plain array
-      despawnClear.push(soa[fieldName] as Array<unknown>);
+    for (const [i, fieldName] of comp.__ecstatic_fields.entries()) {
+      if (comp.__ecstatic_is_reference[i] === true) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ref column is always plain array
+        despawnClear.push(soa[fieldName] as Array<unknown>);
+      }
     }
   }
 
@@ -529,7 +497,7 @@ function buildColumns(arch: ArchetypeDescriptor): {
  *   component name, so this write cannot replace the storage's prototype through `__proto__`
  *   or shadow an inherited method.
  * - **Filter resolution inputs are fixed.** `componentByName`, `componentLookup`,
- *   `optionalBitLookup`, and `optionalNotBitLookup` are set here and never change, so a filter
+ *   and `optionalBitLookup` are set here and never change, so a filter
  *   resolves the same way for the storage's whole life.
  * - **Presence by name.** Generated code that learns a storage only at runtime reads a component's
  *   presence in it from its name. `componentByName` gives the descriptor the storage holds, or
@@ -547,7 +515,7 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
 
   const flatColumns = collectFlatColumns(columns);
 
-  const hasRelations = registerWorldRelations(state, arch);
+  registerWorldRelations(state, arch);
   const { relationTargetColumns, relationDescriptors, relationOptionalBits } =
     collectRelationColumns(arch, columns);
 
@@ -559,7 +527,6 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
     n: 0,
     mask: new Uint32Array(INITIAL_ARCH_CAPACITY),
     matchers: [],
-    matcherMatched: [],
     columns,
     flatColumns,
     fieldColumns: collectFieldColumns(columns),
@@ -567,27 +534,18 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
     sparse: state.sparse,
     despawnClear,
     hasDespawnClear: despawnClear.length > 0,
-    // Optional relations need the default fill for sentinel target-column init
-    // even when they carry no data fields.
-    hasOptionalData: arch.optionals.some(
-      (opt) => opt.__ecstatic_fields.length > 0 || getRelationMeta(opt) !== undefined,
-    ),
+    hasOptionalData: arch.optionals.some((comp) => comp.__ecstatic_fields.length > 0),
     relationTargetColumns,
     relationDescriptors,
     relationOptionalBits,
     relationN: relationDescriptors.length,
-    hasRelations,
     componentByName: arch.componentByName,
     componentLookup: arch.componentLookup,
     optionalBitLookup: arch.optionalBitLookup,
-    optionalNotBitLookup: arch.optionalNotBitLookup,
   } as Storage;
 
-  for (const comp of [...arch.components, ...arch.optionals]) {
-    const soa = columns.get(comp);
-    if (soa !== undefined) {
-      (storage as Record<string, unknown>)[comp.__ecstatic_name] = soa;
-    }
+  for (const [comp, soa] of columns) {
+    (storage as Record<string, unknown>)[comp.__ecstatic_name] = soa;
   }
 
   return storage;
@@ -599,35 +557,30 @@ function createStorage(state: WorldState, arch: ArchetypeDescriptor): Storage {
  * @param comp - Component whose declared fields become columns: width-marked and boolean fields
  *   get typed arrays, ref and string fields plain arrays, and a relation gets an extra `target`
  *   Float64Array outside its declared fields.
- * @param capacity - Initial length of every column, in rows.
- * @returns A fresh column record keyed by field name (plus `target` for relations).
- * @throws If the field list has a hole (invariant guard, unreachable)
+ * @returns A fresh column record keyed by field name (plus `target` for relations), each column
+ *   sized to `INITIAL_ARCH_CAPACITY`.
  */
-function createSoA(comp: ComponentDescriptor, capacity: number): SoAColumns {
-  const fields = comp.__ecstatic_fields;
+function createSoA(comp: ComponentDescriptor): SoAColumns {
   const columnCtors = comp.__ecstatic_column_ctor ?? [];
 
   const soa: SoAColumns = {};
 
-  for (let i = 0; i < fields.length; i++) {
-    const fieldName = fields[i];
-    /* istanbul ignore next */
-    if (fieldName === undefined) throw new Error("invariant: field index out of bounds");
+  for (const [i, fieldName] of comp.__ecstatic_fields.entries()) {
     const ctor = columnCtors[i];
 
     if (ctor !== undefined) {
       // Width-marked field or boolean: use typed array
-      soa[fieldName] = new ctor(capacity);
+      soa[fieldName] = new ctor(INITIAL_ARCH_CAPACITY);
     } else {
       // Ref or string field: use plain array
-      soa[fieldName] = Array.from({ length: capacity });
+      soa[fieldName] = Array.from({ length: INITIAL_ARCH_CAPACITY });
     }
   }
 
   // Relations get a `target` column outside __ecstatic_fields: packed entity
   // ids are floats, same as storage.entities.
   if (getRelationMeta(comp) !== undefined) {
-    soa["target"] = new Float64Array(capacity);
+    soa["target"] = new Float64Array(INITIAL_ARCH_CAPACITY);
   }
 
   return soa;
@@ -654,19 +607,19 @@ export function destroyWorld(world: World): void {
   // IDs), then disconnect each storage so operations on a detached storage fail.
   for (const storage of state.storages.values()) {
     despawnMany(storage);
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- opaque field mutation
-    (storage as MutableStorage).world = undefined;
+    // `Storage.world` is declared as always set; only a detached storage breaks that.
+    const detached: { world: WorldState | undefined } = storage;
+    detached.world = undefined;
   }
 
   state.storages.clear();
   state.entityArch = Array.from({ length: INITIAL_WORLD_CAPACITY });
-  state.generation = new Float64Array(INITIAL_WORLD_CAPACITY);
+  state.generation = createGenerationTable();
   state.sparse = new Int32Array(INITIAL_WORLD_CAPACITY);
   state.freeHead = NO_FREE_SLOT;
   state.nextIndex = 0;
   state.resources.clear();
   state.relations = [];
-  state.hasAnyRelations = false;
   state.reverseMap.clear();
   state.maxTargetIndex = -1;
   state.queryEpoch += 1;

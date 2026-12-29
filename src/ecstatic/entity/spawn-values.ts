@@ -1,16 +1,18 @@
 /**
- * Component override reads and writes for spawn: read every non-relation
- * override value onto the held stack before allocation, then write the held
- * values into the committed rows.
+ * Override reads and writes for spawn: read every override's field values onto
+ * the held stack before allocation, then write the held values into the
+ * committed rows.
  *
  * Every function here is internal to the spawn path and not part of the
  * public API.
  */
 
+import type { ComponentDescriptor } from "../component.js";
 import { errorRequiredDisabled } from "../errors.js";
 import { getRelationMeta } from "../relation.js";
 import type { Storage } from "../world.js";
 import {
+  fillRows,
   heldTop,
   heldValue,
   hold,
@@ -19,7 +21,7 @@ import {
   releaseHeld,
   writeHeldFields,
 } from "./held.js";
-import { readBirthTargets } from "./spawn-link.js";
+import { readBirthTargets, releaseBirthTargets } from "./spawn-link.js";
 import type { SpawnOverrides } from "./spawn.js";
 
 /** Frame of a spawn without overrides: nothing is held. */
@@ -27,10 +29,11 @@ const NO_FRAME = -1;
 
 /**
  * Read every override of a spawn once, before any row exists: the field values of the required
- * components' records, then those of the optional components' records followed by the enabled
- * optionals' presence bits, all onto the held stack, and last the relation overrides through
- * `readBirthTargets`, which keeps its own stack. {@link writeHeldOverrides} writes the frame
- * this returns.
+ * components' records, those of the optional components' records, then the relation overrides
+ * through `readBirthTargets`, which keeps the targets on its own stack. All field values go onto
+ * the held stack, followed by the enabled optionals' presence bits. {@link writeHeldOverrides}
+ * writes the frame this returns; {@link releaseSpawnOverrides} drops it instead when the spawn is
+ * rejected.
  *
  * Without overrides no user code can run: nothing is held and only the relation targets are
  * read.
@@ -38,7 +41,7 @@ const NO_FRAME = -1;
  * @param storage - Storage being spawned into; its archetype decides which overrides are read.
  * @param overrides - Spawn overrides keyed by component name; `undefined` means defaults
  *   everywhere with no optional enabled.
- * @returns The frame to pass to {@link writeHeldOverrides}.
+ * @returns The frame to pass to {@link writeHeldOverrides} or {@link releaseSpawnOverrides}.
  * @throws If an override sets a required component to `false`
  * @throws Whatever `readBirthTargets` throws
  * @throws Whatever a getter on `overrides` throws; nothing is left held
@@ -56,15 +59,30 @@ export function holdSpawnOverrides(
   const frame = heldTop();
   try {
     holdRequiredOverrides(storage, overrides);
-    hold(holdOptionalOverrides(storage, overrides));
+    const optionalBits = holdOptionalOverrides(storage, overrides);
     if (storage.relationN > 0) {
       readBirthTargets(storage, overrides);
     }
+    hold(optionalBits);
   } catch (error) {
     releaseHeld(frame);
     throw error;
   }
   return frame;
+}
+
+/**
+ * Drop everything {@link holdSpawnOverrides} held, for a spawn rejected before its rows exist.
+ * Only for a spawn that had overrides: without them nothing is held.
+ *
+ * @param storage - The storage passed to that `holdSpawnOverrides` call.
+ * @param frame - What that call returned.
+ */
+export function releaseSpawnOverrides(storage: Storage, frame: number): void {
+  if (storage.relationN > 0) {
+    releaseBirthTargets(storage);
+  }
+  releaseHeld(frame);
 }
 
 /**
@@ -122,11 +140,10 @@ function holdOptionalOverrides(storage: Storage, overrides: SpawnOverrides): num
 /**
  * Write the frame {@link holdSpawnOverrides} returned into the freshly spawned rows
  * `[denseStart, storage.n)`, or the required components' defaults when there is no frame, and
- * release the frame. Runs
- * no user code, so the rows stay valid for the whole write.
+ * release the frame. Runs no user code, so the rows stay valid for the whole write.
  *
- * @param storage - Storage the rows were spawned into; `writeOptionalDefaults` must already have
- *   run so it does not overwrite the patches written here.
+ * @param storage - Storage the rows were spawned into; the optionals' {@link writeDefaults} must
+ *   already have run so it does not overwrite the patches written here.
  * @param denseStart - First dense row of the run; the run ends at `storage.n`, already advanced
  *   past it with the arrays grown. Every row gets the same values.
  * @param frame - What `holdSpawnOverrides` returned for this spawn.
@@ -136,7 +153,7 @@ function holdOptionalOverrides(storage: Storage, overrides: SpawnOverrides): num
 export function writeHeldOverrides(storage: Storage, denseStart: number, frame: number): number {
   const count = storage.n - denseStart;
   if (frame === NO_FRAME) {
-    writeRequiredDefaults(storage, denseStart, count);
+    writeDefaults(storage, storage.archetype.components, denseStart, count);
     return 0;
   }
   const bitsSlot = heldTop() - 1;
@@ -148,19 +165,22 @@ export function writeHeldOverrides(storage: Storage, denseStart: number, frame: 
 }
 
 /**
- * Write every required non-relation component's declared defaults into a run of rows. Ref
- * fields stay as despawn left them, cleared. Required relations are skipped:
- * `writeBirthRelations` owns them.
+ * Write the declared defaults of a list of components into a run of rows, relations' data fields
+ * included. Runs on recycled rows too, so a previous occupant's values never resurface. Ref fields
+ * stay as despawn left them, cleared.
  *
  * @param storage - Storage the rows were spawned into.
+ * @param comps - Components of the storage to write; a tag has no columns and writes nothing.
  * @param denseStart - First dense row of the run.
  * @param count - Number of consecutive rows written.
  */
-function writeRequiredDefaults(storage: Storage, denseStart: number, count: number): void {
-  for (const comp of storage.archetype.components) {
-    if (getRelationMeta(comp) !== undefined) {
-      continue;
-    }
+export function writeDefaults(
+  storage: Storage,
+  comps: readonly ComponentDescriptor[],
+  denseStart: number,
+  count: number,
+): void {
+  for (const comp of comps) {
     const columns = storage.fieldColumns.get(comp);
     if (columns === undefined) {
       continue;
@@ -170,20 +190,9 @@ function writeRequiredDefaults(storage: Storage, denseStart: number, count: numb
     for (let fieldIdx = 0; fieldIdx < columns.length; fieldIdx++) {
       if (isRef[fieldIdx] !== true) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- fieldIdx < columns.length
-        fillRange(columns[fieldIdx]!.array, denseStart, count, defaultValues[fieldIdx]);
+        fillRows(columns[fieldIdx]!.array, denseStart, count, defaultValues[fieldIdx]);
       }
     }
-  }
-}
-
-function fillRange(
-  col: { [i: number]: unknown },
-  start: number,
-  count: number,
-  value: unknown,
-): void {
-  for (let i = 0; i < count; i++) {
-    col[start + i] = value;
   }
 }
 

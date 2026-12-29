@@ -404,7 +404,7 @@ class Planner {
   /**
    * Appends the outcomes of sites and of their nested sites, in post-order by source offset.
    *
-   * @param sites - Sites of one level: the file's top level, or the nested sites of one callback.
+   * @param sites - Sites of one level: the file's top level, or the nested sites of one call.
    */
   appendSites(sites: readonly Site[]): void {
     for (const site of sites.toSorted((a, b) => a.pos.offset - b.pos.offset)) {
@@ -481,7 +481,8 @@ class Planner {
     const escape = this.#escapeVerdict(site, reason);
     if (escape !== undefined) return escape;
     // Keep the runtime call for a filter an inlined loop cannot read (unreported or of unsupported
-    // form), and for a call that holds an inlined loop, which would need loop composition.
+    // form), and for a call that holds an inlined loop in its callback or any other operand: both
+    // loops would replace the same source text.
     if (filterKeepsCall(site) || this.#holdsInlined(site.nested)) {
       return { reason: "OP_NOT_REWRITTEN" };
     }
@@ -547,15 +548,16 @@ class Planner {
  * inlining, an in-loop call that the inlining of an `each` rewrites is listed in it, and every other
  * site gets a bail.
  *
- * An enclosing site is decided only once every site inside its callback is, because whether a
- * reference to its view from a nested callback escapes depends on whether that callback is inlined.
+ * An `each` or `query` is decided only once every site inside its call is: a call that holds
+ * an inlined loop keeps its runtime call, and whether a reference to its view from a nested callback
+ * escapes depends on whether that callback is inlined.
  *
  * A throw while planning one site, reading its nested sites included, makes that site an `INTERNAL`
  * bail carrying the thrown message; every other site is planned as usual.
  *
  * @param sites - The file's top-level sites.
  * @returns The file's bails and rewrites, each in post-order: the sites of one level, the file's top
- *   level or the nested sites of one callback, in ascending source offset, each preceded by its own
+ *   level or the nested sites of one call, in ascending source offset, each preceded by its own
  *   nested sites.
  * @throws Whatever reading a site's call, op, or position throws: a site that cannot be placed
  *   cannot carry a bail.

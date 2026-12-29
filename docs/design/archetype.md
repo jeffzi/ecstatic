@@ -59,7 +59,6 @@ Storage
 ├── n: number                             // current entity count
 ├── mask: Uint32Array                     // dense index → optional component bitmask
 ├── matchers: Matcher[]                   // registered matchers, deduped by (all, any, none)
-├── matcherMatched: Uint8Array[]          // matcherMatched[i] is matchers[i].matched
 ├── columns: Map<Descriptor, SoAColumns>  // descriptor → SoA column record
 ├── flatColumns: Column[]                 // every column, flat (swap-and-pop loops)
 ├── fieldColumns: Map<Descriptor, FieldColumn[]> // per-field handles that views read
@@ -67,11 +66,9 @@ Storage
 ├── despawnClear, hasDespawnClear         // ref columns cleared on despawn (GC release)
 ├── hasOptionalData: boolean              // some optional carries data fields
 ├── relationTargetColumns, relationDescriptors, relationOptionalBits, relationN
-├── hasRelations: boolean                 // archetype carries any relation
 ├── componentByName: Map<string, Descriptor>
 ├── componentLookup: Set<Descriptor>
-├── optionalBitLookup: Map<Descriptor, number>    // optional descriptor → bit (0..31)
-└── optionalNotBitLookup: Map<Descriptor, number> // optional descriptor → inverted bit
+└── optionalBitLookup: Map<Descriptor, number> // optional descriptor → presence bit (1 << i)
 ```
 
 **Parallel arrays**: `entities`, `mask`, and every column are indexed in parallel. Index `i` refers
@@ -160,21 +157,20 @@ id = generation * (2^20) + index
 ```
 
 The world's `generation` array stores the current occupant's **full packed ID** at each index, and
-the slot's next ID while the slot is free, so the hot-path operations are single reads and
+the slot's next ID, negated, while the slot is free, so the hot-path operations are single reads and
 comparisons:
 
-**Packing**: on spawn, `id = generation[index]` — a plain read; the slot's next ID is precomputed. A
-free slot whose generation wrapped holds that ID negated, and spawn negates it back.
+**Packing**: on spawn, `id = -generation[index]` for a recycled slot: the slot's next ID is
+precomputed, and spawn stores it back positive.
 
 **Unpacking**: `index = id % 2^20`; the ID is live iff `generation[index] === id`. A free slot's
-entry is an ID that has not been issued yet, or a negative number after a wrap, so no issued ID
-matches a free slot.
+entry is negative and no ID is, so no ID matches a free slot, however often the slot was recycled.
 
-**Fresh slot init**: `generation[index] = 2^20 + index` (generation 1)
+**Fresh slot init**: `generation[index] = 2^20 + index` (generation 1). Until its first spawn, slot
+0 holds −1 instead of the array's zero fill, which would equal the ID 0 and report it live.
 
-**Generation advance** (on despawn): `generation[index] += 2^20`. When the generation would reach
-2^10 it wraps back to generation 1, and despawn stores that ID negated (`-(2^20 + index)`): it was
-issued before, and a negative entry keeps the old ID from matching the free slot.
+**Generation advance** (on despawn): `generation[index] = -(id + 2^20)`. When the generation would
+reach 2^10 it wraps back to generation 1: `generation[index] = -(2^20 + index)`.
 
 **Limits**:
 
@@ -255,13 +251,12 @@ columns unless used as data-carrying optionals.
 interface WorldState {
   storages: Map<number, Storage>; // archetype id → storage
   entityArch: (Storage | undefined)[]; // sparse entity index → storage
-  generation: Float64Array; // occupant's full packed ID per index; next ID while free
+  generation: Float64Array; // occupant's full packed ID per index; next ID, negated, while free
   sparse: Int32Array; // index → dense row; dead slots hold the freelist next pointer
   freeHead: number; // LIFO freelist head (−1 = empty)
   nextIndex: number; // next fresh sparse index
   resources: Map<number, Record<string, unknown>>; // resource ID → data record
   relations: RelationDescriptor[]; // relations registered in this world
-  hasAnyRelations: boolean; // true once any registered archetype carries a relation
   reverseMap: Map<ComponentDescriptor, RelationReverseMap>; // relation → reverse index
   maxTargetIndex: number; // highest target index with a reverse entry (−1 = none)
   queryEpoch: number; // bumped by register/destroyWorld; validates cached query resolutions
@@ -280,8 +275,8 @@ Allocates a new entity in the archetype.
 ```text
 spawn(storage, overrides?)
   1. Allocate sparse index (from freelist or fresh)
-  2. Read entity ID: id = generation[index] (the slot's packed ID is precomputed; negated back
-     first if the freed slot's generation had wrapped)
+  2. Read entity ID from generation[index] (the slot's packed ID is precomputed; a recycled slot
+     holds it negated, so negate it back and store it)
   3. Append dense row
   4. Write entity ID and initialize all columns from defaults or overrides
   5. Initialize mask from overrides (optionals may be enabled at spawn; otherwise 0)
@@ -304,8 +299,8 @@ despawn(world, id)
      - Update sparse mapping for the swapped entity (its sparse index = entities[hole] % 2^20)
   5. Decrement storage.n
   6. Free the sparse index:
-     - generation[index] += 2^20 (when the generation would reach 2^10: wrap to generation 1,
-       stored negated so the ID issued before does not match the free slot)
+     - generation[index] = -(id + 2^20) (when the generation would reach 2^10: wrap to
+       generation 1), negative so that no ID matches the free slot
      - Push index onto freelist
      - Clear entityArch[index]
 ```

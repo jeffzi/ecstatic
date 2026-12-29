@@ -10,7 +10,7 @@ import type { FileBail } from "./diagnostics.js";
 import { debugPath } from "./emit/debug.js";
 import { createEmitFile, type EmitFile } from "./emit/emit.js";
 import type { PrintedFile } from "./emit/print.js";
-import type { NodeID, Site, ViewUse } from "./facts.js";
+import { type NodeID, type Site, UNRESOLVED_MODULE, type ViewUse } from "./facts.js";
 import { type Bail, type Inlining, plan, thrownMessage } from "./plan.js";
 import type { ProjectView, Session } from "./session.js";
 
@@ -23,11 +23,22 @@ export interface RewrittenModule {
   /** Set when analyzing the file threw; the file is then left unchanged and `bails` is empty. */
   readonly fileBail: FileBail | undefined;
   /**
-   * The declaration files the shape resolution of the module's sites consulted, and the
-   * `src/ecstatic/debug.ts` its shape guards copy `DEBUG` from when a call was rewritten; sorted
-   * and unique. A change to any of them can change the rewrite.
+   * The declaration files the shape resolution of the module's sites consulted, those that can make
+   * a call that names nothing yet a site, and the `src/ecstatic/debug.ts` its shape guards copy
+   * `DEBUG` from when a call was rewritten; sorted and unique. A change to any of them can change the
+   * rewrite.
    */
   readonly consulted: readonly string[];
+  /**
+   * The path of each import the rewrite depends on that names no module yet, as the import writes
+   * it, extension included; sorted and unique. An import by a package's or an alias's name has none.
+   */
+  readonly missing: readonly string[];
+  /**
+   * Whether a change to a file `consulted` leaves out can change the rewrite: an import it depends
+   * on names no module yet, or analyzing the file threw.
+   */
+  readonly incomplete: boolean;
 }
 
 /** Replaceable steps of a rewrite, so a test can make one of them throw. */
@@ -45,15 +56,17 @@ export interface Rewriter {
    *
    * A call whose rewrite throws, or that resolves to another package root than the file's first
    * rewritten call, keeps its runtime call and becomes an `INTERNAL` bail; the file's other calls
-   * are still rewritten. When that root's `DEBUG` cannot be copied, every planned rewrite
-   * becomes an `INTERNAL` bail and the file is left unchanged. When analyzing the file throws for
-   * any reason but the session ending, the file is left unchanged and reported as one file bail.
+   * are still rewritten. When that root's `DEBUG` cannot be copied for any reason but the session
+   * ending, every planned rewrite becomes an `INTERNAL` bail and the file is left unchanged. When
+   * analyzing the file throws for any reason but the session ending, the file is left unchanged and
+   * reported as one file bail.
    *
-   * @param view - The project as the session serves it.
+   * @param view - The project as the session serves it, held until the rewrite settles.
    * @param file - Absolute name of the file to rewrite.
    * @returns The rewritten module, its bails, and the files the rewrite depends on.
-   * @throws When the file is not part of the program, the session is closed or its process
-   *   exited, even during analysis, or the session cannot print the rewritten file; and when
+   * @throws When the file is not part of the program, a later update already replaced `view` and
+   *   nothing was using it, the session is closed or its process exited, even during analysis or
+   *   while the `DEBUG` gate loads, or the session cannot print the rewritten file; and when
    *   reading a site's call, op, or position throws, or the plan names a call analysis did not
    *   report: an analysis bug.
    */
@@ -74,7 +87,10 @@ export function createRewriter(session: Session, seams: RewriteSeams = {}): Rewr
     analyze: seams.analyze ?? analyze,
     inline: seams.inline ?? inlineInto,
   };
-  return { rewrite: (view, file) => rewriteModule(context, view, file) };
+  return {
+    rewrite: async (view, file) =>
+      await view.use(async () => await rewriteModule(context, view, file)),
+  };
 }
 
 /** What every rewrite of one {@link Rewriter} shares. */
@@ -83,6 +99,12 @@ interface RewriteContext {
   readonly roots: PackageRoots;
   readonly analyze: typeof analyze;
   readonly inline: NonNullable<RewriteSeams["inline"]>;
+}
+
+/** A file to rewrite, with the view that serves it and names the failure of an ended session. */
+interface ServedSource {
+  readonly view: ProjectView;
+  readonly source: SourceFile;
 }
 
 interface Emitted {
@@ -111,9 +133,10 @@ function inlineInto(file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]
  * @param view - The project as the session serves it.
  * @param file - Absolute name of the file to rewrite.
  * @returns The rewritten module.
- * @throws When the file is not part of the program, the session ends, even during analysis, or
- *   the session cannot serve or print the file; and when reading a site's call, op, or position
- *   throws, or the plan names a call analysis did not report: an analysis bug.
+ * @throws When the file is not part of the program, the session ends, even during analysis or
+ *   while the `DEBUG` gate loads, or the session cannot serve or print the file; and when reading a
+ *   site's call, op, or position throws, or the plan names a call analysis did not report: an
+ *   analysis bug.
  */
 async function rewriteModule(
   context: RewriteContext,
@@ -136,35 +159,45 @@ async function rewriteModule(
         detail: thrownMessage(error),
       },
       consulted: [],
+      missing: [],
+      incomplete: true,
     };
   }
   const { bails, rewrites } = plan(analysis.sites);
-  const { inlined, failed } = await emitRewrites(context, source, analysis, rewrites);
-  const consulted = declarationFiles(analysis.sites);
-  if (inlined !== undefined) consulted.push(inlined.debug);
+  const { inlined, failed } = await emitRewrites(context, { view, source }, analysis, rewrites);
+  const consulted = new Set([...declarationFiles(analysis.sites), ...analysis.unnamed]);
+  if (inlined !== undefined) consulted.add(inlined.debug);
+  consulted.delete(file);
+  const names = [...consulted].toSorted();
+  const unresolved = names.filter((name) => name.startsWith(UNRESOLVED_MODULE));
   return {
     output: inlined === undefined ? undefined : await inlined.file.print(),
     bails: [...bails, ...failed],
     fileBail: undefined,
-    consulted: [...new Set(consulted)].toSorted(),
+    consulted: names.filter((name) => !name.startsWith(UNRESOLVED_MODULE)),
+    missing: unresolved
+      .map((name) => name.slice(UNRESOLVED_MODULE.length))
+      .filter((path) => path !== ""),
+    incomplete: unresolved.length > 0,
   };
 }
 
 /**
- * Emits every rewrite of `rewrites` into `source` that it can, copying the `DEBUG` gate of the
- * package root the first rewritten call resolves to.
+ * Emits every rewrite of `rewrites` into the served file that it can, copying the `DEBUG` gate of
+ * the package root the first rewritten call resolves to.
  *
  * @param context - What the rewriter's rewrites share.
- * @param source - The file to rewrite.
+ * @param served - The file to rewrite and the view it came from.
  * @param analysis - The file's sites and the node table their IDs index.
  * @param rewrites - The planned rewrites of the file's sites.
  * @returns The file when a call was inlined, and the rewrites that failed: those of another root,
  *   those whose inlining threw, and every one when the `DEBUG` gate cannot be copied.
- * @throws Error when a rewrite's call is no site of `analysis`.
+ * @throws When the session is closed or its process exited, or a rewrite's call is no site of
+ *   `analysis`.
  */
 async function emitRewrites(
   context: RewriteContext,
-  source: SourceFile,
+  { view, source }: ServedSource,
   analysis: FileAnalysis,
   rewrites: readonly Inlining[],
 ): Promise<Emitted> {
@@ -176,6 +209,8 @@ async function emitRewrites(
   try {
     file = await createEmitFile(context.session, source, analysis.table, { root });
   } catch (error) {
+    const ended = view.endedError(error);
+    if (ended !== undefined) throw ended;
     const detail = thrownMessage(error);
     return { inlined: undefined, failed: rewrites.map((rewrite) => internalBail(rewrite, detail)) };
   }

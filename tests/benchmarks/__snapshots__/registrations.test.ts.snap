@@ -15,116 +15,11 @@ exports[`every registered benchmark > access/get_1field builds the recorded worl
 ]
 `;
 
-exports[`every registered benchmark > access/get_1field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    1000999001,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/get_2field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/get_2field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    1000999001,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/get_4field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/get_4field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    1000999001,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/set_1field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > access/set_1field has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     913657693,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > access/set_record builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
     0,
   ],
   [
@@ -165,36 +60,6 @@ exports[`every registered benchmark > entity/alive_check builds the recorded wor
 ]
 `;
 
-exports[`every registered benchmark > entity/alive_check has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    1000999001,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > entity/despawn builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > entity/despawn has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -205,26 +70,6 @@ exports[`every registered benchmark > entity/despawn has the recorded effect in 
   [
     4000,
     880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > entity/spawn_empty builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
-    0,
     0,
   ],
 ]
@@ -244,26 +89,6 @@ exports[`every registered benchmark > entity/spawn_empty has the recorded effect
   ],
   [
     1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > entity/spawn_indirect builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
     0,
     0,
   ],
@@ -290,21 +115,6 @@ exports[`every registered benchmark > entity/spawn_indirect has the recorded eff
 ]
 `;
 
-exports[`every registered benchmark > entity/spawn_recycle builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > entity/spawn_recycle has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -315,26 +125,6 @@ exports[`every registered benchmark > entity/spawn_recycle has the recorded effe
   [
     4000,
     880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > entity/spawn_with_data builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
-    0,
     0,
   ],
 ]
@@ -360,30 +150,10 @@ exports[`every registered benchmark > entity/spawn_with_data has the recorded ef
 ]
 `;
 
-exports[`every registered benchmark > in-loop/despawn builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/despawn has the recorded effect in one timed call > effect 1`] = `
 [
   [
     500,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/despawn_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
     0,
     0,
   ],
@@ -400,32 +170,12 @@ exports[`every registered benchmark > in-loop/despawn_world has the recorded eff
 ]
 `;
 
-exports[`every registered benchmark > in-loop/disable builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/disable has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     0,
     1001000,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/disable_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
   ],
 ]
 `;
@@ -440,32 +190,12 @@ exports[`every registered benchmark > in-loop/disable_world has the recorded eff
 ]
 `;
 
-exports[`every registered benchmark > in-loop/enable builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/enable has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     0,
     500500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/enable_values builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
   ],
 ]
 `;
@@ -480,32 +210,12 @@ exports[`every registered benchmark > in-loop/enable_values has the recorded eff
 ]
 `;
 
-exports[`every registered benchmark > in-loop/enable_values_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/enable_values_world has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     500500,
     1001000,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/enable_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
   ],
 ]
 `;
@@ -520,231 +230,11 @@ exports[`every registered benchmark > in-loop/enable_world has the recorded effe
 ]
 `;
 
-exports[`every registered benchmark > in-loop/get_optional builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_optional has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_optional_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_optional_world has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_required builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_required has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_required_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/get_required_world has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_any builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_any has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_any_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_any_world has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_array builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_array has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_array_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_array_world has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/has_world has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/set_optional builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    1501500,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/set_optional has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     500500,
-    1501500,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/set_optional_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
     1501500,
   ],
 ]
@@ -760,31 +250,11 @@ exports[`every registered benchmark > in-loop/set_optional_world has the recorde
 ]
 `;
 
-exports[`every registered benchmark > in-loop/set_record builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/set_record has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     1501500,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > in-loop/set_record_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
     0,
   ],
 ]
@@ -800,16 +270,6 @@ exports[`every registered benchmark > in-loop/set_record_world has the recorded 
 ]
 `;
 
-exports[`every registered benchmark > in-loop/set_required builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/set_required has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -820,36 +280,11 @@ exports[`every registered benchmark > in-loop/set_required has the recorded effe
 ]
 `;
 
-exports[`every registered benchmark > in-loop/set_required_world builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > in-loop/set_required_world has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     500500,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/deferred_despawn builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    219312750,
-    0,
-  ],
-  [
-    0,
-    0,
     0,
   ],
 ]
@@ -870,41 +305,6 @@ exports[`every registered benchmark > iteration/deferred_despawn has the recorde
 ]
 `;
 
-exports[`every registered benchmark > iteration/each_chained builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/each_chained has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/each_with_despawn builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > iteration/each_with_despawn has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -914,56 +314,6 @@ exports[`every registered benchmark > iteration/each_with_despawn has the record
   ],
   [
     0,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/frame builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    55055000,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
     0,
     0,
   ],
@@ -1020,41 +370,11 @@ exports[`every registered benchmark > iteration/frame has the recorded effect in
 ]
 `;
 
-exports[`every registered benchmark > iteration/helper_call builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > iteration/helper_call has the recorded effect in one timed call > effect 1`] = `
 [
   [
     1000,
     1001032384.3499999,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/post_churn_throughput builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    198717753,
     0,
   ],
   [
@@ -1080,101 +400,6 @@ exports[`every registered benchmark > iteration/post_churn_throughput has the re
 ]
 `;
 
-exports[`every registered benchmark > iteration/soa_1field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_1field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_2field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_2field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_5field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_5field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_10field builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/soa_10field has the recorded effect in one timed call > effect 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > iteration/throughput builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > iteration/throughput has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -1185,21 +410,6 @@ exports[`every registered benchmark > iteration/throughput has the recorded effe
   [
     0,
     0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > many/despawn builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
     0,
   ],
 ]
@@ -1220,41 +430,11 @@ exports[`every registered benchmark > many/despawn has the recorded effect in on
 ]
 `;
 
-exports[`every registered benchmark > many/despawn_all builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > many/despawn_all has the recorded effect in one timed call > effect 1`] = `
 [
   [
     0,
     0,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > many/despawn_half builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
     0,
   ],
   [
@@ -1320,26 +500,6 @@ exports[`every registered benchmark > many/despawn_world has the recorded effect
 ]
 `;
 
-exports[`every registered benchmark > many/spawn_empty builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > many/spawn_empty has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -1360,26 +520,6 @@ exports[`every registered benchmark > many/spawn_empty has the recorded effect i
 ]
 `;
 
-exports[`every registered benchmark > many/spawn_out_reuse builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > many/spawn_out_reuse has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -1394,26 +534,6 @@ exports[`every registered benchmark > many/spawn_out_reuse has the recorded effe
   ],
   [
     1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > many/spawn_with_data builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    4000,
-    880220000,
-    0,
-  ],
-  [
-    0,
     0,
     0,
   ],
@@ -1470,56 +590,6 @@ exports[`every registered benchmark > query/across_5arch builds the recorded wor
 ]
 `;
 
-exports[`every registered benchmark > reference/inlined_frame builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    55055000,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-  [
-    1000,
-    0,
-    0,
-  ],
-]
-`;
-
 exports[`every registered benchmark > reference/inlined_frame has the recorded effect in one timed call > effect 1`] = `
 [
   [
@@ -1564,21 +634,6 @@ exports[`every registered benchmark > reference/inlined_frame has the recorded e
   ],
   [
     1000,
-    0,
-    0,
-  ],
-]
-`;
-
-exports[`every registered benchmark > reference/inlined_throughput builds the recorded world > built world 1`] = `
-[
-  [
-    1000,
-    1001500500,
-    0,
-  ],
-  [
-    0,
     0,
     0,
   ],

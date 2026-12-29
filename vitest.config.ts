@@ -57,7 +57,7 @@ export default defineConfig({
             enabled: true,
             include: ["tests/types/**/*.test-d.ts"],
             // `tsc` checks the files the tsconfig includes, not the test files Vitest matched; the
-            // root tsconfig leaves `tests/` out, so every type assertion would pass unchecked.
+            // root tsconfig has no `paths`, so the assertions would run against `dist/`.
             tsconfig: "tests/tsconfig.json",
           },
         },
@@ -102,15 +102,13 @@ export default defineConfig({
         test: {
           name: "integration-ndebug",
           include: INTEGRATION_TESTS,
-          // The corpus and unstripped-guard tests run the optimizer in Node, the golden loader test
-          // runs the loader's hooks, and the rewrite claims test parses comments, where NDEBUG
-          // changes nothing. The Vite smoke test's builds run in a child process the NDEBUG define
-          // never reaches. An NDEBUG run only repeats them.
+          // The corpus and unstripped-guard tests run the optimizer in Node, and the golden loader
+          // test runs the loader's hooks, where NDEBUG changes nothing. The Vite smoke test's builds
+          // run in a child process the NDEBUG define never reaches. An NDEBUG run only repeats them.
           exclude: [
             ...configDefaults.exclude,
             "tests/integration/corpus.test.ts",
             "tests/integration/golden-loader.test.ts",
-            "tests/integration/rewrite-claims.test.ts",
             "tests/integration/unstripped.test.ts",
             "tests/integration/vite-smoke.test.ts",
           ],

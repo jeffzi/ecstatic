@@ -1,25 +1,30 @@
 import { describe, expectTypeOf, it } from "vitest";
 
+import type { ComponentFields } from "../../src/ecstatic/component.js";
 import {
+  alive,
   archetype,
   type Component,
   component,
   components,
   createWorld,
+  each,
+  type EntityId,
   f32,
-  i16,
-  type RefMarker,
+  get,
   ref,
   register,
+  relation,
   set,
   spawn,
   type Tag,
-  u8,
 } from "../../src/ecstatic/index.js";
 
 interface Handle {
   readonly __handle: unique symbol;
 }
+
+type Seconds = number & { readonly __unit: "seconds" };
 
 describe("components", () => {
   it("infers component descriptors from object keys", () => {
@@ -43,12 +48,6 @@ describe("components", () => {
 });
 
 describe("component", () => {
-  it("infers a data component from field defaults", () => {
-    const Pos = component("CbSinglePosition", { x: 0, y: 0 });
-
-    expectTypeOf(Pos).toEqualTypeOf<Component<"CbSinglePosition", { x: number; y: number }>>();
-  });
-
   it("infers a tag when fields are omitted", () => {
     const Stunned = component("CbSingleStunned");
 
@@ -67,13 +66,7 @@ describe("component", () => {
   });
 });
 
-describe("RefMarker<T> and ref<T>()", () => {
-  it("ref<T>() returns RefMarker<T>", () => {
-    const refMarker = ref<Handle>();
-
-    expectTypeOf(refMarker).toEqualTypeOf<RefMarker<Handle>>();
-  });
-
+describe("ref<T>()", () => {
   it("allows component with ref field", () => {
     const WithHandle = component("CbWithHandle", { handle: ref<Handle>() });
 
@@ -82,18 +75,13 @@ describe("RefMarker<T> and ref<T>()", () => {
     >();
   });
 
-  it("rejects a nested object default in component", () => {
-    // @ts-expect-error object defaults not allowed in components
-    component("CbWithNestedObject", { data: { nested: 1 } });
-  });
-
   it("rejects object defaults in component", () => {
-    // @ts-expect-error object defaults not allowed — only scalar + RefMarker
+    // @ts-expect-error object defaults not allowed: only scalars, width markers, and refs
     component("CbBadDefaults", { config: { a: 1, b: 2 } });
   });
 });
 
-describe("ComponentFields tightening — scalar + RefMarker only", () => {
+describe("component field defaults", () => {
   it("allows scalar field defaults", () => {
     const Scalars = component("CbScalars", { x: 0, y: 0, name: "", active: true });
 
@@ -101,55 +89,64 @@ describe("ComponentFields tightening — scalar + RefMarker only", () => {
       Component<"CbScalars", { active: boolean; name: string; x: number; y: number }>
     >();
   });
-
-  it("allows ref field defaults", () => {
-    const WithRef = component("CbWithRef", { handle: ref<Handle>() });
-
-    expectTypeOf(WithRef).toEqualTypeOf<Component<"CbWithRef", { handle: Handle | undefined }>>();
-  });
-
-  it("mixes scalar and ref fields", () => {
-    const Mixed = component("CbMixed", {
-      positionX: 0,
-      handle: ref<Handle>(),
-      name: "",
-    });
-
-    expectTypeOf(Mixed).toEqualTypeOf<
-      Component<"CbMixed", { handle: Handle | undefined; name: string; positionX: number }>
-    >();
-  });
 });
 
 describe("width markers infer number field types", () => {
-  it("width-marked defaults produce number fields", () => {
-    const Packed = component("CbPacked", { a: f32(0), b: i16(1), c: u8(2) });
+  it("a width-marked default produces a number field", () => {
+    const Packed = component("CbPacked", { a: f32(0) });
 
-    expectTypeOf(Packed).toEqualTypeOf<
-      Component<"CbPacked", { a: number; b: number; c: number }>
-    >();
+    expectTypeOf(Packed).toEqualTypeOf<Component<"CbPacked", { a: number }>>();
   });
 });
 
-describe("set with ref and scalar fields", () => {
-  it("set accepts undefined for ref field", () => {
-    const WithHandle = component("CbSetHandle", { handle: ref<Handle>() });
+describe("branded number defaults", () => {
+  const Target = component("CbTarget", { entity: 0 as EntityId });
+  const Tether = relation("CbTether", [], { anchor: 0 as EntityId });
+  const world = createWorld();
+  const missiles = register(world, archetype([Target, Tether]));
+  const id = spawn(missiles, { CbTether: { target: 0 as EntityId } });
 
-    const world = createWorld();
-    const storage = register(world, archetype([WithHandle]));
-    const id = spawn(storage);
-
-    set(storage, id, WithHandle.handle, undefined);
+  it("keep their brand in the component's fields", () => {
+    expectTypeOf<ComponentFields<typeof Target>>().toEqualTypeOf<{ entity: EntityId }>();
   });
 
-  it("set rejects undefined for scalar field", () => {
-    const WithNumber = component("CbSetNumber", { count: 0 });
+  it("keep a brand other than EntityId", () => {
+    const Cooldown = component("CbCooldown", { left: 0 as Seconds });
 
-    const world = createWorld();
-    const storage = register(world, archetype([WithNumber]));
-    const id = spawn(storage);
+    expectTypeOf(Cooldown).toEqualTypeOf<Component<"CbCooldown", { left: Seconds }>>();
+  });
 
-    // @ts-expect-error scalar field rejects undefined
-    set(storage, id, WithNumber.count, undefined);
+  it("read through get as an id alive accepts", () => {
+    alive(world, get(missiles, id, Target.entity));
+    alive(world, get(missiles, id, Tether.anchor));
+  });
+
+  it("reject a raw number through set", () => {
+    set(missiles, id, Target.entity, id);
+    // @ts-expect-error a raw number is not an EntityId
+    set(missiles, id, Target.entity, 5);
+    // @ts-expect-error a raw number is not an EntityId
+    set(missiles, id, Target, { entity: 5 });
+  });
+
+  it("read through a view's slots as branded numbers", () => {
+    each(missiles, (e) => {
+      expectTypeOf(e.CbTarget).toEqualTypeOf<{ entity: EntityId }>();
+      expectTypeOf(e.CbTether).toEqualTypeOf<{ anchor: EntityId }>();
+    });
+  });
+});
+
+describe("unbranded number defaults", () => {
+  it("widen a union of numeric literals to number", () => {
+    const Phase = component<"CbPhase", { step: 0 | 1 }>("CbPhase", { step: 0 });
+
+    expectTypeOf(Phase).toEqualTypeOf<Component<"CbPhase", { step: number }>>();
+  });
+
+  it("leave an any default as any", () => {
+    const Loose = component("CbLoose", { value: JSON.parse("0") });
+
+    expectTypeOf<ComponentFields<typeof Loose>["value"]>().toBeAny();
   });
 });

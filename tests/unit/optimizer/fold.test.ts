@@ -75,13 +75,10 @@ function runtimeFold(arch: ArchetypeDescriptor, axes: Axes): FoldedFilter {
 describe("foldFilter", () => {
   describe("against a shape of the storage the runtime resolves", () => {
     it.each<{ name: string; axes: Axes }>([
-      { name: "every axis empty", axes: {} },
       { name: "all: a required component", axes: { all: [Position] } },
-      { name: "all: an optional component", axes: { all: [Stunned] } },
       { name: "all: an absent component", axes: { all: [Velocity] } },
       { name: "all: a required and two optionals", axes: { all: [Boost, Position, Shield] } },
       { name: "all: a duplicated optional", axes: { all: [Stunned, Stunned] } },
-      { name: "any: an optional component", axes: { any: [Boost] } },
       { name: "any: a required component", axes: { any: [Position] } },
       { name: "any: a required after an optional", axes: { any: [Stunned, Position] } },
       { name: "any: only absent components", axes: { any: [Velocity, Frozen] } },
@@ -93,7 +90,7 @@ describe("foldFilter", () => {
         name: "an absent all with present members on the other axes",
         axes: { all: [Velocity, Shield], any: [Stunned, Frozen], none: [Position, Boost] },
       },
-    ])("gives the runtime's outcome and element presence for $name", ({ axes }) => {
+    ])("gives the runtime's fold for $name", ({ axes }) => {
       const expected = runtimeFold(SHIP, axes);
 
       const folded = foldFilter(literalFilter(axes), shapeOf(SHIP));

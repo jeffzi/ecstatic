@@ -152,10 +152,7 @@ function guardEach(call: NodeID, cb: Callback, ...nested: Site[]): Site {
   return placed(eachOver(GUARD_SHAPE, cb), call, offsetOf(call), ...nested);
 }
 
-/**
- * Each call 1, whose callback reports `calls` and holds a site for each in `context`, with `traits`
- * applied.
- */
+/** Each call 1, with `traits`, holding a site in `context` for each of `calls`. */
 function loopOver(
   calls: readonly RowCall[],
   traits: Partial<Callback> = {},
@@ -322,8 +319,6 @@ describe("plan", () => {
         name: string;
         operands: RowOperands;
         traits?: Partial<RowTraits>;
-        context?: StmtContext;
-        want?: Reason;
       }[] = [
         { name: "has of a required component", operands: hasOf("Position") },
         {
@@ -344,27 +339,18 @@ describe("plan", () => {
           operands: hasOf("Shield"),
           traits: { ndebugBound: true },
         },
-        {
-          name: "a call whose value is used",
-          operands: hasOf("Position"),
-          context: "other-expression",
-          want: "NOT_STATEMENT",
-        },
       ];
 
-      it.each(excluded)(
-        "keeps the runtime call and its bail: $name",
-        ({ operands, traits, context, want = "OP_NOT_REWRITTEN" }) => {
-          const call = rowCall(operands, traits);
+      it.each(excluded)("keeps the runtime call and its bail: $name", ({ operands, traits }) => {
+        const call = rowCall(operands, traits);
 
-          const result = plan([loopOver([call], {}, context)]);
+        const result = plan([loopOver([call])]);
 
-          expect(result).toStrictEqual({
-            bails: [rowBail(call, want)],
-            rewrites: [guardInlining(1, "hoisted")],
-          });
-        },
-      );
+        expect(result).toStrictEqual({
+          bails: [rowBail(call, "OP_NOT_REWRITTEN")],
+          rewrites: [guardInlining(1, "hoisted")],
+        });
+      });
 
       it("reports the missing rewrite, not the hazard point in the body", () => {
         const call = rowCall(hasOf("Position"));

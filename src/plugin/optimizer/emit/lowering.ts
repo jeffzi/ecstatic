@@ -244,7 +244,8 @@ export class Lowering {
    * @param list - A declaration list of the body.
    * @param visit - Visits the parts of the list the body evaluates.
    * @returns The list with each destructuring declaration replaced by the declarations binding its
-   *   pattern, or undefined when no declaration of `list` destructures.
+   *   pattern, or undefined when no declaration of `list` destructures. The list is empty when
+   *   each declaration's pattern is empty or nests only empty patterns, none on an optional slot.
    * @throws Error when a destructuring has no lowering, the component the loop reads has no field
    *   a pattern reads, or an alias in a pattern binds no name.
    */
@@ -266,8 +267,8 @@ export class Lowering {
    *
    * @param parameter - The callback's view parameter.
    * @param visit - Visits the defaults the pattern evaluates.
-   * @returns The declarations, in pattern order, or undefined when the parameter does not
-   *   destructure the view.
+   * @returns The declarations, in pattern order and none for an empty pattern, or undefined when
+   *   the parameter does not destructure the view.
    * @throws Error when the destructuring has no lowering, the component the loop reads has no
    *   field the pattern reads, or an alias in the pattern binds no name.
    */

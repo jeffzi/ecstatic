@@ -20,9 +20,6 @@ const shapeKeys = new WeakMap<object, string>();
  */
 const componentShapeKeys = new WeakMap<ComponentDescriptor, string>();
 
-/** Error-message tail shared by the guards that receive a value with no archetype. */
-const NO_ARCHETYPE_DETAIL = ", got a value with no archetype";
-
 /**
  * Column kind code of one field default.
  *
@@ -108,7 +105,7 @@ function isArchetypeShaped(value: unknown): value is ArchetypeDescriptor {
  * @returns The error naming `key` and the missing archetype.
  */
 function noArchetypeError(key: string): Error {
-  return new Error(`ecstatic: shape guard expected ${key}${NO_ARCHETYPE_DETAIL}`);
+  return new Error(`ecstatic: shape guard expected ${key}, got a value with no archetype`);
 }
 
 /**
@@ -150,24 +147,21 @@ export function assertShape(storage: unknown, key: string): void {
  * Membership is by descriptor identity: a different descriptor that shares the component's name
  * is not held.
  *
- * @param storage - Value the call site reads as a storage; untrusted, as for {@link assertShape}.
- *   Only its `archetype` metadata is consulted.
+ * @param storage - Storage that has passed {@link assertShape}, which rejects a value with no
+ *   archetype.
  * @param component - Component the build resolved the filter against.
  * @param expectPresent - Whether the build expected `component` in the storage's archetype.
  * @throws Error naming `component` and the expected presence when the archetype disagrees.
- * @throws Error naming `component` when `storage` carries no archetype.
  */
 export function assertFilterMember(
-  storage: unknown,
+  storage: Storage,
   component: ComponentDescriptor,
   expectPresent: boolean,
 ): void {
-  const arch = typeof storage === "object" && storage !== null ? archetypeOf(storage) : undefined;
-  if (arch === undefined) {
-    throw filterGuardError(component, expectPresent, NO_ARCHETYPE_DETAIL);
-  }
-  if (arch.componentLookup.has(component) !== expectPresent) {
-    throw filterGuardError(component, expectPresent, " in the storage's archetype");
+  if (storage.componentLookup.has(component) !== expectPresent) {
+    throw new Error(
+      `ecstatic: filter guard expected ${component.__ecstatic_name} ${expectPresent ? "present" : "absent"} in the storage's archetype`,
+    );
   }
 }
 
@@ -215,23 +209,4 @@ export function isStorageComponent(
   component: ComponentDescriptor,
 ): boolean {
   return storage.componentByName.get(name) === component;
-}
-
-/**
- * Error for a storage that fails the filter guard.
- *
- * @param component - Component the build resolved the filter against.
- * @param expectPresent - Whether the build expected it in the storage's archetype.
- * @param detail - Suffix appended verbatim after the expectation, including its leading separator.
- * @returns The error whose message names the component and whether the build expected it present
- *   or absent, then appends `detail`.
- */
-function filterGuardError(
-  component: ComponentDescriptor,
-  expectPresent: boolean,
-  detail: string,
-): Error {
-  return new Error(
-    `ecstatic: filter guard expected ${component.__ecstatic_name} ${expectPresent ? "present" : "absent"}${detail}`,
-  );
 }

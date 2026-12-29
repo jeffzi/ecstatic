@@ -33,10 +33,12 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
   SHAPE_UNRESOLVED: {
     code: 99_910,
     category: "strict",
-    text: "the components of the storage or component list are not known statically",
+    text: "the components of the storage or component list, or their fields, are not known statically",
     hint:
       "Type the storage as `Storage<typeof X>` or `Storage<X>`, or write the component list in the " +
-      "call, as a literal of module-level components such as `[A, B]`.",
+      "call, as a literal of module-level components such as `[A, B]`. Declare each component's " +
+      "fields by name, none optional, each typed as one kind: `number`, `boolean`, `string`, or a " +
+      "`ref()`.",
   },
   STORAGES_DYNAMIC: {
     code: 99_912,
@@ -54,8 +56,8 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
     category: "strict",
     text:
       "the callback has a defaulted, rest, or array-pattern parameter, more than one parameter, " +
-      "or a `var` redeclaring a destructured parameter",
-    hint: "Use `(e)` or an object pattern.",
+      "or a `var` or function redeclaring a name its parameter binds",
+    hint: "Use `(e)` or an object pattern, and give each `var` and function a name the parameter does not bind.",
   },
   CALLBACK_ASYNC: {
     code: 99_915,
@@ -104,7 +106,7 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
   },
   ARG_COUNT: {
     category: "silent",
-    text: "argument count matches no rewritable overload",
+    text: "the arguments match no rewritable overload, or one is a spread",
   },
   NOT_STATEMENT: {
     category: "silent",
@@ -112,7 +114,7 @@ const REASON_CATALOG: { readonly [R in Reason]: Omit<ReasonInfo, "id"> } = {
   },
   OP_NOT_REWRITTEN: {
     category: "silent",
-    text: "the call form has no rewrite in this version",
+    text: "the call form has no rewrite in this version, or the call holds a compiled loop",
   },
   ELISION_UNSAFE: {
     category: "silent",

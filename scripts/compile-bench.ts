@@ -7,23 +7,11 @@
  * `task bench-optimized` start no repset run after it.
  */
 
-import { type CompileMode, prepareBench } from "../benchmarks/compile.js";
+import { prepareBench } from "../benchmarks/compile.js";
 import { errorMessage } from "./caught.js";
 
-const MODES: ReadonlySet<string> = new Set(["plain", "optimized"]);
-
-/**
- * Narrows a command-line argument to a compile mode.
- *
- * @param value - The argument, `undefined` when none was given.
- * @returns Whether `value` names a compile.
- */
-function isCompileMode(value: string | undefined): value is CompileMode {
-  return value !== undefined && MODES.has(value);
-}
-
 const mode = process.argv[2];
-if (isCompileMode(mode)) {
+if (mode === "plain" || mode === "optimized") {
   try {
     await prepareBench(mode);
   } catch (error) {

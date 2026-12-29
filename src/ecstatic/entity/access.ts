@@ -7,12 +7,7 @@ import { isFieldDescriptor } from "../component.js";
 import { DEBUG } from "../debug.js";
 import type { EntityId, With } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
-import {
-  ERROR_RELATION_NOT_ON_ARCHETYPE,
-  ERROR_RELATION_TARGET_WRITE,
-  ERROR_STALE_ENTITY_ID,
-  errorNotEnabled,
-} from "../errors.js";
+import { ERROR_RELATION_TARGET_WRITE, ERROR_STALE_ENTITY_ID, errorNotEnabled } from "../errors.js";
 import type {
   Relation,
   RelationConstraints,
@@ -21,7 +16,7 @@ import type {
 } from "../relation.js";
 import { getRelationMeta } from "../relation.js";
 import type { Storage, TypedArray, World } from "../world.js";
-import { resolveEntityArch } from "./common.js";
+import { resolveEntityArch, resolveRelationColumns, targetColumnOf } from "./common.js";
 
 /**
  * Values record accepted by the record form of `set`.
@@ -323,11 +318,7 @@ export function getTarget<R extends Relation>(
   const di = storage.sparse[index];
   /* istanbul ignore next */
   if (di === undefined) throw new Error("invariant: entity missing from sparse array");
-  const soa = storage.columns.get(rel);
-  const targetColumn = soa?.["target"];
-  if (!(targetColumn instanceof Float64Array)) {
-    throw new Error(ERROR_RELATION_NOT_ON_ARCHETYPE);
-  }
+  const targetColumn = targetColumnOf(resolveRelationColumns(storage, rel));
 
   // Correctness guard: an optional relation that is disabled has no valid target.
   const bit = storage.optionalBitLookup.get(rel);
@@ -336,9 +327,8 @@ export function getTarget<R extends Relation>(
     return undefined;
   }
 
-  // Sentinel 0 = not linked. This must precede the generation compare: a
-  // zero-filled generation slot at index 0 would otherwise report the
-  // sentinel as alive.
+  // Sentinel 0 = not linked. No generation entry matches 0 at index 0, so the
+  // compare below would reject it too; this returns before the table read.
   const targetId = targetColumn[di];
   if (targetId === undefined || targetId === 0) {
     return undefined;

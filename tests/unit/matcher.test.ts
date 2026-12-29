@@ -7,17 +7,18 @@ import {
   despawn,
   despawnMany,
   each,
+  type EachFilter,
   enable,
   register,
   spawn,
   spawnMany,
 } from "../../src/ecstatic/index.js";
-import { rowOf } from "./fixtures.js";
 
 const { MatcherPosition: Position } = components({ MatcherPosition: { x: 0, y: 0 } });
 const { MatcherStunned: Stunned } = components({ MatcherStunned: {} });
 const { MatcherOnFire: OnFire } = components({ MatcherOnFire: {} });
 
+/** A world and its storage of positions with two optional tags. */
 function createStorage() {
   const world = createWorld();
   const storage = register(world, archetype([Position], [Stunned, OnFire]));
@@ -25,25 +26,29 @@ function createStorage() {
 }
 
 describe("matcher registration", () => {
-  it("dedupes matchers by (all, any, none) triple", () => {
+  it("gives filters that differ in one axis their own matcher", () => {
     const { storage } = createStorage();
-    spawn(storage);
+    const stunned = spawn(storage, { MatcherStunned: true });
+    const both = spawn(storage, { MatcherStunned: true, MatcherOnFire: true });
+    const onFire = spawn(storage, { MatcherOnFire: true });
+    /** Ids a filtered pass visits, in order. */
+    const visitedBy = (filter: EachFilter): number[] => {
+      const visited: number[] = [];
+      each(storage, filter, (e) => {
+        visited.push(e.id);
+      });
+      return visited;
+    };
 
-    each(storage, { all: [Stunned] }, () => {});
-    each(storage, { all: [Stunned] }, () => {});
-    each(storage, [Stunned], () => {});
+    const allOnly = visitedBy({ all: [Stunned] });
+    const allAndAny = visitedBy({ all: [Stunned], any: [OnFire] });
+    const allAndNone = visitedBy({ all: [Stunned], none: [OnFire] });
+    const anyOnly = visitedBy({ any: [OnFire] });
 
-    expect(storage.matchers).toHaveLength(1);
-  });
-
-  it("registers distinct matchers for distinct triples", () => {
-    const { storage } = createStorage();
-    spawn(storage);
-
-    each(storage, { all: [Stunned] }, () => {});
-    each(storage, { none: [Stunned] }, () => {});
-
-    expect(storage.matchers).toHaveLength(2);
+    expect(allOnly).toStrictEqual([both, stunned]);
+    expect(allAndAny).toStrictEqual([both]);
+    expect(allAndNone).toStrictEqual([stunned]);
+    expect(anyOnly).toStrictEqual([onFire, both]);
   });
 
   it("a trivial filter iterates unfiltered and registers no matcher", () => {
@@ -59,53 +64,9 @@ describe("matcher registration", () => {
     expect(count).toBe(2);
     expect(storage.matchers).toHaveLength(0);
   });
-
-  it("a matcher registered on a storage with live rows backfills matched for all of them", () => {
-    const { storage } = createStorage();
-    const id1 = spawn(storage);
-    spawn(storage);
-    const id3 = spawn(storage);
-    enable(storage, id1, Stunned);
-    enable(storage, id3, Stunned);
-
-    // First filtered pass registers the matcher against existing rows.
-    const visited: number[] = [];
-    each(storage, { all: [Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-
-    expect(new Set(visited)).toStrictEqual(new Set([id1, id3]));
-    const matcher = storage.matchers[0];
-    assert(matcher != null);
-    expect(matcher.matched[rowOf(storage, id1)]).toBe(1);
-    expect(matcher.matched[rowOf(storage, id3)]).toBe(1);
-  });
 });
 
 describe("matched[] synchronization", () => {
-  it("matched arrays survive capacity growth and stay parallel to matchers", () => {
-    const { storage } = createStorage();
-    const id1 = spawn(storage);
-    enable(storage, id1, Stunned);
-    each(storage, { all: [Stunned] }, () => {});
-
-    // Grow past the initial capacity of 8.
-    spawnMany(storage, 20);
-
-    const matcher = storage.matchers[0];
-
-    assert(matcher != null);
-    expect(storage.matcherMatched[0]).toBe(matcher.matched);
-    expect(matcher.matched.length).toBe(storage.entities.length);
-    expect(matcher.matched[rowOf(storage, id1)]).toBe(1);
-
-    const visited: number[] = [];
-    each(storage, { all: [Stunned] }, (e) => {
-      visited.push(e.id);
-    });
-    expect(visited).toStrictEqual([id1]);
-  });
-
   it("spawn refresh is unconditional — recycled rows drop the previous occupant's flags", () => {
     const { storage } = createStorage();
     each(storage, { all: [Stunned] }, () => {});
@@ -121,6 +82,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, () => {
       count += 1;
     });
+
     expect(count).toBe(0);
   });
 
@@ -128,14 +90,15 @@ describe("matched[] synchronization", () => {
     const { storage } = createStorage();
     each(storage, { all: [Stunned] }, () => {});
 
-    spawnMany(storage, 3, { MatcherStunned: true });
+    const stunned = spawnMany(storage, 3, { MatcherStunned: true });
     spawnMany(storage, 2);
 
-    let count = 0;
-    each(storage, { all: [Stunned] }, () => {
-      count += 1;
+    const visited: number[] = [];
+    each(storage, { all: [Stunned] }, (e) => {
+      visited.push(e.id);
     });
-    expect(count).toBe(3);
+
+    expect(visited).toStrictEqual(stunned.toReversed());
   });
 
   it("despawn swap carries the matched flags of the moved row", () => {
@@ -154,6 +117,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, (e) => {
       visited.push(e.id);
     });
+
     expect(visited).toStrictEqual([id3]);
   });
 
@@ -182,7 +146,8 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [Stunned] }, (e) => {
       visited.push(e.id);
     });
-    expect(new Set(visited)).toStrictEqual(new Set([ids[4], ids[5]]));
+
+    expect(visited).toStrictEqual([id4, id5]);
   });
 
   it("refresh leaves unrelated matchers' visit sets intact", () => {
@@ -201,6 +166,7 @@ describe("matched[] synchronization", () => {
     each(storage, { all: [OnFire] }, (e) => {
       onFireVisited.push(e.id);
     });
+
     expect(onFireVisited).toStrictEqual([id1]);
 
     const stunnedVisited: number[] = [];

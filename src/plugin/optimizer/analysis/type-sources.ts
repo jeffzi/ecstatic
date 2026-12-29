@@ -31,6 +31,7 @@ import {
   isElementAccessExpression,
   isExportAssignment,
   isExportDeclaration,
+  isExportSpecifier,
   isExpressionStatement,
   isExternalModuleReference,
   isForInStatement,
@@ -40,6 +41,7 @@ import {
   isGetAccessorDeclaration,
   isIdentifier,
   isImportDeclaration,
+  isImportSpecifier,
   isImportTypeNode,
   isLiteralTypeNode,
   isMethodDeclaration,
@@ -182,7 +184,7 @@ export function namesUnder(root: Node): Node[] {
 }
 
 /** Whether a node is the string of an `import(...)` call or type, or of an `import x = require(...)`. */
-function isModuleSpecifier(node: Node): boolean {
+export function isModuleSpecifier(node: Node): boolean {
   if (!isStringLiteral(node)) return false;
   const { parent } = node;
   if (isCallExpression(parent)) return parent.expression.kind === SyntaxKind.ImportKeyword;
@@ -567,6 +569,17 @@ export function moduleSpecifier(declaration: Node): Node | undefined {
   return isImportDeclaration(statement) || isExportDeclaration(statement)
     ? statement.moduleSpecifier
     : undefined;
+}
+
+/**
+ * The name an alias asks its module for.
+ *
+ * @param declaration - The alias's declaration.
+ * @returns The name before any `as`; `default` for a default import.
+ */
+export function importedName(declaration: Node): string {
+  if (!isImportSpecifier(declaration) && !isExportSpecifier(declaration)) return "default";
+  return (declaration.propertyName ?? declaration.name).text;
 }
 
 /**

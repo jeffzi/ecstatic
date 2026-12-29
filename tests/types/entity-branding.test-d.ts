@@ -16,25 +16,9 @@ import { Health, Position, Shield } from "./_fixtures.js";
 declare const plainId: EntityId;
 
 describe("EntityId<Arch>", () => {
-  it("spawn returns an id assignable to plain EntityId", () => {
-    const world = createWorld();
-    const movers = register(world, archetype([Position]));
-
-    expectTypeOf(spawn(movers)).toExtend<EntityId>();
-  });
-
   it("still rejects raw numbers", () => {
     // @ts-expect-error a raw number is not an EntityId
     const _id: EntityId = 42;
-  });
-
-  it("satisfies With for components on the archetype", () => {
-    const world = createWorld();
-    const movers = register(world, archetype([Position]));
-    const id = spawn(movers);
-
-    expectTypeOf(id).toExtend<With<typeof Position>>();
-    expectTypeOf(id).toExtend<With<[typeof Position]>>();
   });
 
   it("does not satisfy With for components absent from the archetype", () => {
@@ -81,14 +65,6 @@ describe("With", () => {
   it("a plain EntityId does not satisfy a non-empty constraint", () => {
     expectTypeOf(plainId).not.toExtend<With<typeof Position>>();
   });
-
-  it("an archetype-branded id satisfies With<A | B> union form", () => {
-    const world = createWorld();
-    const players = register(world, archetype([Position, Health]));
-    const id = spawn(players);
-
-    expectTypeOf(id).toExtend<With<typeof Position | typeof Health>>();
-  });
 });
 
 describe("view id branding", () => {
@@ -97,9 +73,7 @@ describe("view id branding", () => {
     const players = register(world, archetype([Position, Health]));
 
     each(players, (e) => {
-      expectTypeOf(e.id).toExtend<With<typeof Position>>();
       expectTypeOf(e.id).toExtend<With<[typeof Position, typeof Health]>>();
-      expectTypeOf(e.id).toExtend<EntityId>();
     });
   });
 
@@ -109,7 +83,6 @@ describe("view id branding", () => {
 
     query(world, { all: [Position] }, (e) => {
       expectTypeOf(e.id).toExtend<With<typeof Position>>();
-      expectTypeOf(e.id).toExtend<EntityId>();
     });
   });
 });

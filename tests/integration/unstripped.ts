@@ -77,9 +77,6 @@ export const NO_SHAPE_GUARDS = nothingToCheck(SHAPE_LABEL);
 /** The problem reported when no module holds a filter-element guard, so that the check cannot pass vacuously. */
 export const NO_FILTER_GUARDS = nothingToCheck(FILTER_LABEL);
 
-/** The problem reported when no module holds a component-shape guard, so that the check cannot pass vacuously. */
-export const NO_COMPONENT_GUARDS = nothingToCheck(COMPONENT_LABEL);
-
 /** A guard the emitter writes under the debug gate. */
 interface GuardKind {
   /** The export of {@link INTERNAL_ENTRY} the guard calls. */

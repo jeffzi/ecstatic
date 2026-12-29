@@ -13,13 +13,14 @@
  * - `despawnMany(world)` — despawn all entities from all storages.
  * - `despawnMany(world, ids)` — despawn across storages; silently skips duplicate ids.
  *
- * Module-level scratch arrays reused across calls (no allocation per call).
- * Reentrancy note: ids must be a plain array, not a Set, so duplicates can be detected.
+ * Module-level scratch containers are reused across calls (the world form with ids still allocates
+ * one bucket per touched storage). `ids` must be a plain array, not a Set, so duplicates can be
+ * detected.
  */
 
 import { DEBUG } from "../debug.js";
 import type { EntityId } from "../entity-id.js";
-import { entityIndex, initialEntityId, MAX_GEN, MAX_INDEX } from "../entity-id.js";
+import { entityIndex, MAX_GEN, MAX_INDEX } from "../entity-id.js";
 import { ERROR_WRONG_STORAGE } from "../errors.js";
 import type { Storage, WorldState } from "../world.js";
 import { reverseRemove } from "./reverse-map.js";
@@ -59,8 +60,8 @@ function relationSourceCleanup(storage: Storage, row: number, index: number): vo
 
 /**
  * Target cleanup: drop every reverse bucket keyed by a dying entity's index.
- * The watermark test rejects most entities (anything never targeted, and
- * every entity in relation-free worlds) before touching the relation list.
+ * The watermark test skips every entity above the highest index ever targeted
+ * (every entity in relation-free worlds) before touching the relation list.
  *
  * @param world - World whose reverse map is pruned; nothing is read when it has no relations.
  * @param index - Entity index of the dying entity; above `world.maxTargetIndex` it was never a
@@ -81,7 +82,7 @@ function relationTargetCleanup(world: WorldState, index: number): void {
  * index from the reverse map. Indices above the `world.maxTargetIndex`
  * watermark were never targeted and are skipped without a map lookup.
  *
- * @param world - World whose reverse map is pruned; returns immediately when it has no relations.
+ * @param world - World whose reverse map is pruned; nothing is read when it has no relations.
  * @param count - Number of dying entities, i.e. the range `[0, count)` passed to `getIndex`.
  * @param getIndex - Resolves the k-th dying entity's entity index; called once per entity per
  *   relation, so it must be cheap and side-effect free.
@@ -91,7 +92,6 @@ function bulkTargetCleanup(
   count: number,
   getIndex: (k: number) => number,
 ): void {
-  if (world.relations.length === 0) return;
   const maxTarget = world.maxTargetIndex;
   for (const rel of world.relations) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- rel registered in reverseMap at world init
@@ -107,39 +107,40 @@ function bulkTargetCleanup(
 /**
  * Compute the generation-table entry of a slot being freed.
  *
- * The entry is the slot's next id, which no caller holds yet, so no held id matches the free
- * slot. The one exception is the wrap: generation 1 was issued before, so that entry is stored
- * negated, and no entity id is negative. Spawn negates it back when it takes the slot.
+ * The entry is the slot's next id, negated: once the slot's generations have wrapped, a caller may
+ * hold that id from an earlier round, and no entity id is negative, so no held id matches the free
+ * slot. Spawn negates it back when it takes the slot.
  *
  * @param packedId - The packed id of the entity leaving the slot
  *   (`index + generation × MAX_INDEX`); positive.
  * @param index - The slot's entity index, used to rebuild the id when the generation wraps.
- * @returns The packed id of the slot's next generation, negated when that generation wrapped
- *   to 1; never equal to `packedId`.
+ * @returns The negated packed id of the slot's next generation, which is 1 again after the last
+ *   one; always negative.
  */
 function freeSlotEntry(packedId: number, index: number): number {
-  const nextGen = packedId + MAX_INDEX;
-  return nextGen >= MAX_GEN * MAX_INDEX ? -(initialEntityId(index) as number) : nextGen;
+  // Subtracting, unlike negating, cannot yield -0, which costs V8 a check in the despawn loops.
+  const entry = -MAX_INDEX - packedId;
+  return entry <= -MAX_GEN * MAX_INDEX ? -MAX_INDEX - index : entry;
 }
 
 /**
  * Phases 2–3 of the ids-form despawn: freed-slot fill compaction, tail clear,
  * then generation advance + freelist push for every marked index (each freed
- * slot's generation-table entry becomes its next id, negated at the wrap).
+ * slot's generation-table entry becomes its next id, negated).
  *
  * Requires phase 1 to have cleared `entityArch` for each marked index (the
  * "freed" mark) while `sparse` still holds each freed entity's dense row.
  *
  * Compaction is O(count): each freed slot at or below the final boundary gets
  * a survivor popped off the tail. Invariant: while fills remain, an unmoved
- * survivor sits above the boundary, so the pop scan stops at it and never
- * walks onto an already-filled slot — reaching the boundary means the
- * invariant is broken, and erroring beats an unbounded scan.
+ * survivor sits at or above the boundary, so the pop scan stops at it and
+ * never walks onto an already-filled slot — walking below the boundary means
+ * the invariant is broken, and erroring beats an unbounded scan.
  *
  * @param storage - Storage being compacted; `n` drops by `count` and its freed tail is cleared.
  * @param indices - Scratch array of marked entity indices; only `[0, count)` is read.
  * @param count - Number of marked indices; at most `storage.n`.
- * @throws If the compaction invariant is violated (a fill finds no survivor above the boundary)
+ * @throws If the compaction invariant is violated (a fill finds no survivor at or above the boundary)
  */
 function compactAndFreeMarked(storage: Storage, indices: number[], count: number): void {
   const world = storage.world;
@@ -191,7 +192,7 @@ function compactAndFreeMarked(storage: Storage, indices: number[], count: number
  * @param indices - Scratch array of freed entity indices; only `[0, count)` is read.
  * @param count - Number of freed indices.
  * @param boundary - Final row count after compaction; freed rows below it receive a survivor.
- * @throws If the survivor scan reaches the boundary, meaning the compaction invariant is broken
+ * @throws If the survivor scan walks below the boundary, meaning the compaction invariant is broken
  */
 // Compaction hot path: the survivor scan, column copies, and matched-flag
 // carry must stay in one loop body — extracting them would split the
@@ -232,7 +233,7 @@ function fillFreedSlots(
       }
       // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
       storage.mask[di] = storage.mask[last]!;
-      for (const matched of storage.matcherMatched) {
+      for (const { matched } of storage.matchers) {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
         matched[di] = matched[last]!;
       }
@@ -251,11 +252,9 @@ function fillFreedSlots(
  * @param compactedN - Row count after despawning (start of the cleared range).
  */
 function clearFreedTail(storage: Storage, oldN: number, compactedN: number): void {
-  if (storage.hasDespawnClear) {
-    for (const col of storage.despawnClear) {
-      for (let i = compactedN; i < oldN; i++) {
-        col[i] = undefined;
-      }
+  for (const col of storage.despawnClear) {
+    for (let i = compactedN; i < oldN; i++) {
+      col[i] = undefined;
     }
   }
 }
@@ -291,7 +290,7 @@ export function despawn(storageOrWorld: Storage | WorldState, id: EntityId): voi
   const storage = isStorage(storageOrWorld) ? storageOrWorld : storageOrWorld.entityArch[index];
 
   if (storage === undefined) {
-    // World form: stale or no storage at index — already no-op'd by generation check above.
+    // An enclosing despawnMany still reading its ids has marked this entity and will free it.
     return;
   }
 
@@ -302,15 +301,8 @@ export function despawn(storageOrWorld: Storage | WorldState, id: EntityId): voi
   despawnEntity(storage, index);
 }
 
-function isStorage(obj: unknown): obj is Storage {
-  return (
-    obj !== null &&
-    typeof obj === "object" &&
-    "n" in obj &&
-    "sparse" in obj &&
-    "entities" in obj &&
-    "world" in obj
-  );
+function isStorage(storageOrWorld: Storage | WorldState): storageOrWorld is Storage {
+  return "world" in storageOrWorld;
 }
 
 /**
@@ -333,7 +325,7 @@ export function despawnMany(storage: Storage): void;
  *   so duplicates are visible.
  * @throws If a live entity id appears more than once in `ids`
  * @throws If DEBUG and a live entity belongs to another storage
- * @throws If the compaction invariant is violated (a fill finds no survivor above the boundary)
+ * @throws If the compaction invariant is violated (a fill finds no survivor at or above the boundary)
  */
 export function despawnMany(storage: Storage, ids: EntityId[]): void;
 
@@ -352,7 +344,7 @@ export function despawnMany(world: WorldState): void;
  * @param ids - Entity ids to despawn; a stale id (already despawned or reused) is skipped as a
  *   no-op, never an error, and — unlike the storage form — a live id listed twice is silently
  *   skipped too.
- * @throws If the compaction invariant is violated (a fill finds no survivor above the boundary)
+ * @throws If the compaction invariant is violated (a fill finds no survivor at or above the boundary)
  */
 export function despawnMany(world: WorldState, ids: EntityId[]): void;
 
@@ -375,7 +367,7 @@ export function despawnMany(storageOrWorld: Storage | WorldState, ids?: EntityId
 /**
  * Despawn all entities from storage (no ids form).
  * Clears storage.n to 0, advances generations for all entities (each freed slot's
- * generation-table entry becomes its next id, negated at the wrap), and releases despawnClear
+ * generation-table entry becomes its next id, negated), and releases despawnClear
  * columns.
  *
  * @param storage - Storage to empty; its rows are pushed onto the world freelist in row order.
@@ -386,8 +378,8 @@ function despawnManyStorageNoIds(storage: Storage): void {
   const generation = world.generation;
   let freeHead = world.freeHead;
 
-  // Relation cleanup must precede the free loop below, which overwrites the
-  // sparse links the reverse map is keyed against.
+  // Source cleanup reads each dying row's target columns, so it runs while the
+  // rows are still populated.
   if (storage.relationN > 0) {
     for (let row = 0; row < oldN; row++) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- row < oldN ≤ entities.length
@@ -476,9 +468,9 @@ function despawnManyWorldNoIds(world: WorldState): void {
     despawnManyStorageNoIds(storage);
   }
   // Rebuild the reverse map from scratch: no live targets remain. The
-  // per-relation entries must be re-created — link/reverseInsert index them
-  // unguarded (registration pre-initializes them; a bare wipe would leave
-  // them missing and crash the next link). The target-index bound resets too.
+  // per-relation entries must be re-created — link/reverseInsert require them
+  // (registration pre-initializes them; a bare wipe would leave them missing
+  // and make the next link throw). The target-index bound resets too.
   const reverseMap = world.reverseMap;
   reverseMap.clear();
   for (const rel of world.relations) {
@@ -549,11 +541,9 @@ function despawnEntity(storage: Storage, index: number): void {
 
     // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
     storage.mask[row] = storage.mask[last]!;
-    if (storage.matchers.length !== 0) {
-      for (const matched of storage.matcherMatched) {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
-        matched[row] = matched[last]!;
-      }
+    for (const { matched } of storage.matchers) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- last is a valid dense index
+      matched[row] = matched[last]!;
     }
 
     // oxlint-disable-next-line typescript/no-non-null-assertion -- last < storage.n; row was swapped from last

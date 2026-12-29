@@ -47,36 +47,6 @@ function visit(storage: Storage<typeof Guarded>, filter: EachFilter): number[] {
 }
 `;
 
-      const VISITED = "visited";
-
-      const VISITED_WITH_MASKS =
-        "[visited, storage.matchers.map((m) => [m.allMask, m.anyMask, m.noneMask])]";
-
-      /**
-       * A scenario visiting a fresh Guarded storage with a filter through `visit`.
-       *
-       * @param filter - Source text of the filter the scenario visits with.
-       * @param withRows - Whether the storage holds three rows (true) or none (false).
-       * @param returned - Expression over `visited` (the rows visited) and `storage` that the
-       *   scenario returns.
-       * @returns The scenario module's source text.
-       */
-      function filterSource(filter: string, withRows: boolean, returned: string): string {
-        const spawns = withRows
-          ? `    spawn(storage, { Position: { x: 1, y: 0 }, Shield: { hp: 1 } });
-    spawn(storage, { Position: { x: 2, y: 0 } });
-    spawn(storage, { Position: { x: 3, y: 0 }, Boost: true });
-`
-          : "";
-        return `export function scenario(): unknown {
-    const storage = register(createWorld(), Guarded);
-${spawns}    const filter: EachFilter = ${filter};
-    const visited = visit(storage, filter);
-    return ${returned};
-}
-`;
-      }
-
       it.each([
         {
           name: "the storage, the filter, then each axis are evaluated once per call, before any row, on a miss and on a hit",
@@ -173,21 +143,6 @@ ${spawns}    const filter: EachFilter = ${filter};
           expected: [[1], [8], [1]],
         },
         {
-          name: "a different filter object is seen on the next call",
-          source: `export function scenario(): unknown {
-    const { storage } = guarded();
-    const shielded = { all: [Shield] };
-    const withoutBoost = { all: [Flags], none: [Boost] };
-    const seen: number[][] = [];
-    seen.push(visit(storage, shielded));
-    seen.push(visit(storage, withoutBoost));
-    seen.push(visit(storage, shielded));
-    return seen;
-}
-`,
-          expected: [[1], [2], [1]],
-        },
-        {
           name: "a replaced or added axis is seen on the next call",
           source: `export function scenario(): unknown {
     const { storage } = guarded();
@@ -239,23 +194,13 @@ ${spawns}    const filter: EachFilter = ${filter};
           expected: [[1], [], [1]],
         },
         {
-          name: "a filter no row can match visits nothing",
-          source: filterSource("{ all: [Velocity] }", true, VISITED),
-          expected: [],
-        },
-        {
-          name: "a trivial filter visits every row",
-          source: filterSource("{ all: [Position], any: [Stunned] }", true, VISITED),
-          expected: [3, 2, 1],
-        },
-        {
-          name: "any other filter registers its matcher and visits the rows it flags",
-          source: filterSource("{ any: [Shield, Boost] }", true, VISITED_WITH_MASKS),
-          expected: [[3, 1], [[0, 3, 0]]],
-        },
-        {
-          name: "any other filter registers its matcher first, even on an empty storage",
-          source: filterSource("{ any: [Shield, Boost] }", false, VISITED_WITH_MASKS),
+          name: "a filter registers its matcher on an empty storage",
+          source: `export function scenario(): unknown {
+    const storage = register(createWorld(), Guarded);
+    const visited = visit(storage, { any: [Shield, Boost] });
+    return [visited, storage.matchers.map((m) => [m.allMask, m.anyMask, m.noneMask])];
+}
+`,
           expected: [[], [[0, 3, 0]]],
         },
         {

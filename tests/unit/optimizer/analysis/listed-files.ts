@@ -74,21 +74,43 @@ export function openListedProject(): Promise<OpenProject> {
   return openProject(runtimeProject({ ...APP_FILES, [MAIN]: "export {};\n" }));
 }
 
-/** The files each `each` site of a case's main file lists, relative to the project, in the site's order. */
-export async function listedFiles(
+/** The files each `each` site of a main file lists, relative to the project, in the site's order. */
+type SiteFiles = readonly (readonly string[])[];
+
+/**
+ * Serves a case's files in one snapshot of the project.
+ *
+ * @param project - The project whose main file is replaced.
+ * @param testCase - The main file and the files served beside it.
+ * @param roots - The package roots every analysis shares.
+ * @returns Analyzes that snapshot's main file on each call and gives the files its sites list.
+ */
+export async function siteLister(
   { root, session }: OpenProject,
   { source, texts = {} }: Pick<ListedCase, "source" | "texts">,
   roots = new PackageRoots(),
-): Promise<readonly (readonly string[])[]> {
+): Promise<() => Promise<SiteFiles>> {
   const served = Object.entries({ ...texts, [MAIN]: source });
   const view = await session.update(
     Object.fromEntries(served.map(([rel, text]) => [projectPath(root, rel), text])),
   );
   const file = await view.sourceFile(projectPath(root, MAIN));
-  const { sites } = await analyze(view.checker, file, roots);
-  return sites
-    .filter(({ op }) => op === "each")
-    .map(({ declarationFiles }) => declarationFiles.map((path) => relativePath(root, path)));
+  return async () => {
+    const { sites } = await analyze(view.checker, file, roots);
+    return sites
+      .filter(({ op }) => op === "each")
+      .map(({ declarationFiles }) => declarationFiles.map((path) => relativePath(root, path)));
+  };
+}
+
+/** The files each `each` site of a case's main file lists, from one analysis of it. */
+export async function listedFiles(
+  project: OpenProject,
+  testCase: Pick<ListedCase, "source" | "texts">,
+  roots?: PackageRoots,
+): Promise<SiteFiles> {
+  const list = await siteLister(project, testCase, roots);
+  return await list();
 }
 
 /** The files under `app/` the first `each` site of a case's main file lists, in the site's order. */

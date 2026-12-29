@@ -11,8 +11,11 @@
  *
  * Worlds store the full packed ID of each entity in a generation table.
  * Staleness check: `generations[index] === id` (no gen extraction needed).
- * Gen advance on despawn: `generations[index] += MAX_INDEX`.
+ * Gen advance on despawn: `generations[index]` becomes the slot's next id negated, so that no id
+ * matches a free slot; spawn negates it back. The next id is `id + MAX_INDEX`, or
+ * `MAX_INDEX + index` again after the last generation.
  * Fresh slot init: `generations[index] = MAX_INDEX + index` (gen=1, skips 0 sentinel).
+ * Slot 0 before its first spawn: {@link NEVER_SPAWNED}.
  */
 
 import type { ArchetypeDescriptor } from "./archetype.js";
@@ -84,11 +87,18 @@ export const MAX_GEN = 2 ** (30 - INDEX_BITS);
  */
 const INDEX_MASK = MAX_INDEX - 1;
 
-/** Error message used by assertEntityIndex when an index reaches MAX_INDEX. */
+/** Error message thrown when a spawn would need an entity index of `MAX_INDEX` or more. */
 export const OVERFLOW_MSG = `entity index overflow (max ${MAX_INDEX - 1} per world)`;
 
 /** Sentinel for `freeHead`/freelist links meaning "no free slot". */
 export const NO_FREE_SLOT = -1;
+
+/**
+ * Generation-table entry of slot 0 before its first spawn. A zero-filled entry would equal the
+ * id 0, whose index is 0, and report it alive. Every other slot may stay zero: an id with a
+ * nonzero index is never 0.
+ */
+export const NEVER_SPAWNED = -1;
 
 /**
  * Assert that an entity index is within valid bounds.
@@ -111,8 +121,8 @@ export function assertEntityIndex(index: number): void {
  * A mask rather than `id % MAX_INDEX`: ids are read from float-typed tables, and a float modulo
  * costs more the more bits are set in the id's generation, while the mask is constant time.
  *
- * @param id - Packed entity id; typed as a raw number so generation-table entries can be passed
- *   without a brand.
+ * @param id - Packed entity id; typed as a raw number so an occupied slot's generation-table entry
+ *   can be passed without a brand. A free slot's entry is negative: negate it first.
  * @returns The slot index in `[0, MAX_INDEX)`, independent of the id's generation.
  */
 export function entityIndex(id: number): number {
@@ -122,9 +132,10 @@ export function entityIndex(id: number): number {
 /**
  * Pack a fresh entity ID for a new index slot (gen=1, skipping gen=0 sentinel).
  *
- * Used when a fresh (never-used) index slot is initialized and when a slot's
- * generation counter wraps at `MAX_GEN`. Otherwise reused slots read the
- * pre-computed ID directly from their generation table entry.
+ * Used when a fresh (never-used) index slot is initialized. A reused slot reads its
+ * pre-computed ID, stored negated, from its generation table entry; when the slot's
+ * generation counter wraps at `MAX_GEN`, despawn stores this same value there, negated,
+ * without calling this function.
  *
  * @param index - Slot index in `[0, MAX_INDEX)`; not range-checked here, `assertEntityIndex` runs
  *   before a fresh slot is claimed.
@@ -133,17 +144,4 @@ export function entityIndex(id: number): number {
 export function initialEntityId(index: number): EntityId {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- branded type boundary
   return (MAX_INDEX + index) as EntityId;
-}
-
-/**
- * Extract the generation counter from a packed ID (cold path: debug/display only).
- * Hot paths use full-ID comparison (`generations[index] === id`) instead.
- *
- * @param id - Packed entity id; typed as a raw number so generation-table entries can be passed
- *   without a brand.
- * @returns The generation in `[0, MAX_GEN)`; issued ids start at 1, so 0 identifies the
- *   "no entity" sentinel.
- */
-export function entityGen(id: number): number {
-  return Math.floor(id / MAX_INDEX);
 }

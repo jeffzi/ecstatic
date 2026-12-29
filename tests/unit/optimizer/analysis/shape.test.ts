@@ -17,8 +17,8 @@ import {
   closeProject,
   openProject,
   projectPath,
-  RUNTIME_TSCONFIG,
   runtimeProject,
+  runtimeTsconfig,
   SHARED_ARCHETYPE_FILES,
   SPAWN_TIMEOUT_MS,
 } from "../project.js";
@@ -58,7 +58,8 @@ export const madeEnemies = makeEnemies();
 
 /** Opens every case file: the runtime API and the shared archetypes and components. */
 const CASE_PRELUDE = `import { archetype, component, createWorld, each, getStorage, register, type Storage, type World } from "../../src/ecstatic/index.js";
-import type { ArchetypeDescriptor, ComponentDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ArchetypeDescriptor } from "../../src/ecstatic/archetype.js";
+import type { ComponentDescriptor } from "../../src/ecstatic/component.js";
 import { Enemy, Hull, Linked, Ship } from "../archetypes.js";
 import { Position } from "../position.js";
 import { Velocity } from "../components.js";
@@ -82,6 +83,16 @@ interface UnresolvedCase extends ShapeCase {
 /** A case source that declares `s` with `storageType` and calls `each` over it. */
 function eachOver(storageType: string): string {
   return `declare const s: ${storageType};\neach(s, () => {});\n`;
+}
+
+/** A case source that calls `each` over a storage whose one component has fields typed `fields`. */
+function eachOverFields(fields: string): string {
+  return `import type { Component } from "../../src/ecstatic/index.js";
+declare const Loose: Component<"Loose", ${fields}>;
+const Loosened = archetype([Loose]);
+declare const s: Storage<typeof Loosened>;
+each(s, () => {});
+`;
 }
 
 /** A field named `name` of the number kind. */
@@ -327,6 +338,86 @@ each(s, () => {});
 `,
   },
   {
+    name: "a union of branded numbers as a number field",
+    want: [
+      {
+        required: [{ name: "Timer", fields: [numberField("left")], relation: false }],
+        optional: [],
+      },
+    ],
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+type Seconds = number & { readonly __unit: "seconds" };
+type Ticks = number & { readonly __unit: "ticks" };
+declare const Timer: Component<"Timer", { left: Seconds | Ticks }>;
+const Timers = archetype([Timer]);
+declare const s: Storage<typeof Timers>;
+each(s, () => {});
+`,
+  },
+  {
+    name: "unions of literals of one kind",
+    want: [
+      {
+        required: [
+          { name: "Loose", fields: [numberField("step"), plainField("state")], relation: false },
+        ],
+        optional: [],
+      },
+    ],
+    source: eachOverFields('{ step: 1 | 2; state: "on" | "off" }'),
+  },
+  {
+    name: "constrained type parameters, branded strings, and unions with undefined behind an alias",
+    want: [
+      {
+        required: [
+          {
+            name: "Loose",
+            fields: [numberField("size"), plainField("key"), plainField("held")],
+            relation: false,
+          },
+        ],
+        optional: [],
+      },
+    ],
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+type Maybe = number | undefined;
+export function move<T extends number>(
+	Loose: Component<"Loose", { size: T; key: string & { readonly brand: "key" }; held: Maybe }>,
+): void {
+	each(register(createWorld(), archetype([Loose])), () => {});
+}
+`,
+  },
+  {
+    name: "ref fields as plain whatever their type argument",
+    want: [
+      {
+        required: [
+          {
+            name: "Handle",
+            fields: ["either", "loose", "opaque", "none", "open"].map(plainField),
+            relation: false,
+          },
+        ],
+        optional: [],
+      },
+    ],
+    source: `import { ref } from "../../src/ecstatic/index.js";
+export function run<T>(): void {
+	const Handle = component("Handle", {
+		either: ref<number | string>(),
+		loose: ref<any>(),
+		opaque: ref(),
+		none: ref<never>(),
+		open: ref<T>(),
+	});
+	const Handles = archetype([Handle]);
+	each(register(createWorld(), Handles), () => {});
+}
+`,
+  },
+  {
     name: "an array literal, one shape per element in order",
     want: [ENEMY, SHIP],
     source: `const world = createWorld();
@@ -469,6 +560,39 @@ each(s, () => {});
   },
 ];
 
+/** Storages of a component whose fields type leaves the shape unresolved. */
+const UNPINNED_FIELD_CASES: readonly ShapeCase[] = [
+  { name: "fields typed by an index signature", source: eachOverFields("Record<string, number>") },
+  {
+    name: "a declared field beside an index signature",
+    source: eachOverFields("{ hp: number; [key: string]: number }"),
+  },
+  { name: "fields typed any", source: eachOverFields("any") },
+  {
+    name: "a field typed as a number or a string",
+    source: eachOverFields("{ value: number | string }"),
+  },
+  {
+    name: "a field typed as a number or a boolean",
+    source: eachOverFields("{ value: number | boolean }"),
+  },
+  { name: "a field typed any", source: eachOverFields("{ value: any }") },
+  { name: "a field typed unknown", source: eachOverFields("{ value: unknown }") },
+  { name: "a field typed never", source: eachOverFields("{ value: never }") },
+  {
+    name: "an optional field, which a storage can lack",
+    source: eachOverFields("{ hp: number; armor?: number }"),
+  },
+  {
+    name: "a field typed as an open type parameter",
+    source: `import type { Component } from "../../src/ecstatic/index.js";
+export function move<T>(Loose: Component<"Loose", { value: T }>): void {
+	each(register(createWorld(), archetype([Loose])), () => {});
+}
+`,
+  },
+];
+
 const DYNAMIC_STORAGES_CASES: readonly ShapeCase[] = [
   {
     name: "a storages argument that is not an array literal",
@@ -491,7 +615,7 @@ each([...list], () => {});
 ];
 
 const UNRESOLVED_CASES: readonly UnresolvedCase[] = [
-  ...[...UNRESOLVED_STORAGE_CASES, ...UNPINNED_TUPLE_CASES].map(
+  ...[...UNRESOLVED_STORAGE_CASES, ...UNPINNED_TUPLE_CASES, ...UNPINNED_FIELD_CASES].map(
     ({ name, source }): UnresolvedCase => ({ name, source, reason: "SHAPE_UNRESOLVED" }),
   ),
   ...DYNAMIC_STORAGES_CASES.map(({ name, source }): UnresolvedCase => ({
@@ -602,16 +726,26 @@ describe("resolveShapes", () => {
   );
 });
 
-/** A case file whose `each` call walks a component mixing ref fields with plain-valued ones. */
-const REF_FIELDS_SOURCE = `import { archetype, component, each, ref, type Storage } from "../src/ecstatic/index.js";
+/** A case file whose `each` call walks a component mixing scalar, branded and ref fields. */
+const REF_FIELDS_SOURCE = `import {
+  archetype,
+  component,
+  each,
+  type EntityId,
+  ref,
+  type Storage,
+} from "../src/ecstatic/index.js";
 
 const Mixed = component("Mixed", {
   count: 0,
   on: true,
   label: "",
+  target: 0 as EntityId,
   id: ref<number>(),
   flag: ref<boolean>(),
   name: ref<string>(),
+  link: ref<EntityId>(),
+  either: ref<number | string>(),
 });
 const Mixes = archetype([Mixed]);
 declare const s: Storage<typeof Mixes>;
@@ -622,15 +756,18 @@ each(s, () => {});
  * A declaration file declaring the component of {@link REF_FIELDS_SOURCE} as declaration emit
  * writes it: each ref field's marker is gone, leaving its value type joined with `undefined`.
  */
-const REF_FIELDS_DECLARATION = `import type { Component } from "../src/ecstatic/index.js";
+const REF_FIELDS_DECLARATION = `import type { Component, EntityId } from "../src/ecstatic/index.js";
 
 export declare const Mixed: Component<"Mixed", {
   count: number;
   on: boolean;
   label: string;
+  target: EntityId;
   id: number | undefined;
   flag: boolean | undefined;
   name: string | undefined;
+  link: EntityId | undefined;
+  either: number | string | undefined;
 }>;
 `;
 
@@ -648,6 +785,7 @@ const ANNOTATED_REF_FIELDS_SOURCE = `import {
   archetype,
   component,
   each,
+  type EntityId,
   ref,
   type RefMarker,
   type Storage,
@@ -657,10 +795,23 @@ const defaults: {
   count: number;
   on: boolean;
   label: string;
+  target: EntityId;
   id: RefMarker<number>;
   flag: RefMarker<boolean>;
   name: RefMarker<string>;
-} = { count: 0, on: true, label: "", id: ref(), flag: ref(), name: ref() };
+  link: RefMarker<EntityId>;
+  either: RefMarker<number | string>;
+} = {
+  count: 0,
+  on: true,
+  label: "",
+  target: 0 as EntityId,
+  id: ref(),
+  flag: ref(),
+  name: ref(),
+  link: ref(),
+  either: ref(),
+};
 const Mixed = component("Mixed", defaults);
 const Mixes = archetype([Mixed]);
 declare const s: Storage<typeof Mixes>;
@@ -675,28 +826,18 @@ const REF_FIELDS_SHAPE: ArchShape = {
         numberField("count"),
         booleanField("on"),
         plainField("label"),
+        numberField("target"),
         plainField("id"),
         plainField("flag"),
         plainField("name"),
+        plainField("link"),
+        plainField("either"),
       ],
       relation: false,
     },
   ],
   optional: [],
 };
-
-/** The runtime tsconfig with `strictNullChecks` set, and the options that require it following it. */
-function runtimeTsconfig(strictNullChecks: boolean): string {
-  const config: { compilerOptions: Record<string, unknown> } = JSON.parse(RUNTIME_TSCONFIG);
-  return JSON.stringify({
-    ...config,
-    compilerOptions: {
-      ...config.compilerOptions,
-      strictNullChecks,
-      exactOptionalPropertyTypes: strictNullChecks,
-    },
-  });
-}
 
 describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
   "resolveShapes with strictNullChecks $strictNullChecks",
@@ -712,7 +853,11 @@ describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
         view: refView,
       } = await openProject(
         runtimeProject({
-          "tsconfig.json": runtimeTsconfig(strictNullChecks),
+          // exactOptionalPropertyTypes requires strictNullChecks.
+          "tsconfig.json": runtimeTsconfig({
+            strictNullChecks,
+            exactOptionalPropertyTypes: strictNullChecks,
+          }),
           "app/refs.ts": REF_FIELDS_SOURCE,
           "app/declared.d.ts": REF_FIELDS_DECLARATION,
           "app/declared-refs.ts": DECLARED_REF_FIELDS_SOURCE,
@@ -727,7 +872,7 @@ describe.each([{ strictNullChecks: true }, { strictNullChecks: false }])(
       { origin: "a ref marker", file: "app/refs.ts" },
       { origin: "a declaration file's undefined-joined type", file: "app/declared-refs.ts" },
       { origin: "an annotated defaults object", file: "app/annotated-refs.ts" },
-    ])("resolves ref fields declared through $origin as plain columns", async ({ file }) => {
+    ])("resolves scalar, branded and ref fields declared through $origin", async ({ file }) => {
       const storages = await eachStorages(refView, projectPath(refRoot, file));
 
       const resolved = await resolveShapes(refView.checker, storages, ROOTS);

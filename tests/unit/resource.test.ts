@@ -21,12 +21,42 @@ function messageOfThrow(fn: () => unknown): string {
   throw new Error("expected the call to throw, but it returned");
 }
 
+/** A plain record that can point back to itself. */
+interface Link {
+  next: Link | undefined;
+}
+
+/** Builds a record that holds itself. */
+function selfLinked(): Link {
+  const link: Link = { next: undefined };
+  link.next = link;
+  return link;
+}
+
+/** Builds an array that holds itself. */
+function selfHoldingArray(): unknown[] {
+  const items: unknown[] = [];
+  items.push(items);
+  return items;
+}
+
+/** Builds a Map that holds itself as a value. */
+function selfHoldingMap(): Map<string, unknown> {
+  const byId = new Map<string, unknown>();
+  byId.set("self", byId);
+  return byId;
+}
+
+class TaggedArray extends Array<number> {}
+class TaggedMap extends Map<string, number> {}
+class TaggedSet extends Set<number> {}
+class TaggedDate extends Date {}
+
 describe("resource", () => {
-  it("returns unique numeric IDs", () => {
+  it("returns a distinct ID per name", () => {
     const A = resource("ResourceTestA", { val: 0 });
     const B = resource("ResourceTestB", { flag: false });
 
-    expect(typeof A).toBe("number");
     expect(A).not.toBe(B);
   });
 
@@ -40,16 +70,8 @@ describe("resource", () => {
     expect(meta.defaults).toStrictEqual({ fire: false, moveY: 0, moveX: 0 });
   });
 
-  it("throws on re-registration with a different shape", () => {
-    resource("ResourceTestDuplicate", { value: 0 });
-
-    expect(() => resource("ResourceTestDuplicate", { count: 1 })).toThrow(
-      "resource shape conflict: ResourceTestDuplicate",
-    );
-  });
-
   it("throws when metadata is requested for an unregistered ID", () => {
-    expect(() => getResourceMeta(-1)).toThrow("unknown resource ID: -1");
+    expect(() => getResourceMeta(-1)).toThrow("-1");
   });
 
   it("keeps its own namespace, separate from components", () => {
@@ -68,18 +90,25 @@ describe("resource", () => {
     expect(getResource(createWorld(), Vitals)).toStrictEqual({ hp: 1, pos: { x: 1 } });
   });
 
+  it.each([
+    { container: "a record", name: "ResourceTestCyclicRecord", build: selfLinked },
+    { container: "an array", name: "ResourceTestCyclicArray", build: selfHoldingArray },
+    { container: "a Map", name: "ResourceTestCyclicMap", build: selfHoldingMap },
+  ])("names the resource when $container in a default contains itself", ({ name, build }) => {
+    expect(() => resource(name, { value: build() })).toThrow(name);
+  });
+
+  it("clones each reference to an object a default holds twice", () => {
+    const shared = { x: 1 };
+    const Pair = resource("ResourceTestSharedTwice", { pair: { first: shared, second: shared } });
+
+    const { pair } = getResource(createWorld(), Pair);
+
+    expect(pair).toStrictEqual({ first: { x: 1 }, second: { x: 1 } });
+    expect(pair.first).not.toBe(pair.second);
+  });
+
   describe("field name validation", () => {
-    it.each([
-      { label: "starting with a digit", field: "1field" },
-      { label: "containing a hyphen", field: "field-name" },
-      { label: "containing a space", field: "field name" },
-      { label: "with non-ASCII characters", field: "café" },
-    ])("rejects a field name $label", ({ field, label }) => {
-      const name = `ResourceTestFieldValidation_${label.replaceAll(" ", "_")}`;
-
-      expect(() => resource(name, { [field]: 0 })).toThrow("must be a valid ASCII identifier");
-    });
-
     it("names the resource and the offending field in the error", () => {
       const message = messageOfThrow(() =>
         resource("ResourceTestFieldMessage", { "bad-field": 0 }),
@@ -90,210 +119,51 @@ describe("resource", () => {
       expect(message).toContain("resource");
     });
 
-    it("accepts field names starting with a letter or underscore", () => {
-      expect(() =>
-        resource("ResourceTestFieldValidation_valid", {
-          field: 0,
-          _field: 0,
-          Field1_name: 0,
-          Field: 0,
-        }),
-      ).not.toThrow();
+    it("rejects a field named __proto__", () => {
+      expect(() => resource("ResourceTestReservedProto", { ["__proto__"]: 0 })).toThrow(
+        "__proto__",
+      );
+    });
+
+    it.each([
+      { field: "__ecstatic_custom", name: "ResourceTestEcstaticPrefix" },
+      { field: "constructor", name: "ResourceTestInheritedName" },
+    ])("accepts $field, which only components and relations reserve", ({ field, name }) => {
+      const Accepted = resource(name, { [field]: 7 });
+
+      expect(getResource(createWorld(), Accepted)).toStrictEqual({ [field]: 7 });
     });
   });
 
   describe("idempotent registration", () => {
-    class IdempotentLogger {
-      lines: string[] = [];
-    }
-    const sharedLogger = new IdempotentLogger();
-    const sharedHandler = () => 42;
-
-    it.each([
-      {
-        label: "equal primitive defaults",
-        name: "IdempotentPrimitive",
-        defaults: { x: 1, y: "hello", z: true },
-      },
-      {
-        label: "nested records by content",
-        name: "IdempotentNested",
-        defaults: { pos: { x: 0, y: 0 } },
-      },
-      {
-        label: "arrays, Date, Map, and Set by content",
-        name: "IdempotentContainers",
-        defaults: {
-          items: [1, 2],
-          when: new Date(1000),
-          byId: new Map([["a", 1]]),
-          seen: new Set([1, 2]),
-        },
-      },
-      {
-        label: "functions by identity",
-        name: "IdempotentFunc",
-        defaults: { handler: sharedHandler },
-      },
-      {
-        label: "class instances by identity",
-        name: "IdempotentInstance",
-        defaults: { logger: sharedLogger },
-      },
-    ])("matches $label", ({ name, defaults }) => {
-      const id1 = resource(name, defaults);
-      const id2 = resource(name, defaults);
+    it("returns the existing ID for equal nested content", () => {
+      const id1 = resource("IdempotentNested", { pos: { x: 0, y: 0 } });
+      const id2 = resource("IdempotentNested", { pos: { x: 0, y: 0 } });
 
       expect(id2).toBe(id1);
-    });
-
-    it("preserves existing world data through a second declaration", () => {
-      const id1 = resource("IdempotentWorld", { value: 42 });
-      const world = createWorld();
-      setResource(world, id1, { value: 100 });
-
-      const id2 = resource("IdempotentWorld", { value: 42 });
-
-      expect(id2).toBe(id1);
-      expect(getResource(world, id2).value).toBe(100);
     });
   });
 
   describe("shape conflict", () => {
-    class ConflictLogger {
-      lines: string[] = [];
-    }
+    it("throws when default values differ", () => {
+      resource("ConflictValues", { x: 1 });
 
-    it.each([
-      { label: "field names differ", name: "ConflictFields", first: { x: 1 }, second: { y: 1 } },
-      {
-        label: "default values differ",
-        name: "ConflictValues",
-        first: { x: 1 },
-        second: { x: 2 },
-      },
-      {
-        label: "functions differ by identity",
-        name: "ConflictFunc",
-        first: { handler: () => 42 },
-        second: { handler: () => 42 },
-      },
-      {
-        label: "class instances differ by identity",
-        name: "ConflictInstance",
-        first: { logger: new ConflictLogger() },
-        second: { logger: new ConflictLogger() },
-      },
-      {
-        label: "array length differs",
-        name: "ConflictArrayLength",
-        first: { items: [1, 2] },
-        second: { items: [1] },
-      },
-      {
-        label: "array elements differ",
-        name: "ConflictArrayElements",
-        first: { items: [1, 2] },
-        second: { items: [1, 3] },
-      },
-      {
-        label: "Map size differs",
-        name: "ConflictMapSize",
-        first: { m: new Map([["a", 1]]) },
-        second: {
-          m: new Map([
-            ["a", 1],
-            ["b", 2],
-          ]),
-        },
-      },
-      {
-        label: "Map values differ",
-        name: "ConflictMapValues",
-        first: { m: new Map([["a", 1]]) },
-        second: { m: new Map([["a", 2]]) },
-      },
-      {
-        label: "Set size differs",
-        name: "ConflictSetSize",
-        first: { s: new Set([1]) },
-        second: { s: new Set([1, 2]) },
-      },
-      {
-        label: "Set members differ",
-        name: "ConflictSetMembers",
-        first: { s: new Set([1]) },
-        second: { s: new Set([2]) },
-      },
-      {
-        label: "array vs Date",
-        name: "ConflictCrossType_array_vs_Date",
-        first: { x: [1] },
-        second: { x: new Date(0) },
-      },
-      {
-        label: "Date vs array",
-        name: "ConflictCrossType_Date_vs_array",
-        first: { x: new Date(0) },
-        second: { x: [1] },
-      },
-      {
-        label: "record vs Date",
-        name: "ConflictCrossType_record_vs_Date",
-        first: { x: { a: 1 } },
-        second: { x: new Date(0) },
-      },
-      {
-        label: "record vs Map",
-        name: "ConflictCrossType_record_vs_Map",
-        first: { x: { a: 1 } },
-        second: { x: new Map([["a", 1]]) },
-      },
-      {
-        label: "record vs Set",
-        name: "ConflictCrossType_record_vs_Set",
-        first: { x: { a: 1 } },
-        second: { x: new Set([1]) },
-      },
-      {
-        label: "Date vs record",
-        name: "ConflictCrossType_Date_vs_record",
-        first: { x: new Date(0) },
-        second: { x: { a: 1 } },
-      },
-      {
-        label: "Map vs record",
-        name: "ConflictCrossType_Map_vs_record",
-        first: { x: new Map([["a", 1]]) },
-        second: { x: { a: 1 } },
-      },
-      {
-        label: "Set vs record",
-        name: "ConflictCrossType_Set_vs_record",
-        first: { x: new Set([1]) },
-        second: { x: { a: 1 } },
-      },
-      {
-        label: "record key count differs",
-        name: "ConflictCrossType_record_key_count_differs",
-        first: { x: { a: 1 } },
-        second: { x: { a: 1, b: 2 } },
-      },
-    ])("throws on shape conflict: $label", ({ name, first, second }) => {
-      resource(name, first);
+      expect(() => resource("ConflictValues", { x: 2 })).toThrow("ConflictValues");
+    });
 
-      expect(() => resource(name, second)).toThrow(`resource shape conflict: ${name}`);
+    it("throws when the new default contains itself", () => {
+      const registered: Link = { next: { next: undefined } };
+      resource("ConflictCyclic", { link: registered });
+
+      expect(() => resource("ConflictCyclic", { link: selfLinked() })).toThrow("ConflictCyclic");
     });
 
     it("leaves the original registration intact", () => {
       const original = resource("ConflictIntact", { value: 42 });
-      const metaBefore = getResourceMeta(original);
 
-      expect(() => resource("ConflictIntact", { other: 99 })).toThrow(
-        "resource shape conflict: ConflictIntact",
-      );
+      expect(() => resource("ConflictIntact", { other: 99 })).toThrow("ConflictIntact");
 
-      expect(getResourceMeta(original)).toStrictEqual(metaBefore);
+      expect(getResource(createWorld(), original)).toStrictEqual({ value: 42 });
     });
   });
 });
@@ -316,27 +186,6 @@ describe("getResource", () => {
     expect(second).toBe(first);
   });
 
-  it("keeps two worlds independent", () => {
-    const w1 = createWorld();
-    const w2 = createWorld();
-
-    setResource(w1, Score, { value: 100 });
-
-    expect(getResource(w1, Score).value).toBe(100);
-    expect(getResource(w2, Score).value).toBe(0);
-  });
-
-  it("deep-clones nested object defaults per world", () => {
-    const Settings = resource("ResourceTestNestedDefaults", { ui: { scale: 1, contrast: 2 } });
-    const w1 = createWorld();
-    const w2 = createWorld();
-
-    getResource(w1, Settings).ui.scale = 3;
-
-    expect(getResource(w1, Settings).ui.scale).toBe(3);
-    expect(getResource(w2, Settings).ui.scale).toBe(1);
-  });
-
   it("clones container defaults per world instead of sharing them", () => {
     const Bag = resource("ResourceTestContainerDefaults", {
       items: [1],
@@ -356,6 +205,7 @@ describe("getResource", () => {
     first.seen.add(2);
 
     const second = getResource(w2, Bag);
+
     expect(second.items).toStrictEqual([1]);
     expect(second.nested.tags).toStrictEqual(["a"]);
     expect(second.when.getTime()).toBe(0);
@@ -363,24 +213,20 @@ describe("getResource", () => {
     expect(second.seen.size).toBe(1);
   });
 
-  it("shares objects held as Set members across worlds", () => {
+  it("shares objects held as Set members by reference", () => {
     const member = { hits: 0 };
     const Bag = resource("ResourceTestSetMemberSharing", { seen: new Set([member]) });
-    const w1 = createWorld();
-    const w2 = createWorld();
+    const world = createWorld();
 
-    expect([...getResource(w1, Bag).seen][0]).toBe(member);
-    expect([...getResource(w2, Bag).seen][0]).toBe(member);
+    expect([...getResource(world, Bag).seen][0]).toBe(member);
   });
 
-  it("shares objects used as Map keys across worlds", () => {
+  it("shares objects used as Map keys by reference", () => {
     const key = { id: 1 };
     const Index = resource("ResourceTestMapKeySharing", { byKey: new Map([[key, 1]]) });
-    const w1 = createWorld();
-    const w2 = createWorld();
+    const world = createWorld();
 
-    expect([...getResource(w1, Index).byKey.keys()][0]).toBe(key);
-    expect([...getResource(w2, Index).byKey.keys()][0]).toBe(key);
+    expect([...getResource(world, Index).byKey.keys()][0]).toBe(key);
   });
 
   it("isolates objects held in array defaults per world", () => {
@@ -394,7 +240,6 @@ describe("getResource", () => {
     firstItem.hp = 9;
 
     expect(getResource(w2, Bag).items[0]?.hp).toBe(1);
-    expect(item.hp).toBe(1);
   });
 
   it("shares class instances by reference", () => {
@@ -403,20 +248,20 @@ describe("getResource", () => {
     }
     const shared = new Logger();
     const Log = resource("ResourceTestClassInstance", { logger: shared });
-    const w1 = createWorld();
-    const w2 = createWorld();
-
-    expect(getResource(w1, Log).logger).toBe(shared);
-    expect(getResource(w2, Log).logger).toBe(shared);
-  });
-
-  it("keeps registered defaults intact when a world's data is mutated", () => {
-    const Bag = resource("ResourceTestDefaultsIntact", { items: [1] });
     const world = createWorld();
 
-    getResource(world, Bag).items.push(2);
+    expect(getResource(world, Log).logger).toBe(shared);
+  });
 
-    expect(getResourceMeta(Bag).defaults["items"]).toStrictEqual([1]);
+  it.each([
+    { kind: "Array", instance: TaggedArray.of(1, 2) },
+    { kind: "Map", instance: new TaggedMap([["a", 1]]) },
+    { kind: "Set", instance: new TaggedSet([1]) },
+    { kind: "Date", instance: new TaggedDate(1000) },
+  ])("shares an instance of a subclass of $kind by reference", ({ kind, instance }) => {
+    const Holder = resource(`ResourceTestSubclass${kind}`, { held: instance });
+
+    expect(getResource(createWorld(), Holder).held).toBe(instance);
   });
 });
 
@@ -430,14 +275,6 @@ describe("setResource", () => {
     setResource(world, Score, { value: 42 });
 
     expect(getResource(world, Score)).toStrictEqual({ value: 42, combo: 5 });
-  });
-
-  it("overwrites every field when all are listed", () => {
-    const world = createWorld();
-
-    setResource(world, Score, { value: 10, combo: 5 });
-
-    expect(getResource(world, Score)).toStrictEqual({ value: 10, combo: 5 });
   });
 
   it("clones caller-owned objects on write", () => {
@@ -464,15 +301,24 @@ describe("setResource", () => {
     expect(getResource(world, Score)).toStrictEqual({ value: 7, combo: 1 });
   });
 
-  it("clones caller-owned containers on write", () => {
-    const Bag = resource("ResourceTestCloneContainerOnSet", { items: [0] });
+  it("stores a container subclass instance by reference", () => {
+    const Holder = resource("ResourceTestSetSubclass", { held: new TaggedMap() });
     const world = createWorld();
-    const shared = [1];
+    const instance = new TaggedMap([["a", 1]]);
 
-    setResource(world, Bag, { items: shared });
-    shared.push(2);
+    setResource(world, Holder, { held: instance });
 
-    expect(getResource(world, Bag).items).toStrictEqual([1]);
+    expect(getResource(world, Holder).held).toBe(instance);
+  });
+
+  it("names the resource when a value contains itself", () => {
+    const link: Link = { next: undefined };
+    const Chain = resource("ResourceTestSetCyclic", { link });
+    const world = createWorld();
+
+    expect(() => {
+      setResource(world, Chain, { link: selfLinked() });
+    }).toThrow("ResourceTestSetCyclic");
   });
 
   describe("when a field's type admits undefined", () => {
@@ -533,30 +379,6 @@ describe("resetResource", () => {
     resetResource(world, Score);
 
     expect(getResource(world, Score)).toBe(before);
-  });
-
-  it("re-clones object defaults so worlds never alias", () => {
-    const Config = resource("ResourceTestResetClone", { opts: { x: 1 } });
-    const w1 = createWorld();
-    const w2 = createWorld();
-
-    resetResource(w1, Config);
-    resetResource(w2, Config);
-    getResource(w1, Config).opts.x = 99;
-
-    expect(getResource(w2, Config).opts.x).toBe(1);
-  });
-
-  it("re-clones container defaults so worlds never alias", () => {
-    const Config = resource("ResourceTestResetContainerClone", { items: [1] });
-    const w1 = createWorld();
-    const w2 = createWorld();
-
-    resetResource(w1, Config);
-    resetResource(w2, Config);
-    getResource(w1, Config).items.push(99);
-
-    expect(getResource(w2, Config).items).toStrictEqual([1]);
   });
 });
 

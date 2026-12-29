@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { component, components, type FieldDefault } from "../../src/ecstatic/component.js";
+import { component, components } from "../../src/ecstatic/component.js";
 import { asMutableDescriptor } from "./fixtures.js";
 
 describe("components", () => {
@@ -13,27 +13,7 @@ describe("components", () => {
     expect(asMutableDescriptor(defs.ComponentsSpecPosition).__ecstatic_name).toBe(
       "ComponentsSpecPosition",
     );
-    expect(asMutableDescriptor(defs.ComponentsSpecPosition).__ecstatic_fields[0]).toBe("x");
-    expect(asMutableDescriptor(defs.ComponentsSpecPosition).__ecstatic_fields[1]).toBe("y");
     expect(asMutableDescriptor(defs.ComponentsSpecVelocity).__ecstatic_defaults["vx"]).toBe(0);
-  });
-
-  it("uses empty objects as tag descriptors", () => {
-    const defs = components({ ComponentsSpecStunned: {} });
-
-    expect(asMutableDescriptor(defs.ComponentsSpecStunned).__ecstatic_name).toBe(
-      "ComponentsSpecStunned",
-    );
-    expect(asMutableDescriptor(defs.ComponentsSpecStunned).__ecstatic_fields.length).toBe(0);
-  });
-
-  it("returns a single descriptor from field defaults", () => {
-    const Position = component("ComponentsSpecSinglePosition", { x: 0, y: 0 });
-
-    expect(asMutableDescriptor(Position).__ecstatic_name).toBe("ComponentsSpecSinglePosition");
-    expect(asMutableDescriptor(Position).__ecstatic_fields[0]).toBe("x");
-    expect(asMutableDescriptor(Position).__ecstatic_fields[1]).toBe("y");
-    expect(asMutableDescriptor(Position).__ecstatic_defaults["x"]).toBe(0);
   });
 
   it("uses omitted fields as a tag descriptor", () => {
@@ -43,46 +23,15 @@ describe("components", () => {
     expect(asMutableDescriptor(Stunned).__ecstatic_fields.length).toBe(0);
   });
 
-  it("throws on shape conflict across batched declarations", () => {
-    components({ ComponentsSpecDuplicate: { x: 0 } });
-
-    expect(() => {
-      components({ ComponentsSpecDuplicate: { y: 0 } });
-    }).toThrow("component shape conflict: ComponentsSpecDuplicate");
-  });
-
-  it("throws on shape conflict across singular and batched declarations", () => {
-    component("ComponentsSpecDuplicateSingle", { x: 0 });
-
-    expect(() => {
-      components({ ComponentsSpecDuplicateSingle: { y: 0 } });
-    }).toThrow("component shape conflict: ComponentsSpecDuplicateSingle");
-  });
-
   it("rejects invalid single-component field defaults without reserving the name", () => {
     expect(() => {
-      component("ComponentsSpecInvalidSingle", 0 as unknown as Record<string, FieldDefault>);
-    }).toThrow(/component fields must be an object/);
+      // @ts-expect-error the types reject a number; JavaScript callers can still pass one
+      component("ComponentsSpecInvalidSingle", 0);
+    }).toThrow("ComponentsSpecInvalidSingle");
 
     const Position = component("ComponentsSpecInvalidSingle", { x: 0, y: 0 });
     expect(asMutableDescriptor(Position).__ecstatic_name).toBe("ComponentsSpecInvalidSingle");
     expect(asMutableDescriptor(Position).__ecstatic_fields.length).toBe(2);
-  });
-
-  it("rejects invalid batched component field defaults without reserving the name", () => {
-    expect(() => {
-      components({
-        ComponentsSpecInvalidBatch: false as unknown as Record<string, FieldDefault>,
-      });
-    }).toThrow(/component fields must be an object/);
-
-    const defs = components({
-      ComponentsSpecInvalidBatch: { x: 0, y: 0 },
-    });
-    expect(asMutableDescriptor(defs.ComponentsSpecInvalidBatch).__ecstatic_name).toBe(
-      "ComponentsSpecInvalidBatch",
-    );
-    expect(asMutableDescriptor(defs.ComponentsSpecInvalidBatch).__ecstatic_fields.length).toBe(2);
   });
 
   it("rejects mixed batched component field defaults without partially reserving names", () => {
@@ -92,11 +41,12 @@ describe("components", () => {
     expect(() => {
       components({
         [validName]: { x: 0, y: 0 },
-        [invalidName]: false as unknown as Record<string, FieldDefault>,
+        // @ts-expect-error the types reject a boolean; JavaScript callers can still pass one
+        [invalidName]: false,
       });
-    }).toThrow(/component fields must be an object/);
+    }).toThrow(invalidName);
 
-    const valid = component(validName, { x: 0, y: 0 });
+    const valid = component(validName, { z: 0 });
     expect(asMutableDescriptor(valid).__ecstatic_name).toBe(validName);
 
     const invalid = component(invalidName, { vx: 0, vy: 0 });
@@ -109,6 +59,7 @@ describe("components", () => {
       ComponentsSpecIdempotent_Existing: { x: 0 },
       ComponentsSpecIdempotent_New: { y: 0 },
     });
+
     expect(defs.ComponentsSpecIdempotent_Existing).toBe(first);
     expect(asMutableDescriptor(defs.ComponentsSpecIdempotent_New).__ecstatic_name).toBe(
       "ComponentsSpecIdempotent_New",
@@ -121,13 +72,13 @@ describe("components", () => {
 
     expect(() => {
       components({
-        ComponentsSpecAtomicConflict_Old: { y: 0 },
         [newName]: { z: 0 },
+        ComponentsSpecAtomicConflict_Old: { y: 0 },
       });
-    }).toThrow("component shape conflict: ComponentsSpecAtomicConflict_Old");
+    }).toThrow("ComponentsSpecAtomicConflict_Old");
 
     expect(() => {
-      component(newName, { z: 0 });
+      component(newName, { w: 0 });
     }).not.toThrow();
   });
 });

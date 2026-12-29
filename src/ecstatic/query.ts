@@ -25,12 +25,13 @@ import type { Storage, World, WorldState } from "./world.js";
 /**
  * Synthetic view type for query callbacks: required slots from the `all`
  * axis (tags as literal `true`), optional truthiness-narrowed slots from the
- * `any` axis; `none` components never appear.
+ * `any` axis; `none` components never appear. Slots are read-only, the fields
+ * of a data component inside them are not.
  */
 export type QueryView<All extends ComponentDescriptor, Any extends ComponentDescriptor = never> = {
   /** Branded with the all-axis components: present on every visited entity. */
   readonly id: EntityId<readonly All[]>;
-} & { [P in All as ComponentName<P>]: ViewSlotValue<P> } & {
+} & { readonly [P in All as ComponentName<P>]: ViewSlotValue<P> } & {
   readonly [P in Any as ComponentName<P>]: ViewSlotValue<P> | undefined;
 };
 
@@ -131,6 +132,7 @@ export function resolveQueryTarget(world: World, target: QueryTarget): ResolvedQ
  *   `id` rather than the view for anything outliving the callback.
  * @throws If the `all` axis (or comps array) is empty
  * @throws If `fn` is not a function (reachable only past the overload types)
+ * @throws Whatever `fn` throws, after the pooled view has been released
  */
 export function query<const Comps extends readonly [ComponentDescriptor, ...ComponentDescriptor[]]>(
   world: World,

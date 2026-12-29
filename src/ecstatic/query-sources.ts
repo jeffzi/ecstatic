@@ -9,15 +9,13 @@
  * issued, the ID's own despawn included, and then taken by a new entity. An
  * unregistered relation (no reverse-map entry) also visits nothing.
  *
- * On a warm world the unfiltered paths allocate no data structures of their
- * own: `hasSources`/`countSources` only probe the bucket, and unfiltered
- * `querySources` binds the same pooled per-storage views as `query`,
- * released in a `finally` so a throwing callback unwinds cleanly. The
- * filtered `querySources` overloads pay `normalizeFilter`'s one axes tuple
- * per storage resolution. The bucket walks do go through the engine's Map
- * iteration protocol, whose transient iterator objects optimized JS engines
- * elide — the allocation gate measures the heap-delta contract, not this
- * module.
+ * `hasSources` and `countSources` only probe the bucket and allocate nothing.
+ * `querySources` and `getSources` walk it, and the engine allocates one `Map`
+ * entry pair per source, budgeted in `benchmarks/alloc/budgets.ts`.
+ * `querySources` binds the same pooled per-storage views as `query`, released
+ * in a `finally` so a throwing callback unwinds cleanly; its filtered
+ * overloads also pay `normalizeFilter`'s one axes tuple per storage
+ * resolution. `getSources` without `out` returns a fresh array.
  */
 
 import type { ComponentDescriptor } from "./component.js";
@@ -75,9 +73,11 @@ function resolveBucket(
  * across all source archetypes, binding each source through the pooled
  * per-storage view (the same view shape as `query`). Iteration order is the
  * bucket's insertion order; despawning the current source inside the
- * callback is safe. A source linked to the same target mid-pass IS visited
+ * callback is safe. A source newly linked to the target mid-pass IS visited
  * in the same pass (JS Map iteration sees entries inserted during the walk
- * — unlike `each`, whose backward row scan skips mid-pass spawns).
+ * — unlike `each`, whose backward row scan skips mid-pass spawns). Re-linking
+ * a source to the target it already has keeps its place in the order, so it
+ * is not visited again.
  *
  * With a filter (`{all?, any?, none?}` or the component-array `{all}`
  * shorthand), resolution is per storage: a storage that can never match is
@@ -93,7 +93,11 @@ function resolveBucket(
  *   sources.
  * @param fn - Called once per source with the pooled per-storage view, rebound to each row; the
  *   view object is reused across calls, so it is valid only for the duration of the callback.
- * @throws If the callback argument is not a function (reachable only from untyped callers).
+ * @throws If the callback argument is not a function (reachable only from untyped callers), even
+ *   when the target is stale or has no sources.
+ * @throws Whatever `fn` throws, after the pooled view has been released.
+ * @throws If the reverse map lists a source that has no row, or a view is not set up (invariant
+ *   guards, unreachable).
  */
 /* oxlint-disable max-params -- public API: querySources overloads */
 export function querySources<R extends Relation>(
@@ -151,32 +155,36 @@ export function querySources(
   maybeFn?: unknown,
 ): void {
   /* oxlint-enable max-params */
+  const fn = maybeFn === undefined ? filterOrFn : maybeFn;
+  if (typeof fn !== "function") {
+    throw new Error("invalid querySources callback");
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the overloads type fn as a view callback; runtime views are EachView objects
+  const callback = fn as (view: EachView) => void;
+
   const bucket = resolveBucket(world, rel, target);
   if (bucket === undefined) {
     return;
   }
 
   if (maybeFn === undefined) {
-    if (typeof filterOrFn !== "function") {
-      throw new Error("invalid querySources callback");
-    }
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the overloads type fn as a view callback; runtime views are EachView objects
-    querySourcesUnfiltered(bucket, filterOrFn as (view: EachView) => void);
+    querySourcesUnfiltered(bucket, callback);
     return;
   }
 
-  if (typeof maybeFn !== "function") {
-    throw new Error("invalid querySources callback");
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the filtered overloads type these two arguments
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the filtered overloads type this argument
   const filter = filterOrFn as readonly ComponentDescriptor[] | EachFilter;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the overloads type fn as a view callback; runtime views are EachView objects
-  const callback = maybeFn as (view: EachView) => void;
   const relMap = world.reverseMap.get(rel);
   /* istanbul ignore next */
   if (relMap === undefined) throw new Error("invariant: relation not in reverse map");
+  // While a single storage has ever sourced the relation, its matcher and view resolve once and the
+  // loop reads them from locals. Otherwise sources interleave across archetypes.
   const sole = soleStorage(relMap);
-  querySourcesFiltered(bucket, sole, filter, callback);
+  if (sole !== false && sole !== undefined) {
+    querySourcesFilteredSole(bucket, sole, filter, callback);
+  } else {
+    querySourcesFilteredMulti(bucket.entries(), undefined, filter, callback);
+  }
 }
 
 function querySourcesUnfiltered(bucket: SourceBucket, callback: (view: EachView) => void): void {
@@ -205,44 +213,6 @@ function querySourcesUnfiltered(bucket: SourceBucket, callback: (view: EachView)
   }
 }
 
-/**
- * A matcher with no active masks matches every row, so the per-row flag test can be skipped.
- *
- * @param matcher - Matcher resolved for the current storage (never `false`; callers check that
- *   first).
- * @returns `true` when all three masks are 0 — the shape `resolveFilter` returns as
- *   `TRIVIAL_MATCHER` when required components alone satisfy every constraint.
- */
-function isTrivialMatcher(matcher: Matcher): boolean {
-  return matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0;
-}
-
-/**
- * Dispatch the filtered walk: when the single-storage flag holds a storage, the matcher and view
- * resolve once and the loop reads them from locals — the fast path. Otherwise sources interleave
- * across archetypes and per-storage state is cached behind a storage-identity compare.
- *
- * @param bucket - Live source bucket for the target, walked in insertion order.
- * @param sole - The relation's single-storage flag as read before the walk: a `Storage` while
- *   one storage has ever sourced the relation, `false` once sources span several, `undefined`
- *   before the first insert.
- * @param filter - Component-array `{all}` shorthand or `{all?, any?, none?}` descriptor,
- *   resolved per storage.
- * @param callback - Invoked with the pooled view bound to each matching source row.
- */
-function querySourcesFiltered(
-  bucket: SourceBucket,
-  sole: Storage | false | undefined,
-  filter: readonly ComponentDescriptor[] | EachFilter,
-  callback: (view: EachView) => void,
-): void {
-  if (sole !== false && sole !== undefined) {
-    querySourcesFilteredSole(bucket, sole, filter, callback);
-  } else {
-    querySourcesFilteredMulti(bucket.entries(), undefined, filter, callback);
-  }
-}
-
 function querySourcesFilteredSole(
   bucket: SourceBucket,
   sole: Storage,
@@ -253,11 +223,11 @@ function querySourcesFilteredSole(
   if (matcher === false) {
     return;
   }
-  const skipMatchCheck = isTrivialMatcher(matcher);
+  const skipMatchCheck = matcher.filterMask === 0;
   const entries = bucket.entries();
   // The single-storage flag was read before the walk, so a source from
-  // another archetype can still join the bucket mid-callback (registering an
-  // archetype degrades the flag, but this walk already captured it). Rows
+  // another archetype can still join the bucket mid-callback (inserting it
+  // degrades the flag, but this walk already captured it). Rows
   // belong to `sole` only while their storage compares equal; the first
   // foreign entry hands the rest of the walk to the multi-storage loop, which
   // re-resolves the matcher and view per storage.
@@ -292,17 +262,11 @@ function querySourcesFilteredSole(
   }
 }
 
-/**
- * Per-storage state for the multi-storage filtered walk. Three explicit
- * outcomes needed per storage: skip the storage entirely, skip the per-row
- * check, or test the matcher's matched flags.
- */
+/** The storage a multi-storage filtered walk is in, refreshed when the entry's storage changes. */
 interface MultiStorageState {
-  skipStorage: boolean;
-  skipMatchCheck: boolean;
   /**
-   * The current storage's matcher — its `matched` array is read through it
-   * per row because growth inside the callback replaces the array.
+   * The storage's matcher, or `undefined` when no row of the storage can match. Its `matched` array
+   * is read through it per row because growth inside the callback replaces the array.
    */
   matcher: Matcher | undefined;
   /** The storage whose pooled view is currently checked out, if any. */
@@ -310,26 +274,12 @@ interface MultiStorageState {
   bound: BoundView | undefined;
 }
 
-interface ReadyState {
-  matcher: Matcher;
-  bound: BoundView;
-}
-
-function assertStorageReady(
-  state: MultiStorageState,
-): asserts state is MultiStorageState & ReadyState {
-  /* istanbul ignore next */
-  if (state.matcher === undefined || state.bound === undefined) {
-    throw new Error("invariant: enterStorage must set matcher and bound before row access");
-  }
-}
-
 /**
  * Re-resolve the matcher and swap the checked-out view for a new storage.
  *
- * @param state - Walk state mutated in place: `skipStorage` is set when the storage can never
- *   match (and nothing else changes), otherwise `skipMatchCheck`, `matcher`, `acquired`, and
- *   `bound` are refreshed and the previously acquired view is released.
+ * @param state - Walk state mutated in place: `matcher` is cleared when the storage can never match
+ *   (and nothing else changes), otherwise `matcher`, `acquired`, and `bound` are refreshed and the
+ *   previously acquired view is released.
  * @param storage - The storage the next bucket entries belong to.
  * @param filter - Component-array shorthand or `{all?, any?, none?}` descriptor resolved against
  *   `storage`.
@@ -341,15 +291,11 @@ function enterStorage(
 ): void {
   const matcher = resolveFilter(storage, filter);
   if (matcher === false) {
-    state.skipStorage = true;
+    state.matcher = undefined;
     return;
   }
-  state.skipStorage = false;
-  state.skipMatchCheck = isTrivialMatcher(matcher);
   state.matcher = matcher;
-  if (state.acquired !== undefined) {
-    releaseView(state.acquired);
-  }
+  releaseIfAcquired(state.acquired);
   state.acquired = storage;
   state.bound = acquireView(storage);
 }
@@ -383,8 +329,6 @@ function querySourcesFilteredMulti(
   let pendingEntry = pending;
   let lastStorage: Storage | undefined;
   const state: MultiStorageState = {
-    skipStorage: false,
-    skipMatchCheck: false,
     matcher: undefined,
     acquired: undefined,
     bound: undefined,
@@ -399,16 +343,18 @@ function querySourcesFilteredMulti(
         lastStorage = storage;
         enterStorage(state, storage, filter);
       }
-      if (state.skipStorage) {
+      const { matcher, bound } = state;
+      if (matcher === undefined) {
         continue;
       }
       const di = storage.sparse[sourceIndex];
       /* istanbul ignore next */
       if (di === undefined) throw new Error("invariant: source missing from sparse array");
-      assertStorageReady(state);
-      if (state.skipMatchCheck || state.matcher.matched[di] !== 0) {
-        state.bound.bind(di);
-        callback(state.bound.view);
+      /* istanbul ignore next */
+      if (bound === undefined) throw new Error("invariant: bound view unset after acquire");
+      if (matcher.filterMask === 0 || matcher.matched[di] !== 0) {
+        bound.bind(di);
+        callback(bound.view);
       }
     }
   } finally {
@@ -424,10 +370,11 @@ function querySourcesFilteredMulti(
  * @param rel - Relation the sources link through.
  * @param target - Packed entity id of the link target.
  * @param out - Optional buffer to reuse: ids are written from index 0 and its length is set to
- *   the source count, truncating any longer tail; a stale target or unregistered relation
- *   empties it. Omit to allocate a fresh array.
+ *   the source count, truncating any longer tail; a stale target, an unregistered relation, or a
+ *   target with no sources empties it. Omit to allocate a fresh array.
  * @returns The ids in bucket insertion order — `out` itself when given, else a new array — so
  *   `result.length` is the source count on every call.
+ * @throws If the reverse map lists a source that has no row (invariant guards, unreachable).
  */
 export function getSources(
   world: World,
@@ -466,7 +413,7 @@ export function getSources(
  * @param rel - Relation the sources link through.
  * @param target - Packed entity id of the link target.
  * @returns `true` when the target's bucket holds a source; `false` for a stale target, an
- *   unregistered relation, or a bucket whose sources were all unlinked.
+ *   unregistered relation, or a target with no sources.
  */
 export function hasSources(world: World, rel: Relation, target: EntityId): boolean {
   const bucket = resolveBucket(world, rel, target);
@@ -480,7 +427,8 @@ export function hasSources(world: World, rel: Relation, target: EntityId): boole
  * @param world - World whose reverse map is read.
  * @param rel - Relation the sources link through.
  * @param target - Packed entity id of the link target.
- * @returns The bucket size, or `0` for a stale target or an unregistered relation.
+ * @returns The bucket size, or `0` for a stale target, an unregistered relation, or a target with
+ *   no sources.
  */
 export function countSources(world: World, rel: Relation, target: EntityId): number {
   const bucket = resolveBucket(world, rel, target);

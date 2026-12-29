@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
 
-import { skipChecked } from "../skip-checked.js";
+import { skipChecked } from "./skip-checked.js";
 
 let untaggedRan = false;
 

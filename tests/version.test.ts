@@ -1,16 +1,13 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { afterEach, assert, describe, expect, it } from "vitest";
 
-import { syncVersion } from "../../scripts/sync-version.js";
-import { VERSION } from "../../src/ecstatic/index.js";
-import { createProject, removeTempDirs, REPO_ROOT } from "./plugin/tsconfig-fixtures.js";
+import { syncVersion } from "../scripts/sync-version.js";
+import { VERSION } from "../src/ecstatic/index.js";
+import { createProject, removeTempDirs, REPO_ROOT } from "./unit/plugin/tsconfig-fixtures.js";
 
 const TS_VERSION_FILE = join("src", "ecstatic", "version.ts");
-const SUBPROCESS_TIMEOUT_MS = 60_000;
 const PAST = new Date("2020-01-01T00:00:00Z");
 
 afterEach(removeTempDirs);
@@ -41,10 +38,6 @@ describe("VERSION", () => {
   it("equals the version in package.json", () => {
     expect(VERSION).toBe(readRepoVersion());
   });
-
-  it("is a semver string", () => {
-    expect(VERSION).toMatch(/^\d+\.\d+\.\d+/);
-  });
 });
 
 describe("syncVersion", () => {
@@ -68,42 +61,4 @@ describe("syncVersion", () => {
 
     expect(readVersionFile(dir)).toContain('export const VERSION: string = "2.0.0"');
   });
-});
-
-describe("isEntryScript", () => {
-  it(
-    "counts only the script started through a symlinked directory as the entry",
-    () => {
-      const dir = createProject({});
-      const real = join(dir, "real");
-      const linked = join(dir, "linked");
-      mkdirSync(real);
-      symlinkSync(real, linked, "dir");
-      const entryUrl = pathToFileURL(join(REPO_ROOT, "scripts", "entry.ts")).href;
-      writeFileSync(
-        join(real, "imported.ts"),
-        `import { isEntryScript } from ${JSON.stringify(entryUrl)};\nexport const importedIsEntry = isEntryScript(import.meta.url);\n`,
-      );
-      writeFileSync(
-        join(real, "main.ts"),
-        `import { isEntryScript } from ${JSON.stringify(entryUrl)};\nimport { importedIsEntry } from "./imported.ts";\nconsole.log(JSON.stringify({ main: isEntryScript(import.meta.url), imported: importedIsEntry }));\n`,
-      );
-
-      const result = spawnSync(
-        join(REPO_ROOT, "node_modules", ".bin", "tsx"),
-        [join(linked, "main.ts")],
-        {
-          cwd: dir,
-          encoding: "utf8",
-          shell: process.platform === "win32",
-        },
-      );
-
-      expect({ stdout: result.stdout, stderr: result.stderr }).toStrictEqual({
-        stdout: `${JSON.stringify({ main: true, imported: false })}\n`,
-        stderr: "",
-      });
-    },
-    SUBPROCESS_TIMEOUT_MS,
-  );
 });

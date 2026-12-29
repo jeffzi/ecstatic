@@ -23,11 +23,11 @@ import {
 
 import { type Checker, type CheckerSymbol, refersToArguments, resolveSymbol } from "../compiler.js";
 import {
+  callbackParameters,
   declarationKind,
   type FunctionMember,
   type InlineCallback,
   isFunctionMember,
-  isThisParameter,
   isTypeOnly,
   runsWithClass,
   skipErased,
@@ -149,9 +149,7 @@ interface Candidate {
 export async function functionLocalUses(checker: Checker, fn: InlineCallback): Promise<Node[]> {
   if (isArrowFunction(fn)) return [];
   const collector = new CandidateCollector(fn.name?.text);
-  for (const param of fn.parameters) {
-    if (!isThisParameter(param)) collector.walk(param, true);
-  }
+  for (const param of callbackParameters(fn)) collector.walk(param, true);
   collector.walk(fn.body, true);
   // Only a candidate reading the name awaits its symbol, so the query starts only when one does: a
   // query nothing awaits would reject unhandled when the compiler process exits.

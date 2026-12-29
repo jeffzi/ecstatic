@@ -9,6 +9,5 @@
     "declarationMap": true,
     "sourceMap": true
   },
-  "include": ["src/ecstatic"],
-  "exclude": ["tests", "**/*.test.ts"]
+  "include": ["src/ecstatic"]
 }

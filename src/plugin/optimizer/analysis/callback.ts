@@ -10,7 +10,9 @@ import {
 } from "typescript/ast";
 import {
   isBindingElement,
+  isBlock,
   isCallExpression,
+  isFunctionDeclaration,
   isFunctionLikeDeclaration,
   isIdentifier,
   isObjectBindingPattern,
@@ -34,9 +36,9 @@ import type { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
 import {
   boundNames,
+  callbackParameters,
   type InlineCallback,
   isInlineCallback,
-  isThisParameter,
   isTypeOnly,
 } from "../syntax.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
@@ -111,8 +113,6 @@ export async function prepareCallback(
   for (const file of [...hazards.declarationFiles, ...rowCalls.declarationFiles]) {
     addDeclarationFile(site, file);
   }
-  const { pattern } = binding;
-  const paramNames = new Set(pattern === undefined ? [] : boundNames(pattern));
   const varDecls = ownVarDeclarations(fn);
   return () => ({
     functionLocal: functionLocal.map((node) => table.register(node)),
@@ -122,9 +122,9 @@ export async function prepareCallback(
       .toSorted((a, b) => a.pos.offset - b.pos.offset),
     returns: ownReturns(fn).map(({ node, nested }) => ({ node: table.register(node), nested })),
     varDecls: varDecls.map((decl) => table.register(decl)),
-    paramRedeclarations: varDecls
-      .filter((decl) => boundNames(decl.name).some((name) => paramNames.has(name)))
-      .map((decl) => table.register(decl)),
+    paramRedeclarations: paramRedeclarations(fn, binding, varDecls).map((node) =>
+      table.register(node),
+    ),
     hazards: hazards.points.map((node) => table.register(node)),
     spawnTargets: hazards.spawns.map(({ target, key }) => ({ node: table.register(target), key })),
     rowCalls: rowCalls.register(table),
@@ -136,6 +136,37 @@ export async function prepareCallback(
     ndebugBound,
     taggedTemplate: holdsTaggedTemplate(fn),
   });
+}
+
+/**
+ * The declarations of a callback's body that take over a name its first parameter binds.
+ *
+ * A `var` starts with the parameter's value. A function declared by the body itself replaces the
+ * parameter before the body runs, so no reference to an identifier view reads the view. A function
+ * named like a pattern's binding is left out: the loop declares both, the function in the inner
+ * block, and references resolve as they do at runtime.
+ *
+ * @param fn - The callback.
+ * @param binding - What its parameters bind.
+ * @param varDecls - The `var` declarations that belong to `fn`.
+ * @returns The redeclarations, in source order.
+ */
+function paramRedeclarations(
+  fn: InlineCallback,
+  binding: Binding,
+  varDecls: readonly VariableDeclaration[],
+): Node[] {
+  const { names, viewName } = binding;
+  const functions =
+    viewName !== undefined && isBlock(fn.body)
+      ? fn.body.statements.filter(
+          (node) => isFunctionDeclaration(node) && node.name?.text === viewName.text,
+        )
+      : [];
+  return [
+    ...varDecls.filter((decl) => boundNames(decl.name).some((name) => names.has(name))),
+    ...functions,
+  ].toSorted((a, b) => a.pos - b.pos);
 }
 
 /** Whether a node is a tagged template or holds one at any depth, nested functions included. */
@@ -165,6 +196,8 @@ interface Binding {
   /** Declared parameters, a `this` parameter left out. */
   readonly params: number;
   readonly firstParam: ParamForm;
+  /** Every name the first parameter binds: the view's, or those of its pattern. */
+  readonly names: ReadonlySet<string>;
   /** The first parameter, when it is an object pattern. */
   readonly param: ParameterDeclaration | undefined;
   /** The name of the first parameter, when it is a plain identifier: the view. */
@@ -177,14 +210,14 @@ interface Binding {
 
 /**
  * What a callback's parameters bind: the view's name and symbol for an identifier, the pattern
- * for an object pattern, and nothing for any other form.
+ * for an object pattern, and for any other form only the names it declares.
  *
  * @param fn - The callback.
  * @param checker - Checker of the program holding `fn`.
  * @returns The binding, its view's symbol still resolving.
  */
 function bindingOf(fn: InlineCallback, checker: Checker): Binding {
-  const params = fn.parameters.filter((param) => !isThisParameter(param));
+  const params = callbackParameters(fn);
   const [first] = params;
   const firstParam = first === undefined ? "none" : paramForm(first);
   const name = first?.name;
@@ -197,6 +230,7 @@ function bindingOf(fn: InlineCallback, checker: Checker): Binding {
   return {
     params: params.length,
     firstParam,
+    names: new Set(name === undefined ? [] : boundNames(name)),
     param: pattern === undefined ? undefined : first,
     viewName,
     pattern,

@@ -6,7 +6,6 @@ on:
 
 concurrency:
   group: publish-${{ github.ref }}
-  cancel-in-progress: false
 
 permissions: {}
 
@@ -46,9 +45,7 @@ jobs:
       - name: Check published surface
         run: task check-package
       - name: Pack
-        run: |
-          task build
-          npm pack
+        run: npm pack # check-package has just built dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
@@ -77,6 +74,5 @@ jobs:
         with:
           name: package
       # Publishes over OIDC and attaches provenance attestations by default.
-      # --access public matters only for scoped packages; unscoped ignores it.
       - name: Publish to npm
-        run: npm publish ./*.tgz --access public
+        run: npm publish ./*.tgz

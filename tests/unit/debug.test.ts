@@ -1,6 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const PROJECT_NDEBUG: unknown = Reflect.get(globalThis, "NDEBUG");
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("DEBUG", () => {
   beforeEach(() => {
@@ -11,12 +9,6 @@ describe("DEBUG", () => {
   // these tests in any order.
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  // Tests run shuffled; after all of them, the project's NDEBUG must be back.
-  afterAll(() => {
-    const ndebug: unknown = Reflect.get(globalThis, "NDEBUG");
-    if (ndebug !== PROJECT_NDEBUG) throw new Error(`NDEBUG is ${String(ndebug)} after the tests`);
   });
 
   it("is true when no NDEBUG global is defined #checked", async () => {

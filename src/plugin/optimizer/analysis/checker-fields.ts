@@ -35,6 +35,21 @@ export function isSymbolKeyed(symbol: CheckerSymbol): boolean {
   return symbol.name.startsWith(SYMBOL_KEY_PREFIX);
 }
 
+/** What the name of every field that the runtime gives a descriptor starts with. */
+const DESCRIPTOR_FIELD_PREFIX = "__ecstatic_";
+
+/**
+ * Whether `symbol`'s name has the prefix of the fields the runtime gives a component, relation, or
+ * field descriptor. `component()` and `relation()` refuse it in a field's name; `resource()` allows
+ * it.
+ *
+ * @param symbol - Property to test.
+ * @returns Whether its name has the prefix.
+ */
+export function isDescriptorField(symbol: CheckerSymbol): boolean {
+  return symbol.name.startsWith(DESCRIPTOR_FIELD_PREFIX);
+}
+
 /**
  * Whether `symbol` is a get or set accessor.
  *
@@ -43,6 +58,16 @@ export function isSymbolKeyed(symbol: CheckerSymbol): boolean {
  */
 export function isAccessorSymbol(symbol: CheckerSymbol | undefined): boolean {
   return symbol !== undefined && (symbol.flags & SymbolFlags.Accessor) !== 0;
+}
+
+/**
+ * Whether `symbol` is an optional property, which a value of the type can lack.
+ *
+ * @param symbol - Property to test.
+ * @returns Whether `symbol` is optional.
+ */
+export function isOptionalSymbol(symbol: CheckerSymbol): boolean {
+  return (symbol.flags & SymbolFlags.Optional) !== 0;
 }
 
 /**
@@ -57,6 +82,27 @@ export function isAnonymousObjectSymbol(symbol: CheckerSymbol | undefined): bool
     symbol === undefined ||
     (symbol.flags & (SymbolFlags.ObjectLiteral | SymbolFlags.TypeLiteral)) !== 0
   );
+}
+
+/**
+ * Whether `symbol`, a type's symbol, names an object literal expression.
+ *
+ * @param symbol - The type's symbol; undefined for a type no declaration names.
+ * @returns Whether the type is an object literal's.
+ */
+export function isObjectLiteralSymbol(symbol: CheckerSymbol | undefined): boolean {
+  return symbol !== undefined && (symbol.flags & SymbolFlags.ObjectLiteral) !== 0;
+}
+
+/**
+ * Whether a declaration backs `symbol`. None backs a property that a mapped type makes from a
+ * literal key, or that an `in` test gives a type.
+ *
+ * @param symbol - The symbol to test.
+ * @returns Whether it has a declaration.
+ */
+export function hasDeclaration(symbol: CheckerSymbol): boolean {
+  return symbol.declarations.length > 0;
 }
 
 /**
@@ -117,6 +163,47 @@ export function isNumberType(type: Type): boolean {
  */
 export function isPrimitiveOrNever(type: Type): boolean {
   return (type.flags & (TypeFlags.Primitive | TypeFlags.Never)) !== 0;
+}
+
+/**
+ * Whether `type` is `number`, `bigint`, or a literal of one, the types a typed array holds.
+ *
+ * @param type - Type to test.
+ * @returns Whether it is numeric.
+ */
+export function isNumericType(type: Type): boolean {
+  return (type.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) !== 0;
+}
+
+/**
+ * Whether `type` is `never`.
+ *
+ * @param type - Type to test.
+ * @returns Whether no value has `type`.
+ */
+export function isNever(type: Type): boolean {
+  return (type.flags & TypeFlags.Never) !== 0;
+}
+
+/**
+ * Whether `type` is an object type. An index signature can still give it undeclared members.
+ *
+ * @param type - Type to test; a union, an intersection, or a type parameter tests as none.
+ * @returns Whether `type` is an object type.
+ */
+export function isObjectType(type: Type): boolean {
+  return (type.flags & TypeFlags.Object) !== 0;
+}
+
+/**
+ * Whether what `type` stands for depends on a type parameter, as a type parameter itself and a
+ * conditional type over one do.
+ *
+ * @param type - Type to test; a template literal type, always a string, tests as closed.
+ * @returns Whether `type` is open.
+ */
+export function isOpenType(type: Type): boolean {
+  return (type.flags & (TypeFlags.InstantiableNonPrimitive | TypeFlags.Index)) !== 0;
 }
 
 /**

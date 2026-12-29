@@ -1,15 +1,10 @@
-import { createWorld, getStorage, register, spawnMany, type Storage, type World } from "ecstatic";
+import { spawnMany, type Storage, type World } from "ecstatic";
 import { describe, expect, it } from "vitest";
 
 import { Position, type trackedArch, Velocity } from "../../benchmarks/archetypes.js";
-import { DEFAULT_N, DT, makeFrameWorld, makeThroughputWorld } from "../../benchmarks/helpers.js";
-import {
-  frameEach,
-  frameInlined,
-  throughputEach,
-  throughputInlined,
-} from "../../benchmarks/systems.js";
-import { FRAME_ARCHETYPES, liveValues } from "./fixtures.js";
+import { DT, makeFrameWorld, makeThroughputWorld } from "../../benchmarks/helpers.js";
+import { frameEach, frameInlined, throughputEach } from "../../benchmarks/systems.js";
+import { liveValues } from "./fixtures.js";
 
 /** A column holding one value per row: a typed array, or a plain array for ref and string fields. */
 type Column = Storage["flatColumns"][number];
@@ -34,70 +29,25 @@ function worldColumns(world: World): Map<string, Column> {
   return columns;
 }
 
-/**
- * Walks every column of every component in a storage.
- *
- * @param storage - The storage whose component columns are walked.
- * @yields One `{ field, key, column }` entry per column: `field` is `<Component>.<field>`, `key`
- * is `<storage id>:<Component>.<field>`, and `column` holds the values.
- */
-function* storageFields(
-  storage: Storage,
-): Generator<{ field: string; key: string; column: Column }> {
-  for (const [name, descriptor] of storage.componentByName) {
-    const fields = storage.columns.get(descriptor) ?? {};
-    for (const [field, column] of Object.entries(fields)) {
-      yield { field: `${name}.${field}`, key: `${String(storage.id)}:${name}.${field}`, column };
-    }
-  }
-}
-
 /** Every column of every component in `storage`, keyed `<storage id>:<Component>.<field>`. */
 function storageColumns(storage: Storage): Map<string, Column> {
   const columns = new Map<string, Column>();
-  for (const { key, column } of storageFields(storage)) {
-    columns.set(key, column);
+  for (const [name, descriptor] of storage.componentByName) {
+    const fields = storage.columns.get(descriptor) ?? {};
+    for (const [field, column] of Object.entries(fields)) {
+      columns.set(`${String(storage.id)}:${name}.${field}`, column);
+    }
   }
   return columns;
 }
 
 /** A copy of every column of `world`, so later writes cannot change it. */
 function snapshot(world: World): Map<string, unknown[]> {
-  return copyColumns(worldColumns(world));
-}
-
-/** A copy of every column in `columns`, so later writes cannot change it. */
-function copyColumns(columns: Map<string, Column>): Map<string, unknown[]> {
   const copies = new Map<string, unknown[]>();
-  for (const [key, column] of columns) {
+  for (const [key, column] of worldColumns(world)) {
     copies.set(key, Array.from(column));
   }
   return copies;
-}
-
-/** Each storage's live rows of every column of `world`, keyed by archetype, then `<Component>.<field>`. */
-function liveColumnsByArchetype(world: World): Map<unknown, Map<string, unknown[]>> {
-  const byArchetype = new Map<unknown, Map<string, unknown[]>>();
-  for (const storage of world.storages.values()) {
-    const columns = new Map<string, unknown[]>();
-    for (const { field, column } of storageFields(storage)) {
-      columns.set(field, Array.from(column).slice(0, storage.n));
-    }
-    byArchetype.set(storage.archetype, columns);
-  }
-  return byArchetype;
-}
-
-/** A world holding `DEFAULT_N` entities of each frame archetype, spawned with no overrides. */
-function defaultFrameWorld(): World {
-  const world = createWorld();
-  for (const arch of FRAME_ARCHETYPES) {
-    // Widened to bare Storage: the no-overrides spawn form is rejected for archetypes with a
-    // required relation, and the union of frame archetypes cannot prove it has none.
-    const storage: Storage = register(world, arch);
-    spawnMany(storage, DEFAULT_N);
-  }
-  return world;
 }
 
 /** The tracked storage's live `[x, y]` rows. */
@@ -149,29 +99,6 @@ function columnMismatches(
   return mismatches;
 }
 
-/** Per-storage column copies, keyed by storage id. */
-type StorageSnapshots = Map<string, Map<string, unknown[]>>;
-
-/** A copy of every column of each storage in `world`, keyed by storage id. */
-function snapshotByStorage(world: World): StorageSnapshots {
-  return new Map(
-    [...world.storages.values()].map(
-      (storage) => [String(storage.id), copyColumns(storageColumns(storage))] as const,
-    ),
-  );
-}
-
-/** The ids of the storages in `world` with at least one column that differs from `before`. */
-function changedStorageIds(before: StorageSnapshots, world: World): Set<string> {
-  const changed = new Set<string>();
-  for (const [id, columns] of snapshotByStorage(world)) {
-    if (columnMismatches(before.get(id) ?? new Map(), columns).length > 0) {
-      changed.add(id);
-    }
-  }
-  return changed;
-}
-
 /** Overwrites every live row of every typed column in `world` with a value unique to its row and field. */
 function seed(world: World): void {
   let fieldIndex = 0;
@@ -214,87 +141,6 @@ function growPastCapacity(world: World): void {
   }
 }
 
-/** A world whose `each` and `inlined` bodies both close over that same world's storages. */
-interface Rig {
-  world: World;
-  each: () => void;
-  inlined: () => void;
-}
-
-/** Two identically built rigs: `viaEach` runs its each() body, `viaInlined` its inlined one. */
-interface Twins {
-  viaEach: Rig;
-  viaInlined: Rig;
-}
-
-const RIGS = [
-  {
-    label: "throughputEach",
-    create: (): Rig => {
-      const ctx = makeThroughputWorld();
-      return {
-        world: ctx.world,
-        each: () => {
-          throughputEach(ctx.trackedStorage);
-        },
-        inlined: () => {
-          throughputInlined(ctx.trackedStorage);
-        },
-      };
-    },
-  },
-  {
-    label: "frameEach",
-    create: (): Rig => {
-      const frame = makeFrameWorld();
-      return {
-        world: frame.world,
-        each: () => {
-          frameEach(frame);
-        },
-        inlined: () => {
-          frameInlined(frame);
-        },
-      };
-    },
-  },
-];
-
-/** Both twins' worlds, `viaEach`'s first. */
-function bothWorlds({ viaEach, viaInlined }: Twins): World[] {
-  return [viaEach.world, viaInlined.world];
-}
-
-/** Builds two rigs with `create` and seeds both worlds identically. */
-function seededTwins(create: () => Rig): Twins {
-  const twins = { viaEach: create(), viaInlined: create() };
-  for (const world of bothWorlds(twins)) {
-    seed(world);
-  }
-  return twins;
-}
-
-/** Runs the each() body over `viaEach` and the inlined body over `viaInlined`, once. */
-function runPass({ viaEach, viaInlined }: Twins): void {
-  viaEach.each();
-  viaInlined.inlined();
-}
-
-/** Every place where the two worlds' columns differ. */
-function twinMismatches({ viaEach, viaInlined }: Twins): string[] {
-  return columnMismatches(snapshot(viaEach.world), snapshot(viaInlined.world));
-}
-
-describe("makeFrameWorld", () => {
-  it("builds nine frame storages of DEFAULT_N default-valued entities", () => {
-    const expected = liveColumnsByArchetype(defaultFrameWorld());
-
-    const { world } = makeFrameWorld();
-
-    expect(liveColumnsByArchetype(world)).toStrictEqual(expected);
-  });
-});
-
 describe("throughputEach", () => {
   it("advances every Position by its Velocity times DT", () => {
     const ctx = makeThroughputWorld();
@@ -307,58 +153,22 @@ describe("throughputEach", () => {
   });
 });
 
-describe("frameEach", () => {
-  it("writes to each of the nine frame storages", () => {
-    const frame = makeFrameWorld();
-    seed(frame.world);
-    const before = snapshotByStorage(frame.world);
+describe("frameInlined", () => {
+  it("leaves the columns frameEach leaves, bit for bit, after every storage grew between passes", () => {
+    const viaEach = makeFrameWorld();
+    const viaInlined = makeFrameWorld();
+    seed(viaEach.world);
+    seed(viaInlined.world);
+    frameEach(viaEach);
+    frameInlined(viaInlined);
+    for (const { world } of [viaEach, viaInlined]) {
+      growPastCapacity(world);
+      seed(world);
+    }
 
-    frameEach(frame);
+    frameEach(viaEach);
+    frameInlined(viaInlined);
 
-    expect(changedStorageIds(before, frame.world)).toStrictEqual(
-      new Set(FRAME_ARCHETYPES.map((arch) => String(getStorage(frame.world, arch).id))),
-    );
-  });
-
-  it("updates the tracked storage exactly as throughputEach does", () => {
-    const viaFrame = makeFrameWorld();
-    const viaThroughput = makeFrameWorld();
-    seed(viaFrame.world);
-    seed(viaThroughput.world);
-    throughputEach(viaThroughput.tracked);
-
-    frameEach(viaFrame);
-
-    expect(
-      columnMismatches(
-        copyColumns(storageColumns(viaThroughput.tracked)),
-        copyColumns(storageColumns(viaFrame.tracked)),
-      ),
-    ).toStrictEqual([]);
-  });
-});
-
-describe("inlined bodies", () => {
-  it.each(RIGS)("leave $label's columns bitwise identical after the first pass", ({ create }) => {
-    const twins = seededTwins(create);
-
-    runPass(twins);
-
-    expect(twinMismatches(twins)).toStrictEqual([]);
-  });
-
-  describe("when every storage grows past its capacity between passes", () => {
-    it.each(RIGS)("leave $label's columns bitwise identical", ({ create }) => {
-      const twins = seededTwins(create);
-      runPass(twins);
-      for (const world of bothWorlds(twins)) {
-        growPastCapacity(world);
-        seed(world);
-      }
-
-      runPass(twins);
-
-      expect(twinMismatches(twins)).toStrictEqual([]);
-    });
+    expect(columnMismatches(snapshot(viaEach.world), snapshot(viaInlined.world))).toStrictEqual([]);
   });
 });

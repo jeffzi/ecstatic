@@ -24,8 +24,8 @@ import {
   caseFiles,
   openProject,
   projectPath,
-  RUNTIME_TSCONFIG,
   runtimeProject,
+  runtimeTsconfig,
 } from "../project.js";
 
 const execFileAsync = promisify(execFile);
@@ -44,10 +44,7 @@ const PACKAGE_JSON = JSON.stringify({
  * The runtime compiler options over the runtime and `app/*.ts` alone, so the emitted `.mts` files
  * written beside the cases stay out of the program.
  */
-const TSCONFIG = ((): string => {
-  const runtime: Record<string, unknown> = JSON.parse(RUNTIME_TSCONFIG);
-  return JSON.stringify({ ...runtime, include: ["src/**/*.ts", "app/*.ts"] });
-})();
+const TSCONFIG = runtimeTsconfig({}, ["src/**/*.ts", "app/*.ts"]);
 
 const SCHEMA_SOURCE = `import { archetype, component, createWorld, ref, register, relation, spawn, u8 } from "../src/ecstatic/index.js";
 
@@ -363,13 +360,14 @@ export class EmitProject {
 
   /**
    * Runs the scenario of `source`, opened by {@link CASE_PRELUDE}, on the runtime and through its
-   * rewrite in each mode.
+   * rewrite in each of `modes`.
    *
    * @param source - The case file's text after the prelude, exporting a `scenario` function.
+   * @param modes - The modes the rewrite runs in.
    * @returns The scenario's result keyed by `runtime` and by mode.
    */
-  async runEveryMode(source: string): Promise<unknown> {
-    return this.run(await this.#emitModes(source, MODES));
+  async runEveryMode(source: string, modes: readonly Mode[] = MODES): Promise<unknown> {
+    return this.run(await this.#emitModes(source, modes));
   }
 
   /**
@@ -385,6 +383,24 @@ export class EmitProject {
     modes: readonly Mode[] = MODES,
   ): Promise<{ checked: unknown; stripped: unknown }> {
     return await this.runSettings(await this.#emitModes(source, modes));
+  }
+
+  /**
+   * Runs the scenario of `source`, opened by {@link CASE_PRELUDE}, on the runtime and through its
+   * rewrite in the mode the plan gives each call.
+   *
+   * @param source - The case file's text after the prelude, exporting a `scenario` function.
+   * @returns The planned mode of each inlined call, in plan order, and the scenario's result keyed
+   *   by `runtime` and `rewritten`.
+   * @throws Error when the plan rewrites no site.
+   */
+  async runPlanned(source: string): Promise<{ modes: Mode[]; results: unknown }> {
+    const planned = await this.planned(CASE_PRELUDE + source);
+    const results = await this.run({
+      runtime: `./${caseStem(planned.rel)}.js`,
+      rewritten: await this.emitModule(planned, "planned"),
+    });
+    return { modes: planned.rewrites.map(({ mode }) => mode), results };
   }
 
   /**

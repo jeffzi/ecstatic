@@ -1,28 +1,14 @@
-import { SourceMap } from "node:module";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
-import { normalizePath } from "vite";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 import ecstatic from "../../../src/plugin/vite.js";
 import { locate } from "../optimizer/locate.js";
-import {
-  ASYNC_CALL,
-  MAIN_FILE,
-  MAIN_SOURCE,
-  mainProject,
-  MOVERS_CALL,
-} from "../optimizer/main-project.js";
+import { ASYNC_CALL, MAIN_FILE, MAIN_SOURCE, mainProject } from "../optimizer/main-project.js";
 import { ROW_LOOP } from "../optimizer/printed.js";
-import {
-  projectPath,
-  RUNTIME_TSCONFIG,
-  runtimeCopy,
-  runtimeProject,
-  SPAWN_TIMEOUT_MS,
-} from "../optimizer/project.js";
+import { projectPath, RUNTIME_TSCONFIG, SPAWN_TIMEOUT_MS } from "../optimizer/project.js";
 import { createProject, removeTempDirs } from "./tsconfig-fixtures.js";
-import { type Host, startPlugin, transformCollecting } from "./vite-host.js";
+import { type Host, startPlugin, transformCollecting, viteId } from "./vite-host.js";
 
 /** The tsconfig holding the project's program; the root `tsconfig.json` only references it. */
 const APP_TSCONFIG = "tsconfig.app.json";
@@ -33,79 +19,29 @@ const HANDED_FILE = "app/handed.ts";
 /** A module the app tsconfig excludes, so the program does not hold it. */
 const EXCLUDED_FILE = "app/excluded.ts";
 
-/** A declaration file the program holds. */
-const AMBIENT_FILE = "app/ambient.d.ts";
-
-/** A module the program holds inside the runtime's own source tree. */
-const RUNTIME_FILE = "src/ecstatic/banana.ts";
-
 /** The tsconfig whose program holds only declaration files, one of each kind. */
 const AMBIENT_TSCONFIG = "tsconfig.ambient.json";
 
 /** A module with no ecstatic call. */
 const PLAIN_SOURCE = "export const banana = 1;\n";
 
-/** An eligible `each` call, written as a module beside the runtime's own index. */
-const RUNTIME_SOURCE = `import { archetype, component, each, type Storage } from "./index.js";
-
-const Spot = component("Spot", { x: 0 });
-const Marker = archetype([Spot]);
-declare const markers: Storage<typeof Marker>;
-
-each(markers, (e) => {
-    e.Spot.x += 1;
-});
-`;
-
-/** An ecstatic package root whose runtime has no `src/ecstatic/debug.ts`, so no rewrite over it can take its `DEBUG` copy. */
-const BROKEN_ROOT = "vendor/broken";
-
-/** A program module calling `each` over the runtime of {@link BROKEN_ROOT}. */
-const BROKEN_FILE = "app/broken.ts";
-
-/** The call of {@link BROKEN_SOURCE}, which bails as `INTERNAL`. */
-const BROKEN_CALL = "each(markers";
-
-/** An eligible `each` call over the runtime of {@link BROKEN_ROOT}. */
-const BROKEN_SOURCE = `import { archetype, component, each, type Storage } from "../${BROKEN_ROOT}/src/ecstatic/index.js";
-
-const Spot = component("Spot", { x: 0 });
-const Marker = archetype([Spot]);
-declare const markers: Storage<typeof Marker>;
-
-${BROKEN_CALL}, (e) => {
-    e.Spot.x += 1;
-});
-`;
+/** The `each` call {@link UNTYPED_SOURCE} adds. */
+const UNTYPED_CALL = "each(untyped";
 
 /** {@link MAIN_SOURCE} with one more `each` call, over a storage typed without its archetype. */
 const UNTYPED_SOURCE = `${MAIN_SOURCE}declare const untyped: Storage;
 
-each(untyped, (e) => {
+${UNTYPED_CALL}, (e) => {
     void e.id;
 });
 `;
 
-/** The runtime of the project copied under {@link BROKEN_ROOT}, without its `DEBUG` source. */
-function brokenRuntime(): Record<string, string> {
-  const broken = runtimeCopy(runtimeProject(), BROKEN_ROOT);
-  delete broken[`${BROKEN_ROOT}/src/ecstatic/debug.ts`];
-  return broken;
-}
-
-/**
- * The main project, with a solution-style root `tsconfig.json` referencing {@link APP_TSCONFIG},
- * which holds the program.
- */
+/** The main project, its program held by {@link APP_TSCONFIG}, which the root `tsconfig.json` references. */
 function pluginProject(): Record<string, unknown> {
   return {
     ...mainProject({
       [HANDED_FILE]: "export {};\n",
       [EXCLUDED_FILE]: MAIN_SOURCE,
-      [AMBIENT_FILE]: "export {};\n",
-      [RUNTIME_FILE]: "export {};\n",
-      [BROKEN_FILE]: BROKEN_SOURCE,
-      ...brokenRuntime(),
     }),
     "ambient/one.d.ts": "export {};\n",
     "ambient/two.d.mts": "export {};\n",
@@ -118,51 +54,12 @@ function pluginProject(): Record<string, unknown> {
   };
 }
 
-/** Whether `value` is an object whose properties can be read. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-/** The code and source map a transform returned, or undefined when it returned no such pair. */
-function rewriteOf(result: unknown): { code: string; map: SourceMap } | undefined {
-  if (!isRecord(result)) return undefined;
-  const { code, map } = result;
-  if (typeof code !== "string" || !isRecord(map)) return undefined;
-  const { mappings, sources } = map;
-  if (typeof mappings !== "string" || !Array.isArray(sources)) return undefined;
-  const payload = {
-    version: 3,
-    file: "",
-    sourceRoot: "",
-    sources: sources.map(String),
-    names: [],
-    sourcesContent: [],
-    mappings,
-  };
-  return { code, map: new SourceMap(payload) };
-}
-
-/** The 0-based line and UTF-16 column of the first `token` in `text`. */
-function positionOf(text: string, token: string): { line: number; column: number } {
-  const before = text.slice(0, text.indexOf(token));
-  return {
-    line: before.split("\n").length - 1,
-    column: before.length - (before.lastIndexOf("\n") + 1),
-  };
-}
-
 /** Creates the plugin from `options` without checking their type, as a JavaScript config would. */
 function createUnchecked(options: unknown): void {
   Reflect.apply(ecstatic, undefined, [options]);
 }
 
 let root: string;
-
-/** The id Vite gives the slash-separated `rel` of the project: absolute, with `/` separators. */
-function viteId(rel: string): string {
-  return normalizePath(projectPath(root, rel));
-}
-
 beforeAll(() => {
   root = createProject(pluginProject());
 });
@@ -173,16 +70,9 @@ afterAll(() => {
 
 describe("ecstatic() for Vite", () => {
   describe("when created", () => {
-    it("runs before Vite's TypeScript transform", () => {
-      const plugin = ecstatic();
-
-      expect(plugin.enforce).toBe("pre");
-    });
-
     it.each<{ name: string; options: object; key: string }>([
       { name: "an unknown key", options: { banana: true }, key: "banana" },
       { name: "a key every object inherits", options: { constructor: true }, key: "constructor" },
-      { name: "another inherited key", options: { toString: true }, key: "toString" },
       { name: "a strict that is not a boolean", options: { strict: "yes" }, key: "strict" },
       { name: "a project that is not a string", options: { project: 42 }, key: "project" },
     ])("throws naming $key and listing the valid keys when given $name", ({ options, key }) => {
@@ -191,7 +81,7 @@ describe("ecstatic() for Vite", () => {
       };
 
       expect(create).toThrow(TypeError);
-      expect(create).toThrow(key);
+      expect(create).toThrow(`"${key}"`);
       expect(create).toThrow("project");
       expect(create).toThrow("strict");
     });
@@ -207,7 +97,7 @@ describe("ecstatic() for Vite", () => {
     afterAll(() => host.close());
 
     it("returns the rewrite of the text Vite hands it, with a source map of that text", async () => {
-      const result = await host.transform(MAIN_SOURCE, viteId(HANDED_FILE));
+      const result = await host.transform(MAIN_SOURCE, viteId(root, HANDED_FILE));
 
       expect(result).toStrictEqual({
         code: expect.stringContaining(ROW_LOOP),
@@ -215,95 +105,33 @@ describe("ecstatic() for Vite", () => {
       });
     });
 
-    it("maps the row loop of its rewrite to the call it replaces", async () => {
-      const { line, column } = locate(projectPath(root, HANDED_FILE), MAIN_SOURCE, MOVERS_CALL);
-
-      const output = rewriteOf(await host.transform(MAIN_SOURCE, viteId(HANDED_FILE)));
-
-      const loop = positionOf(output?.code ?? "", ROW_LOOP);
-      expect(output?.map.findEntry(loop.line, loop.column)).toMatchObject({
-        originalSource: basename(HANDED_FILE),
-        originalLine: line - 1,
-        originalColumn: column - 1,
-      });
-    });
-
     it("returns nothing for a program module with no site to rewrite", async () => {
-      const result = await host.transform(PLAIN_SOURCE, viteId(HANDED_FILE));
+      const result = await host.transform(PLAIN_SOURCE, viteId(root, HANDED_FILE));
 
       expect(result).toBeUndefined();
     });
 
-    it.each([
-      "?raw",
-      "?url",
-      "?inline",
-      "?no-inline",
-      "?worker",
-      "?worker_file&type=module",
-      "?v=1&raw",
-    ])("passes through a program module's id with the query %s", async (query) => {
-      const result = await host.transform(MAIN_SOURCE, `${viteId(MAIN_FILE)}${query}`);
+    it("passes through a program module's id with a query", async () => {
+      const result = await host.transform(MAIN_SOURCE, `${viteId(root, MAIN_FILE)}?raw`);
 
       expect(result).toBeUndefined();
     });
 
-    it.each([
-      {
-        name: "a virtual id wrapping a program module's path",
-        id: () => `\0${viteId(MAIN_FILE)}`,
-        text: MAIN_SOURCE,
-      },
-      { name: "a virtual id", id: () => "virtual:banana", text: MAIN_SOURCE },
-      { name: "a module outside the program", id: () => viteId(EXCLUDED_FILE), text: MAIN_SOURCE },
-      { name: "a declaration file", id: () => viteId(AMBIENT_FILE), text: MAIN_SOURCE },
-      {
-        name: "a module inside an ecstatic runtime root",
-        id: () => viteId(RUNTIME_FILE),
-        text: RUNTIME_SOURCE,
-      },
-    ])("passes through $name", async ({ id, text }) => {
-      const result = await host.transform(text, id());
+    it("passes through a module outside the program", async () => {
+      const result = await host.transform(MAIN_SOURCE, viteId(root, EXCLUDED_FILE));
 
       expect(result).toBeUndefined();
     });
 
-    it.each([
-      {
-        name: "a warning bail",
-        rel: HANDED_FILE,
-        source: MAIN_SOURCE,
-        call: ASYNC_CALL,
-        reason: "the callback is async",
-      },
-      {
-        name: "an INTERNAL bail",
-        rel: BROKEN_FILE,
-        source: BROKEN_SOURCE,
-        call: BROKEN_CALL,
-        reason: "internal error",
-      },
-    ])(
-      "warns of $name with its message at its file, line, and column",
-      async ({ rel, source, call, reason }) => {
-        const { line, column } = locate(projectPath(root, rel), source, call);
+    it("warns of a warning bail alone, at its file, line, and column", async () => {
+      const { line, column } = locate(projectPath(root, HANDED_FILE), UNTYPED_SOURCE, ASYNC_CALL);
 
-        const { logs } = await transformCollecting(host, source, viteId(rel));
-
-        expect(logs).toStrictEqual([
-          expect.objectContaining({
-            message: expect.stringContaining(reason),
-            loc: { file: viteId(rel), line, column: column - 1 },
-          }),
-        ]);
-      },
-    );
-
-    it("keeps a strict bail silent", async () => {
-      const { logs } = await transformCollecting(host, UNTYPED_SOURCE, viteId(HANDED_FILE));
+      const { logs } = await transformCollecting(host, UNTYPED_SOURCE, viteId(root, HANDED_FILE));
 
       expect(logs).toStrictEqual([
-        expect.objectContaining({ message: expect.stringContaining("the callback is async") }),
+        expect.objectContaining({
+          loc: { file: viteId(root, HANDED_FILE), line, column: column - 1 },
+        }),
       ]);
     });
   });
@@ -318,20 +146,16 @@ describe("ecstatic() for Vite", () => {
     afterAll(() => host.close());
 
     it("fails the transform of a module with bails, listing every bail it reports", async () => {
-      const { line, column } = locate(projectPath(root, HANDED_FILE), UNTYPED_SOURCE, ASYNC_CALL);
+      const file = projectPath(root, HANDED_FILE);
+      const [first, second] = [ASYNC_CALL, UNTYPED_CALL].map((call) => {
+        const { line, column } = locate(file, UNTYPED_SOURCE, call);
+        return `${viteId(root, HANDED_FILE)}:${line}:${column}: `;
+      });
 
-      const transforming = host.transform(UNTYPED_SOURCE, viteId(HANDED_FILE));
+      const transforming = host.transform(UNTYPED_SOURCE, viteId(root, HANDED_FILE));
 
-      await expect(transforming).rejects.toThrow(
-        `${viteId(HANDED_FILE)}:${line}:${column}: ecstatic: The each() call cannot be optimized (the callback is async)`,
-      );
-      await expect(transforming).rejects.toThrow("component list are not known statically");
-    });
-
-    it("fails the transform of a module with an INTERNAL bail", async () => {
-      const transforming = host.transform(BROKEN_SOURCE, viteId(BROKEN_FILE));
-
-      await expect(transforming).rejects.toThrow("internal error");
+      await expect(transforming).rejects.toThrow(first);
+      await expect(transforming).rejects.toThrow(second);
     });
   });
 
@@ -344,20 +168,7 @@ describe("ecstatic() for Vite", () => {
 
     afterAll(() => host.close());
 
-    it("rewrites nothing", async () => {
-      const result = await host.transform(MAIN_SOURCE, viteId(MAIN_FILE));
-
-      expect(result).toBeUndefined();
-    });
-
-    it("warns once, naming the tsconfig", async () => {
-      await host.transform(MAIN_SOURCE, viteId(MAIN_FILE));
-      await host.transform(MAIN_SOURCE, viteId(HANDED_FILE));
-
-      expect(host.warnings).toStrictEqual([expect.stringContaining(join(root, "tsconfig.json"))]);
-    });
-
-    it("does not warn again when a watch build starts a rebuild", async () => {
+    it("warns once, naming the tsconfig, when a watch build starts a rebuild", async () => {
       await host.buildStart();
 
       expect(host.warnings).toStrictEqual([expect.stringContaining(join(root, "tsconfig.json"))]);

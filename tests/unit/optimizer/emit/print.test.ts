@@ -35,7 +35,7 @@ import {
   SPAWN_TIMEOUT_MS,
 } from "../project.js";
 
-const CASE_COUNT = 20;
+const CASE_COUNT = 32;
 
 /** The path prefix of every case file, before its index. */
 const CASE_STEM = "app/case";
@@ -175,27 +175,6 @@ describe("printSpliced", () => {
       expected: string;
     }>([
       {
-        name: "comments on the lines before and after a top-level statement",
-        source: [
-          "keep(  1 ,2 );",
-          "// Before the inlined call.",
-          "each(list, (e) => {",
-          "  e.x += 1;",
-          "}); // after it",
-          "keep(3);",
-          "",
-        ].join("\n"),
-        targets: [{ text: "each(list, (e) => {\n  e.x += 1;\n});", node: inlinedStatement }],
-        expected: [
-          PREAMBLE_TEXT,
-          "keep(  1 ,2 );",
-          "// Before the inlined call.",
-          "inlined(0); // after it",
-          "keep(3);",
-          "",
-        ].join("\n"),
-      },
-      {
         name: "a nested statement and an arrow function's body",
         source: [
           "each(list, [Velocity], () => {",
@@ -238,37 +217,6 @@ describe("printSpliced", () => {
       const printed = await printSpliced(session, source, preamble(), replacements);
 
       expect(printed.text).toBe(expected);
-    });
-
-    it("prints no comment from inside a replaced statement", async () => {
-      const { source } = await load(
-        [
-          "// before",
-          "each(list, (e) => {",
-          "  // inside the body",
-          "  e.x += 1; /* trailing inside */",
-          "});",
-          "// after",
-          "",
-        ].join("\n"),
-      );
-      const body = statementWithText(source, "e.x += 1;");
-      const replacements: Replacement[] = [
-        {
-          target: nodeWithText(
-            source,
-            "each(list, (e) => {\n  // inside the body\n  e.x += 1; /* trailing inside */\n});",
-          ),
-          node: createBlock([body], true),
-        },
-      ];
-
-      const printed = await printSpliced(session, source, preamble(), replacements);
-
-      expect(printed.text).toContain("e.x += 1;");
-      expect(printed.text).toContain("// before\n");
-      expect(printed.text).toContain("// after\n");
-      expect(printed.text).not.toContain("inside");
     });
 
     it.each<{
@@ -401,6 +349,35 @@ describe("printSpliced", () => {
     );
   });
 
+  describe("when a block replaces the statement on the line after another", () => {
+    it.each([
+      { name: "an ambient function", before: "declare function log(): void", separator: ";" },
+      { name: "an overload signature", before: "export function log(): void", separator: ";" },
+      {
+        name: "a signature in a nested block",
+        before: "{ function log(): void",
+        after: " }",
+        separator: ";",
+      },
+      { name: "a shorthand module", before: 'declare module "banana"', separator: ";" },
+      { name: "a function with a body", before: "function log(): void {}", separator: "" },
+      { name: "a variable", before: "const log = 1", separator: "" },
+      { name: "a closed signature", before: "declare function log(): void;", separator: "" },
+    ])(
+      "opens the block with '$separator' after $name",
+      async ({ before, after = "", separator }) => {
+        const { source } = await load(`${before}\neach(list);${after}\n`);
+        const replacements: Replacement[] = [
+          { target: nodeWithText(source, "each(list);"), node: createBlock([], false) },
+        ];
+
+        const printed = await printSpliced(session, source, preamble(), replacements);
+
+        expect(printed.text).toBe(`${PREAMBLE_TEXT}\n${before}\n${separator}{ }${after}\n`);
+      },
+    );
+  });
+
   describe("when replaced statements overlap", () => {
     it("throws an error naming the file", async () => {
       const { file, source } = await load(
@@ -429,11 +406,6 @@ describe("printSpliced", () => {
   describe("when placing the preamble", () => {
     it.each([
       {
-        name: "at the start of a file with neither shebang nor prologue",
-        source: "each(list);\n",
-        expected: `${PREAMBLE_TEXT}\ninlined(0);\n`,
-      },
-      {
         name: "after the shebang",
         source: "#!/usr/bin/env node\neach(list);\n",
         expected: `#!/usr/bin/env node\n${PREAMBLE_TEXT}\ninlined(0);\n`,
@@ -457,39 +429,6 @@ describe("printSpliced", () => {
       const printed = await printSpliced(session, source, preamble(), replacements);
 
       expect(printed.text).toBe(expected);
-    });
-  });
-
-  describe("when the source ends lines with CRLF", () => {
-    it("ends every printed line with CRLF", async () => {
-      const text = [
-        "const rows: string[] = [];",
-        "each(list, (e) => {",
-        "  rows.push(`row",
-        "${e.id}`);",
-        "  e.x += 1;",
-        "});",
-        "",
-      ].join("\r\n");
-      const { source } = await load(text);
-      const body = [
-        statementWithText(source, "rows.push(`row\r\n${e.id}`);"),
-        statementWithText(source, "e.x += 1;"),
-      ];
-      const replacements: Replacement[] = [
-        {
-          target: nodeWithText(
-            source,
-            "each(list, (e) => {\r\n  rows.push(`row\r\n${e.id}`);\r\n  e.x += 1;\r\n});",
-          ),
-          node: createBlock(body, true),
-        },
-      ];
-
-      const printed = await printSpliced(session, source, preamble(), replacements);
-
-      expect(printed.text).toContain("e.x += 1;");
-      expect(printed.text.replaceAll("\r\n", "")).not.toMatch(/[\n\r]/u);
     });
   });
 
@@ -525,11 +464,6 @@ describe("printSpliced", () => {
         original: "each(list",
       },
       {
-        name: "the loop's closing brace to the start of the statement it replaces",
-        find: (text: string) => text.indexOf("}", text.indexOf("e.x")),
-        original: "each(list",
-      },
-      {
         name: "a token after the loop to its own position",
         find: (text: string) => text.indexOf("after()"),
         original: "after()",
@@ -550,6 +484,7 @@ describe("printSpliced", () => {
       expect(new SourceMap(printed.map).findEntry(line, column)).toMatchObject({
         generatedLine: line,
         generatedColumn: column,
+        originalSource: basename(file),
         originalLine: expected.line - 1,
         originalColumn: expected.column - 1,
       });

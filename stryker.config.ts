@@ -5,12 +5,10 @@ import type { PartialStrykerOptions } from "@stryker-mutator/api/core";
 // `hazard.ts`; the runner turns coverage off, so the coverage thresholds never fail a mutant's run.
 export default {
   testRunner: "vitest",
-  vitest: { configFile: "vitest.config.ts" },
   mutate: ["src/plugin/optimizer/analysis/hazard.ts"],
   // Stryker prepends `// @ts-nocheck` to the files this matches, every TypeScript file by default.
   // The integration fixtures state line numbers, which that extra line shifts.
   disableTypeChecks: "src/plugin/optimizer/analysis/hazard.ts",
-  coverageAnalysis: "perTest",
   reporters: ["progress-append-only", "clear-text"],
   dryRunTimeoutMinutes: 30,
   // Longer than every Vitest test and hook timeout the covering tests set (60 s at most), so a mutant

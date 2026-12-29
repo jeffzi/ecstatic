@@ -1,12 +1,11 @@
-import { components, ref } from "../../src/ecstatic/index.js";
+import { components } from "../../src/ecstatic/index.js";
 
 /** Shared fixtures for type tests. Never executed — type-checked only. */
-export const { Position, Velocity, Health, Shield, Stunned, OnFire, Payload } = components({
+export const { Position, Velocity, Health, Shield, Stunned, OnFire } = components({
   Position: { x: 0, y: 0 },
   Velocity: { vx: 0, vy: 0 },
   Health: { hp: 100 },
   Shield: { hp: 50 },
   Stunned: {},
   OnFire: {},
-  Payload: { data: ref<number[]>() },
 });

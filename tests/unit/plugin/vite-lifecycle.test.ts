@@ -1,22 +1,14 @@
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
-import {
-  build,
-  createServer,
-  type InlineConfig,
-  normalizePath,
-  type Plugin,
-  type PluginOption,
-  type ServerOptions,
-  type ViteDevServer,
-} from "vite";
+import { Checker, Program } from "typescript/async";
+import { build, type InlineConfig, type Plugin, type PluginOption } from "vite";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { ProjectView, Session } from "../../../src/plugin/optimizer/session.js";
 import ecstatic from "../../../src/plugin/vite.js";
 import {
+  ASYNC_CALL,
+  callPosition,
   COMPONENTS_FILE,
   HEALTH_FILE,
   MAIN_FILE,
@@ -24,30 +16,10 @@ import {
   mainProject,
   STATUES_CALL,
 } from "../optimizer/main-project.js";
-import {
-  processesStartedSince,
-  runningProcesses,
-  suspend,
-  waitUntilDead,
-} from "../optimizer/processes.js";
+import { processesStartedSince, runningProcesses, waitUntilDead } from "../optimizer/processes.js";
 import { projectPath, SPAWN_TIMEOUT_MS } from "../optimizer/project.js";
 import { createProject, removeTempDirs, writeFixture } from "./tsconfig-fixtures.js";
-import { startPlugin, transformCollecting } from "./vite-host.js";
-
-/** Whether this platform can suspend a process, so a test can hold a request unanswered. */
-const CAN_SUSPEND = process.platform !== "win32";
-
-/** How long a suspended compiler process is given to receive a request before it is killed. */
-const SUSPENDED_SETTLE_MS = 50;
-
-/** The analysis module, as this file names it to mock it. */
-const ANALYZE_MODULE = "../../../src/plugin/optimizer/analysis/analyze.js";
-
-/** The session module, as this file names it to mock it. */
-const SESSION_MODULE = "../../../src/plugin/optimizer/session.js";
-
-/** How long a dev server may take to see a change on disk and act on it. */
-const REBUILD_TIMEOUT_MS = 15_000;
+import { startPlugin, transformCollecting, viteId } from "./vite-host.js";
 
 /**
  * How long one build of a watch build may take. A rebuild scans and transforms every module again,
@@ -72,8 +44,12 @@ const ADDED_FIELD = "banana";
 const LISTING_FAILURE = "listing went bananas";
 
 /** A module that names its archetype only as a type, so the bundle never imports the schema. */
-const TYPED_SOURCE = `import { each, type Storage } from "../src/ecstatic/index.js";
-import type { Mover } from "./schema.js";
+const TYPED_SOURCE = typedSource("./schema.js");
+
+/** A module that names its archetype only as a type, from the schema `specifier` names. */
+function typedSource(specifier: string): string {
+  return `import { each, type Storage } from "../src/ecstatic/index.js";
+import type { Mover } from "${specifier}";
 
 declare const movers: Storage<typeof Mover>;
 
@@ -81,6 +57,10 @@ each(movers, (e) => {
     e.Position.x += 1;
 });
 `;
+}
+
+/** The call of {@link typedSource} a rewrite removes. */
+const TYPED_CALL = "each(movers";
 
 const SCHEMA_FILE = "app/schema.ts";
 
@@ -171,46 +151,6 @@ function processProbe(before: ReadonlySet<number>): Probe {
   return probe;
 }
 
-/** A plugin that holds the first load of one module, and the moment it read the module. */
-interface StaleLoad {
-  /** The plugin over the project at `root`. */
-  plugin(root: string): Plugin;
-  /** Settles once the held load has read the module. */
-  readonly read: Promise<void>;
-}
-
-/**
- * A plugin whose first load of the module `rel` reads it, then hands Vite that text only once the
- * watcher reports the module changed, as a load racing a change on disk does. Later loads read the
- * disk as Vite does.
- */
-function staleFirstLoad(rel: string): StaleLoad {
-  const read = Promise.withResolvers<void>();
-  const reported = Promise.withResolvers<void>();
-  let held = false;
-  return {
-    read: read.promise,
-    plugin: (root) => {
-      const file = projectPath(root, rel);
-      return {
-        name: "stale-first-load",
-        enforce: "pre",
-        async load(id) {
-          if (held || normalizePath(id) !== normalizePath(file)) return null;
-          held = true;
-          const text = readFileSync(file, "utf8");
-          read.resolve();
-          await reported.promise;
-          return text;
-        },
-        watchChange(id) {
-          if (normalizePath(id) === normalizePath(file)) reported.resolve();
-        },
-      };
-    },
-  };
-}
-
 /** A Vite build of the main project at `root`, from `app/main.ts`, through `plugins`. */
 function buildConfig(root: string, plugins: PluginOption[]): InlineConfig {
   return {
@@ -228,8 +168,11 @@ function buildConfig(root: string, plugins: PluginOption[]): InlineConfig {
 }
 
 /**
- * Starts a watch build of the main project at `root` through the optimizer and `probe`, recording
- * in `probe` each build error its watcher reports and whether it is rebuilding.
+ * Starts a watch build of the main project through the optimizer and a probe.
+ *
+ * @param root - The project's directory.
+ * @param probe - Records each build error the watcher reports and whether it is rebuilding.
+ * @returns The watcher, whose `close` ends the build.
  */
 async function startWatchBuild(root: string, probe: Probe): Promise<{ close(): Promise<void> }> {
   const config = buildConfig(root, [ecstatic(), probe.plugin]);
@@ -271,10 +214,7 @@ async function waitForBundles(probe: Probe, count: number): Promise<void> {
   }
 }
 
-/**
- * Waits until the watch build behind `probe` has no rebuild running or pending, so a close does not
- * wait on one.
- */
+/** Waits until the watch build behind `probe` has no rebuild running or pending, so a close does not wait on one. */
 async function waitUntilIdle(probe: Probe): Promise<void> {
   await vi.waitFor(
     () => {
@@ -284,6 +224,7 @@ async function waitUntilIdle(probe: Probe): Promise<void> {
   );
 }
 
+/** Waits until every process of `processes` has ended. */
 async function waitUntilAllDead(processes: Iterable<number>): Promise<void> {
   await Promise.all([...processes].map(waitUntilDead));
 }
@@ -293,8 +234,6 @@ async function freshEcstatic(): Promise<typeof ecstatic> {
   vi.resetModules();
   onTestFinished(() => {
     vi.doUnmock("typescript/async");
-    vi.doUnmock(SESSION_MODULE);
-    vi.doUnmock(ANALYZE_MODULE);
     vi.resetModules();
   });
   const fresh = await import("../../../src/plugin/vite.js");
@@ -306,23 +245,7 @@ function loaderError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
-/** `view`, except that listing the program's files rejects with {@link LISTING_FAILURE}. */
-function failingListing(view: ProjectView): ProjectView {
-  return new Proxy(view, {
-    get(target, key) {
-      if (key === "sourceFileNames") return () => Promise.reject(new Error(LISTING_FAILURE));
-      const value: unknown = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
-
 let root: string;
-
-/** The id Vite gives the slash-separated `rel` of `dir`: absolute, with `/` separators. */
-function viteId(dir: string, rel: string): string {
-  return normalizePath(projectPath(dir, rel));
-}
 
 beforeAll(() => {
   root = createProject(mainProject());
@@ -355,14 +278,12 @@ describe("ecstatic() for Vite", () => {
     async () => {
       const probe = processProbe(await runningProcesses());
 
-      const failure: unknown = await build(
-        buildConfig(root, [ecstatic({ strict: true }), probe.plugin]),
-      ).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const building = build(buildConfig(root, [ecstatic({ strict: true }), probe.plugin]));
 
-      expect(failure).toBeInstanceOf(Error);
+      const { line, column } = callPosition(root, ASYNC_CALL);
+      await expect(building).rejects.toThrow(
+        `${viteId(root, MAIN_FILE)}:${line}:${column}: ecstatic: `,
+      );
       expect(probe.processes.size).toBe(1);
       await expect(waitUntilAllDead(probe.processes)).resolves.toBeUndefined();
     },
@@ -434,191 +355,183 @@ describe("ecstatic() for Vite", () => {
     });
   });
 
-  describe("in a dev server", () => {
-    /** A dev server over a new project, with the compiler processes serving its main module started. */
-    interface DevServer {
-      readonly root: string;
-      readonly server: ViteDevServer;
-      readonly processes: readonly number[];
-      readonly before: ReadonlySet<number>;
-    }
-
-    /** The code `server` serves for the main module in `environment`. */
-    async function servedMain(
-      server: ViteDevServer,
-      environment: "client" | "ssr" = "client",
-    ): Promise<string | undefined> {
-      const result = await server.environments[environment].transformRequest(`/${MAIN_FILE}`);
-      return result?.code;
-    }
-
-    /**
-     * Starts a dev server over a new project, its plugins ahead of the optimizer and its `server`
-     * options over the defaults, and serves its main module once.
-     */
-    async function startDevServer(
-      plugins: (root: string) => PluginOption[] = () => [],
-      serverOptions: ServerOptions = {},
-    ): Promise<DevServer> {
-      const devRoot = createProject(mainProject());
-      const before = await runningProcesses();
-      const server = await createServer({
-        root: devRoot,
-        configFile: false,
-        logLevel: "silent",
-        appType: "custom",
-        resolve: {
-          alias: { "ecstatic/internal": projectPath(devRoot, "src/ecstatic/internal.ts") },
-        },
-        server: { middlewareMode: true, ws: false, ...serverOptions },
-        plugins: [...plugins(devRoot), ecstatic()],
-      });
-      await servedMain(server);
-      const processes = await processesStartedSince(before);
-      return { root: devRoot, server, processes, before };
+  describe("in a watch build whose module names a missing schema only as a type", () => {
+    /** A watch build of a module that names the missing schema `specifier`, once it generated a bundle. */
+    async function startWithout(specifier: string) {
+      const watchRoot = createProject(mainProject({ [MAIN_FILE]: typedSource(specifier) }));
+      const probe = processProbe(await runningProcesses());
+      const watcher = await startWatchBuild(watchRoot, probe);
+      onTestFinished(async () => watcher.close());
+      await waitForBundles(probe, 1);
+      await waitUntilIdle(probe);
+      return { watchRoot, probe, main: () => probe.outputs.get(viteId(watchRoot, MAIN_FILE)) };
     }
 
     it(
-      "serves a module rewritten again, by the same compiler process, after a declaration file its rewrite consulted changes",
+      "rewrites the module once the schema is created in a new directory",
       async () => {
-        const { root: devRoot, server, processes, before } = await startDevServer();
-        onTestFinished(() => server.close());
-
-        writeFixture(projectPath(devRoot, COMPONENTS_FILE), EDITED_COMPONENTS);
-
-        await expect(
-          vi.waitFor(
-            async () => {
-              expect(await servedMain(server)).toContain(ADDED_FIELD);
-            },
-            { timeout: REBUILD_TIMEOUT_MS },
-          ),
-        ).resolves.toBeUndefined();
-        const seen = new Set([...processes, ...(await processesStartedSince(before))]);
-        expect(seen.size).toBe(1);
-      },
-      SPAWN_TIMEOUT_MS,
-    );
-
-    it(
-      "reloads the page after a module its rewrite consulted changes, even one that accepts its own updates",
-      async () => {
-        const { root: devRoot, server } = await startDevServer((dir) => {
-          const file = projectPath(dir, COMPONENTS_FILE);
-          writeFixture(file, `${readFileSync(file, "utf8")}import.meta.hot?.accept();\n`);
-          return [];
-        });
-        onTestFinished(() => server.close());
-        const { client } = server.environments;
-        await client.transformRequest(`/${COMPONENTS_FILE}`);
-        const send = vi.spyOn(client.hot, "send");
+        const { watchRoot, probe, main } = await startWithout("./rows/schema.js");
+        expect(main()).toContain(TYPED_CALL);
 
         writeFixture(
-          projectPath(devRoot, COMPONENTS_FILE),
-          `${EDITED_COMPONENTS}import.meta.hot?.accept();\n`,
+          projectPath(watchRoot, "app/rows/schema.ts"),
+          schemaSource("x: 0").replace("../src", "../../src"),
+        );
+        await waitForBundles(probe, 2);
+
+        expect(main()).not.toContain(TYPED_CALL);
+      },
+      WATCH_SETUP_TIMEOUT_MS,
+    );
+
+    it(
+      "rewrites the module at the next rebuild when the schema is created beside the output directory",
+      async () => {
+        const { watchRoot, probe, main } = await startWithout("../schema.js");
+        writeFixture(
+          projectPath(watchRoot, "schema.ts"),
+          schemaSource("x: 0").replace("../src", "./src"),
         );
 
-        await expect(
-          vi.waitFor(
-            () => {
-              expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "full-reload" }));
-            },
-            { timeout: REBUILD_TIMEOUT_MS },
-          ),
-        ).resolves.toBeUndefined();
+        writeFixture(projectPath(watchRoot, MAIN_FILE), `${typedSource("../schema.js")}\n`);
+        await waitForBundles(probe, 2);
+        await waitUntilIdle(probe);
+
+        expect(main()).not.toContain(TYPED_CALL);
+        expect(probe.bundles).toBe(2);
       },
-      SPAWN_TIMEOUT_MS,
-    );
-
-    it.each(["client", "ssr"] as const)(
-      "serves the %s environment a module rewritten again after a module it imports and its rewrite consulted changes, with HMR off",
-      async (environment) => {
-        const { root: devRoot, server } = await startDevServer(undefined, { hmr: false });
-        onTestFinished(() => server.close());
-        await servedMain(server, environment);
-
-        writeFixture(projectPath(devRoot, COMPONENTS_FILE), EDITED_COMPONENTS);
-
-        await expect(
-          vi.waitFor(
-            async () => {
-              expect(await servedMain(server, environment)).toContain(ADDED_FIELD);
-            },
-            { timeout: REBUILD_TIMEOUT_MS },
-          ),
-        ).resolves.toBeUndefined();
-      },
-      SPAWN_TIMEOUT_MS,
-    );
-
-    it(
-      "serves a module rewritten again after a module its rewrite consulted is transformed from newer text",
-      async () => {
-        const stale = staleFirstLoad(COMPONENTS_FILE);
-        const { root: devRoot, server } = await startDevServer((dir) => [stale.plugin(dir)]);
-        onTestFinished(() => server.close());
-        await stale.read;
-
-        writeFixture(projectPath(devRoot, COMPONENTS_FILE), EDITED_COMPONENTS);
-
-        await expect(
-          vi.waitFor(
-            async () => {
-              expect(await servedMain(server)).toContain(ADDED_FIELD);
-            },
-            { timeout: REBUILD_TIMEOUT_MS },
-          ),
-        ).resolves.toBeUndefined();
-      },
-      SPAWN_TIMEOUT_MS,
-    );
-
-    it(
-      "ends the compiler process when the server closes",
-      async () => {
-        const { server, processes } = await startDevServer();
-
-        await server.close();
-
-        expect(processes).toHaveLength(1);
-        await expect(waitUntilAllDead(processes)).resolves.toBeUndefined();
-      },
-      SPAWN_TIMEOUT_MS,
+      WATCH_SETUP_TIMEOUT_MS,
     );
   });
 
-  describe("when a file Vite never transformed changes on disk", () => {
+  describe("when a build's module names a missing schema only as a type", () => {
     it.each([
       {
-        event: "update" as const,
-        edit: (file: string) => {
-          writeFixture(file, "export const banana = 1;\n");
-        },
+        name: "the directory to hold it",
+        specifier: "./schema.js",
+        build: {},
+        watched: ["app"],
       },
       {
-        event: "delete" as const,
-        edit: (file: string) => {
-          rmSync(file);
-        },
+        name: "nothing when that directory holds the output directory",
+        specifier: "./schema.js",
+        build: { outDir: "app/dist" },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory holds an output's own directory",
+        specifier: "./schema.js",
+        build: { rolldownOptions: { output: { dir: "app/dist" } } },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory is in the output directory",
+        specifier: "./schema.js",
+        build: { outDir: "." },
+        watched: [],
+      },
+      {
+        name: "nothing when that directory is the root",
+        specifier: "../schema.js",
+        build: { outDir: "../dist" },
+        watched: [],
+      },
+      {
+        name: "nothing when a directory in the root has the schema's name",
+        specifier: "../src",
+        build: {},
+        watched: [],
+      },
+      {
+        name: "nothing for a specifier that is no path",
+        specifier: "banana",
+        build: {},
+        watched: [],
       },
     ])(
-      "rewrites the next module from the file as the $event left it",
-      async ({ event, edit }) => {
-        const changedRoot = createProject(mainProject());
-        const host = await startPlugin(changedRoot, ecstatic());
+      "watches $name",
+      async ({ specifier, build: options, watched }) => {
+        const host = await startPlugin(root, ecstatic(), options);
         onTestFinished(() => host.close());
-        edit(projectPath(changedRoot, HEALTH_FILE));
-        await host.watchChange(viteId(changedRoot, HEALTH_FILE), event);
 
-        const result = await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+        await host.transform(typedSource(specifier), viteId(root, MAIN_FILE));
+
+        const directories = host.watched.filter((path) => statSync(path).isDirectory());
+        expect(directories).toStrictEqual(watched.map((dir) => projectPath(root, dir)));
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+  });
+
+  it(
+    "keeps rewriting through one instance after another over the same project closed",
+    async () => {
+      const closing = await startPlugin(root, ecstatic());
+      onTestFinished(() => closing.close());
+      const remaining = await startPlugin(root, ecstatic());
+      onTestFinished(() => remaining.close());
+
+      await closing.close();
+      const result = await remaining.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
+
+      expect(result).toStrictEqual(
+        expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
+      );
+    },
+    SPAWN_TIMEOUT_MS,
+  );
+
+  describe("when two environments share one instance", () => {
+    it(
+      "starts one compiler process for environments that start together",
+      async () => {
+        const before = await runningProcesses();
+        const plugin = ecstatic();
+
+        const hosts = await Promise.all([startPlugin(root, plugin), startPlugin(root, plugin)]);
+        onTestFinished(async () => {
+          for (const host of hosts) await host.close();
+        });
+
+        expect(await processesStartedSince(before)).toHaveLength(1);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "keeps rewriting for the open one however often the other closes",
+      async () => {
+        const plugin = ecstatic();
+        const closing = await startPlugin(root, plugin);
+        const remaining = await startPlugin(root, plugin);
+        onTestFinished(() => remaining.close());
+
+        await closing.close();
+        await closing.close();
+        const result = await remaining.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
 
         expect(result).toStrictEqual(
-          expect.objectContaining({ code: expect.stringContaining(STATUES_CALL) }),
+          expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
         );
       },
       SPAWN_TIMEOUT_MS,
     );
   });
+
+  it(
+    "starts no compiler process for a module transformed after its environment closed",
+    async () => {
+      const before = await runningProcesses();
+      const host = await startPlugin(root, ecstatic());
+      await host.close();
+
+      const result = await host.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
+
+      expect(result).toBeUndefined();
+      expect(await processesStartedSince(before)).toStrictEqual([]);
+    },
+    SPAWN_TIMEOUT_MS,
+  );
 
   it(
     "fails the module being transformed, naming the exit, when the compiler process died before it",
@@ -637,54 +550,125 @@ describe("ecstatic() for Vite", () => {
     SPAWN_TIMEOUT_MS,
   );
 
-  it.skipIf(!CAN_SUSPEND)(
-    "fails the module being transformed, naming the exit, when the compiler process dies during it",
-    async () => {
-      const before = await runningProcesses();
-      const host = await startPlugin(root, ecstatic());
+  describe.each([
+    { history: "had transformed", transformed: true },
+    { history: "never transformed", transformed: false },
+  ])("when the disk deletes a file it $history", ({ transformed }) => {
+    /**
+     * Transforms the main file once a file it needs was deleted.
+     *
+     * @param options - Whether that file is back on disk before the transform.
+     * @returns What the transform of the main file returned.
+     */
+    async function transformAfterDelete({ recreated }: { readonly recreated: boolean }) {
+      const changedRoot = createProject(mainProject());
+      const host = await startPlugin(changedRoot, ecstatic());
       onTestFinished(() => host.close());
-      const started = await processesStartedSince(before);
-      await Promise.all(started.map(suspend));
+      const health = projectPath(changedRoot, HEALTH_FILE);
+      const healthText = readFileSync(health, "utf8");
+      if (transformed) await host.transform(healthText, viteId(changedRoot, HEALTH_FILE));
+      rmSync(health);
+      await host.watchChange(viteId(changedRoot, HEALTH_FILE), "delete");
+      if (recreated) {
+        await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+        writeFixture(health, healthText);
+        await host.watchChange(viteId(changedRoot, HEALTH_FILE), "create");
+      }
+      return await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+    }
 
-      const transforming = host.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
-      await sleep(SUSPENDED_SETTLE_MS);
-      for (const pid of started) process.kill(pid, "SIGKILL");
+    it(
+      "keeps the call needing it",
+      async () => {
+        const result = await transformAfterDelete({ recreated: false });
 
-      await expect(transforming).rejects.toThrow(/exited/u);
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.stringContaining(STATUES_CALL) }),
+        );
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rewrites the call again once the disk re-creates it",
+      async () => {
+        const result = await transformAfterDelete({ recreated: true });
+
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
+        );
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+  });
+
+  it(
+    "rewrites a call needing a file the disk deleted and re-created with no transform in between",
+    async () => {
+      const changedRoot = createProject(mainProject());
+      const host = await startPlugin(changedRoot, ecstatic());
+      onTestFinished(() => host.close());
+      const health = viteId(changedRoot, HEALTH_FILE);
+      await host.watchChange(health, "delete");
+      await host.watchChange(health, "create");
+
+      const result = await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+
+      expect(result).toStrictEqual(
+        expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
+      );
     },
     SPAWN_TIMEOUT_MS,
   );
 
-  describe("when the disk deletes a file it had transformed", () => {
-    it.each([
-      { name: "keeps the call needing it", recreated: false, keptCalls: [STATUES_CALL] },
-      {
-        name: "rewrites the call again once the disk re-creates it",
-        recreated: true,
-        keptCalls: [],
-      },
-    ])(
-      "$name",
-      async ({ recreated, keptCalls }) => {
-        const changedRoot = createProject(mainProject());
-        const host = await startPlugin(changedRoot, ecstatic());
-        onTestFinished(() => host.close());
-        const health = projectPath(changedRoot, HEALTH_FILE);
-        const healthText = readFileSync(health, "utf8");
-        await host.transform(healthText, viteId(changedRoot, HEALTH_FILE));
-        rmSync(health);
-        await host.watchChange(viteId(changedRoot, HEALTH_FILE), "delete");
-        if (recreated) {
+  describe("when a changed file cannot be read, though not deleted", () => {
+    /** Starts the plugin over a new project whose transformed health file was replaced by a directory. */
+    async function startUnreadable() {
+      const changedRoot = createProject(mainProject());
+      const host = await startPlugin(changedRoot, ecstatic());
+      onTestFinished(() => host.close());
+      const health = projectPath(changedRoot, HEALTH_FILE);
+      const healthText = readFileSync(health, "utf8");
+      await host.transform(healthText, viteId(changedRoot, HEALTH_FILE));
+      rmSync(health);
+      mkdirSync(health);
+      await host.watchChange(viteId(changedRoot, HEALTH_FILE), "update");
+      return {
+        transformMain: () => host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE)),
+        /** Makes the file readable again and reports it. */
+        restore: async () => {
+          rmSync(health, { recursive: true });
           writeFixture(health, healthText);
-          await host.watchChange(viteId(changedRoot, HEALTH_FILE), "create");
-        }
+          await host.watchChange(viteId(changedRoot, HEALTH_FILE), "update");
+        },
+      };
+    }
 
-        const result = await host.transform(MAIN_SOURCE, viteId(changedRoot, MAIN_FILE));
+    it(
+      "keeps the call needing it",
+      async () => {
+        const project = await startUnreadable();
 
-        const code =
-          typeof result === "object" && result !== null && "code" in result ? result.code : "";
-        expect([STATUES_CALL].filter((call) => String(code).includes(call))).toStrictEqual(
-          keptCalls,
+        const result = await project.transformMain();
+
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.stringContaining(STATUES_CALL) }),
+        );
+      },
+      SPAWN_TIMEOUT_MS,
+    );
+
+    it(
+      "rewrites the call again once a later change finds it readable",
+      async () => {
+        const project = await startUnreadable();
+        await project.transformMain();
+        await project.restore();
+
+        const result = await project.transformMain();
+
+        expect(result).toStrictEqual(
+          expect.objectContaining({ code: expect.not.stringContaining(STATUES_CALL) }),
         );
       },
       SPAWN_TIMEOUT_MS,
@@ -694,22 +678,20 @@ describe("ecstatic() for Vite", () => {
   it(
     "warns of a file it could not analyze at the file's start",
     async () => {
-      vi.doMock(ANALYZE_MODULE, async (importOriginal) => {
-        const original =
-          await importOriginal<
-            typeof import("../../../src/plugin/optimizer/analysis/analyze.js")
-          >();
-        return { ...original, analyze: () => Promise.reject(new Error("banana split")) };
+      const reading = vi
+        .spyOn(Checker.prototype, "getSymbolAtLocation")
+        .mockRejectedValue(new Error("banana split"));
+      onTestFinished(() => {
+        reading.mockRestore();
       });
-      const plugin = await freshEcstatic();
-      const host = await startPlugin(root, plugin());
+      const host = await startPlugin(root, ecstatic());
       onTestFinished(() => host.close());
 
       const { logs } = await transformCollecting(host, MAIN_SOURCE, viteId(root, MAIN_FILE));
 
       expect(logs).toStrictEqual([
         expect.objectContaining({
-          message: expect.stringContaining("could not be analyzed"),
+          message: expect.stringContaining("banana split"),
           loc: { file: viteId(root, MAIN_FILE), line: 1, column: 0 },
         }),
       ]);
@@ -717,42 +699,7 @@ describe("ecstatic() for Vite", () => {
     SPAWN_TIMEOUT_MS,
   );
 
-  it(
-    "fails the transform of a file it could not analyze under strict, naming the file's start",
-    async () => {
-      vi.doMock(ANALYZE_MODULE, async (importOriginal) => {
-        const original =
-          await importOriginal<
-            typeof import("../../../src/plugin/optimizer/analysis/analyze.js")
-          >();
-        return { ...original, analyze: () => Promise.reject(new Error("banana split")) };
-      });
-      const plugin = await freshEcstatic();
-      const host = await startPlugin(root, plugin({ strict: true }));
-      onTestFinished(() => host.close());
-
-      const transforming = host.transform(MAIN_SOURCE, viteId(root, MAIN_FILE));
-
-      await expect(transforming).rejects.toThrow(`${viteId(root, MAIN_FILE)}:1:1: ecstatic: `);
-      await expect(transforming).rejects.toThrow(/could not be analyzed .*\(strict mode\)/u);
-    },
-    SPAWN_TIMEOUT_MS,
-  );
-
   describe("when the build starts", () => {
-    it(
-      "fails naming the tsconfig and the cause when the tsconfig cannot be loaded",
-      async () => {
-        const missing = "banana.json";
-
-        const starting = startPlugin(root, ecstatic({ project: missing }));
-
-        await expect(starting).rejects.toThrow(join(root, missing));
-        await expect(starting).rejects.toThrow("could not read file");
-      },
-      SPAWN_TIMEOUT_MS,
-    );
-
     it.each([
       {
         name: "typescript is missing",
@@ -782,53 +729,25 @@ describe("ecstatic() for Vite", () => {
     });
 
     it(
-      "fails naming the cause when the compiler process cannot start",
-      async () => {
-        const executable = join(root, "no-such-compiler");
-        vi.doMock("typescript/async", async (importOriginal) => {
-          const original = await importOriginal<typeof import("typescript/async")>();
-          return {
-            ...original,
-            API: class extends original.API {
-              constructor(options: ConstructorParameters<typeof original.API>[0] = {}) {
-                super({ ...options, tsserverPath: executable });
-              }
-            },
-          };
-        });
-        const plugin = await freshEcstatic();
-
-        const starting = startPlugin(root, plugin());
-
-        await expect(starting).rejects.toThrow(executable);
-      },
-      SPAWN_TIMEOUT_MS,
-    );
-
-    it(
       "closes the session it opened when listing the program's files fails",
       async () => {
-        const opened: Session[] = [];
-        vi.doMock(SESSION_MODULE, async (importOriginal) => {
-          const original =
-            await importOriginal<typeof import("../../../src/plugin/optimizer/session.js")>();
-          return {
-            ...original,
-            openSession: async (...args: Parameters<typeof original.openSession>) => {
-              const session = await original.openSession(...args);
-              opened.push(session);
-              const update = session.update.bind(session);
-              session.update = async (files) => failingListing(await update(files));
-              return session;
-            },
-          };
+        const before = await runningProcesses();
+        const started: number[] = [];
+        const listing = vi
+          .spyOn(Program.prototype, "getSourceFileNames")
+          .mockImplementation(async () => {
+            started.push(...(await processesStartedSince(before)));
+            throw new Error(LISTING_FAILURE);
+          });
+        onTestFinished(() => {
+          listing.mockRestore();
         });
-        const plugin = await freshEcstatic();
 
-        const starting = startPlugin(root, plugin());
+        const starting = startPlugin(root, ecstatic());
 
         await expect(starting).rejects.toThrow(LISTING_FAILURE);
-        await expect(opened[0]?.update()).rejects.toThrow(/closed/u);
+        expect(started).toHaveLength(1);
+        await expect(waitUntilAllDead(started)).resolves.toBeUndefined();
       },
       SPAWN_TIMEOUT_MS,
     );

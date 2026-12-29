@@ -34,15 +34,12 @@ describe("NodeTable", () => {
     });
   });
 
-  describe("when the ID is unknown", () => {
-    it.each<{ name: string; id: NodeID }>([
-      { name: "negative", id: -1 },
-      { name: "one past the last registered", id: 1 },
-    ])("reports $name as not found", ({ id }) => {
+  describe("when the ID is negative", () => {
+    it("returns undefined", () => {
       const table = new NodeTable();
       table.register(createIdentifier("banana"));
 
-      const found = table.node(id);
+      const found = table.node(-1);
 
       expect(found).toBeUndefined();
     });

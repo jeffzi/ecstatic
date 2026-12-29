@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
-import { EmitProject, everyRun, RUN_TIMEOUT_MS, type RunCase } from "./emit-project.js";
+import { EmitProject, everyMode, RUN_TIMEOUT_MS, type RunCase } from "./emit-project.js";
 
 let project: EmitProject;
 
@@ -130,23 +130,6 @@ const PATTERN_CASES: readonly RunCase[] = [
     expected: { trace: [1, 12, 0, 16, 0, 4, 0, 8], xs: [4, 12] },
   },
   {
-    name: "shorthand slot parameters alias the records, so writes through them reach the columns",
-    source: `export function scenario(): unknown {
-    const movers = register(createWorld(), Mover);
-    const ids = [
-        spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 2, dy: 0 } }),
-        spawn(movers, { Position: { x: 3, y: 0 }, Velocity: { dx: 4, dy: 0 } }),
-    ];
-    each(movers, ({ Position, Velocity }) => {
-        Position.x += Velocity.dx;
-        Velocity.dx = 0;
-    });
-    return { xs: ids.map((id) => get(movers, id, Position.x)), dxs: ids.map((id) => get(movers, id, Velocity.dx)) };
-}
-`,
-    expected: { xs: [3, 7], dxs: [0, 0] },
-  },
-  {
     name: "parameter defaults see the enclosing scope but not the names the body declares",
     source: `export function scenario(): unknown {
     const pins = register(createWorld(), Pinned);
@@ -165,68 +148,103 @@ const PATTERN_CASES: readonly RunCase[] = [
     expected: [101, 100, 200, 6, 5, 200],
   },
   {
-    name: "a parameter pattern destructuring a disabled optional slot throws a TypeError before the body runs",
+    name: "pattern bindings are fresh on every row",
     source: `export function scenario(): unknown {
-    const { storage } = guarded();
-    const trace: unknown[] = [];
-    try {
-        // @ts-expect-error -- the type rejects destructuring an optional slot, which the runtime does when it is disabled
-        each(storage, ({ Shield: { hp } }) => {
-            trace.push(hp);
-        });
-    } catch (error) {
-        trace.push(error instanceof TypeError);
-    }
-    return trace;
-}
-`,
-    expected: [true],
-  },
-  {
-    name: "an expression-bodied callback destructures tags, an optional alias, and depth-one reads",
-    source: `export function scenario(): unknown {
-    const { storage } = guarded();
-    const trace: unknown[] = [];
-    each(storage, ({ Stunned, Boost, Shield, Position: { x }, Flags: { on } }) => trace.push(Stunned, Boost, Shield?.hp, Shield === undefined, x, on));
-    return trace;
-}
-`,
-    expected: [true, null, null, true, 2, false, true, true, 5, false, 1, true],
-  },
-  {
-    name: "pattern bindings are fresh on every row, and a pattern at depth two runs on the field value",
-    source: `export function scenario(): unknown {
-    const statues = register(createWorld(), Statue);
-    spawn(statues, { Position: { x: 1, y: 0 }, Label: { text: "ab" } });
-    spawn(statues, { Position: { x: 2, y: 0 }, Label: { text: "cde" } });
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    spawn(movers, { Position: { x: 2, y: 0 }, Velocity: { dx: 0, dy: 0 } });
     const reads: (() => unknown)[] = [];
-    each(statues, ({ Position: { x }, Label: { text: { length: size } } }) => {
-        reads.push(() => [x, size]);
+    each(movers, ({ Position: { x } }) => {
+        reads.push(() => x);
     });
     return reads.map((read) => read());
 }
 `,
-    expected: [
-      [2, 3],
-      [1, 2],
-    ],
+    expected: [2, 1],
   },
   {
-    name: "the data fields of required and optional relation slots destructure like a component's",
+    name: "a pattern at depth two runs on the field value",
     source: `export function scenario(): unknown {
-    const world = createWorld();
-    const anchor = spawn(register(world, Mover), { Position: { x: 0, y: 0 } });
-    const tethered = register(world, Tethered);
-    spawn(tethered, { Tether: { target: anchor, slack: 2 }, Leash: { target: anchor, length: 4 } });
-    spawn(tethered, { Tether: { target: anchor, slack: 5 } });
-    const trace: unknown[] = [];
-    each(tethered, ({ Tether: { slack }, Leash }) => {
-        trace.push(slack, Leash?.length);
+    const statues = register(createWorld(), Statue);
+    spawn(statues, { Position: { x: 1, y: 0 }, Label: { text: "ab" } });
+    spawn(statues, { Position: { x: 2, y: 0 }, Label: { text: "cde" } });
+    const sizes: number[] = [];
+    each(statues, ({ Label: { text: { length: size } } }) => {
+        sizes.push(size);
     });
-    return trace;
+    return sizes;
 }
 `,
-    expected: [5, null, 2, 4],
+    expected: [3, 2],
+  },
+  {
+    name: "a pattern after a this parameter binds the view's columns, not outer names",
+    source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    spawn(movers, { Position: { x: 2, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const x = 100;
+    const seen: number[] = [];
+    each(movers, function (this: void, { Position: { x } }) {
+        seen.push(x);
+    });
+    return [seen, x];
+}
+`,
+    expected: [[2, 1], 100],
+  },
+  {
+    name: "an empty pattern binds nothing, as a parameter, a declaration, or a nested pattern",
+    source: `export function scenario(): unknown {
+    const movers = register(createWorld(), Mover);
+    spawn(movers, { Position: { x: 1, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    spawn(movers, { Position: { x: 2, y: 0 }, Velocity: { dx: 0, dy: 0 } });
+    const seen: unknown[] = [];
+    each(movers, ({}) => {
+        seen.push("parameter");
+    });
+    each(movers, ({ Position: {} }) => {
+        seen.push("nested");
+    });
+    each(movers, (e) => {
+        const {} = e;
+        const {} = e.Position;
+        let { Position: {} } = e;
+        const {} = e.Velocity, { x } = e.Position;
+        seen.push(x);
+    });
+    each(movers, (e) => {
+        for (const {} = e.Position; seen.length < 8; ) seen.push("header");
+    });
+    return seen;
+}
+`,
+    expected: ["parameter", "parameter", "nested", "nested", 2, 1, "header", "header"],
+  },
+  {
+    name: "an empty pattern nested on a disabled optional slot throws a TypeError",
+    source: `export function scenario(): unknown {
+    const { storage } = guarded();
+    const seen: unknown[] = [];
+    each(storage, (e) => {
+        try {
+            const { Shield: {} } = e;
+            seen.push("enabled");
+        } catch (error) {
+            seen.push(error instanceof TypeError);
+        }
+    });
+    try {
+        each(storage, ({ Shield: {} }) => {
+            seen.push("enabled");
+        });
+    } catch (error) {
+        seen.push(error instanceof TypeError);
+    }
+    return seen;
+}
+`,
+    expected: [true, "enabled", true],
   },
 ];
 
@@ -235,9 +253,9 @@ describe("EmitFile", () => {
     it.each(PATTERN_CASES)(
       "lowers destructuring as the runtime evaluates it: $name",
       async ({ source, expected }) => {
-        const results = await project.runEverySetting(source);
+        const results = await project.runEveryMode(source);
 
-        expect(results).toStrictEqual(everyRun(expected));
+        expect(results).toStrictEqual(everyMode(expected));
       },
       RUN_TIMEOUT_MS,
     );

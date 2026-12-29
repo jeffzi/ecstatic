@@ -44,6 +44,7 @@ import { isDestructuringAssignment, literalElementKey, patternKey, refersTo } fr
 import { type PackageRoots, recognize } from "./roots.js";
 import { resolveStorageShape } from "./shape.js";
 import {
+  admitsNumeric,
   anyReadRuns,
   cloneSafe,
   dataOnly,
@@ -182,9 +183,17 @@ const SAFE_KINDS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.TypeAliasDeclaration,
 ]);
 
+/** The assignments that store their right operand as it is. */
+const STORING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
+  SyntaxKind.EqualsToken,
+  SyntaxKind.AmpersandAmpersandEqualsToken,
+  SyntaxKind.BarBarEqualsToken,
+  SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
 /**
- * Binary operators that convert no operand: assignment, the logical operators and their
- * assignments, the comma, and strict equality.
+ * Binary operators that convert no operand and store none: the logical operators, the comma, and
+ * strict equality.
  */
 const NON_CONVERTING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.AmpersandAmpersandToken,
@@ -193,9 +202,6 @@ const NON_CONVERTING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
   SyntaxKind.CommaToken,
   SyntaxKind.EqualsEqualsEqualsToken,
   SyntaxKind.ExclamationEqualsEqualsToken,
-  SyntaxKind.AmpersandAmpersandEqualsToken,
-  SyntaxKind.BarBarEqualsToken,
-  SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
 /** Loose equality operators, which compare against `null` or `undefined` without converting. */
@@ -424,11 +430,12 @@ class HazardWalker {
 
   /**
    * The hazard points of a binary expression: an array or object destructuring assignment (the
-   * iterator protocol, or reads through getters), and an operator with an object operand, which it
-   * converts to a primitive or, for the right operand of `in` and `instanceof`, always an object,
-   * probes through a proxy trap or `Symbol.hasInstance`. Loose
-   * equality with `null` or `undefined` compares without converting the other operand, so a
-   * presence test of an optional slot, `e.C == null`, stays hazard-free.
+   * iterator protocol, or reads through getters), an object stored where a typed array can convert
+   * it, and an operator with an object operand, which it converts to a
+   * primitive or, for the right operand of `in` and `instanceof`, always an object, probes through
+   * a proxy trap or `Symbol.hasInstance`. Loose equality with `null` or `undefined` compares
+   * without converting the other operand, so a presence test of an optional slot, `e.C == null`,
+   * stays hazard-free.
    *
    * @param node - The binary expression.
    * @returns The node it records: itself or its assignment pattern, or undefined when it records
@@ -438,11 +445,32 @@ class HazardWalker {
    */
   async #binaryPoint(node: BinaryExpression): Promise<Node | undefined> {
     const operator = node.operatorToken.kind;
-    if (operator === SyntaxKind.EqualsToken) {
-      return isDestructuringAssignment(node) ? node.left : undefined;
-    }
+    if (isDestructuringAssignment(node)) return node.left;
+    if (STORING_OPERATORS.has(operator)) return await this.#storePoint(node);
     if (NON_CONVERTING_OPERATORS.has(operator)) return undefined;
     return await this.#conversionPoint(node, LOOSE_EQUALITY_OPERATORS.has(operator));
+  }
+
+  /**
+   * The hazard point of an assignment that stores its right operand as it is. A typed array
+   * converts an object stored into it to a number, whether the assignment names its element or a
+   * field of a view, this callback's or an enclosing one's. No type tells such a target from a plain
+   * object's property, so every property or element whose type admits a number counts as one.
+   *
+   * @param node - The assignment.
+   * @returns `node`, or undefined when its target is a variable or admits no number, or it stores a
+   *   primitive.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
+   */
+  async #storePoint(node: BinaryExpression): Promise<Node | undefined> {
+    const target = skipErased(node.left);
+    if (isIdentifier(target)) return undefined;
+    const [admitsNumber, primitive] = await Promise.all([
+      this.#typeOf(target).then(admitsNumeric),
+      this.#primitive(node.right),
+    ]);
+    return unless(node, !admitsNumber || primitive);
   }
 
   /**
@@ -554,8 +582,8 @@ class HazardWalker {
 
   async #argumentSafe(reads: Reads, arg: Expression): Promise<boolean> {
     const type = await this.#typeOf(arg);
-    if (reads.clone) return await cloneSafe(this.#checker, type, new Set());
-    return await dataOnly(this.#checker, type, reads.depth);
+    if (reads.clone) return await cloneSafe(this.#checker, type, arg, new Set());
+    return await dataOnly(this.#checker, type, arg, reads.depth);
   }
 
   /**

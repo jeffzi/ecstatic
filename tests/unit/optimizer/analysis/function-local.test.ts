@@ -263,6 +263,13 @@ const UNRECORDED_CASES: readonly Case[] = [
     marks: [],
   },
   {
+    name: "arguments as a property name",
+    body: `each(s, function (e) {
+	register({ arguments: 1 });
+});`,
+    marks: [],
+  },
+  {
     name: "a shorthand arguments property in a nested non-arrow function",
     body: `each(s, function (e) {
 	(function () { register({ arguments }); })();

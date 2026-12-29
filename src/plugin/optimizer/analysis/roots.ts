@@ -140,7 +140,7 @@ export async function hasDroppableCallee(checker: Checker, call: CallExpression)
  * @param callee - The call's callee.
  * @returns The identifier, or undefined for any other callee shape.
  */
-function calleeName(callee: Node): Identifier | undefined {
+export function calleeName(callee: Node): Identifier | undefined {
   if (isIdentifier(callee)) return callee;
   if (isPropertyAccessExpression(callee) && isIdentifier(callee.name)) return callee.name;
   return undefined;

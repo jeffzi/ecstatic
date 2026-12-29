@@ -9,10 +9,13 @@ import {
 
 import {
   apparentType,
+  baseConstraint,
   baseTypeOfLiteral,
   type Checker,
   type CheckerSymbol,
   declarationsOf,
+  indexValueTypes,
+  intersectionMembers,
   isArrayLike,
   nonNullableType,
   propertiesOfType,
@@ -34,7 +37,12 @@ import {
 import {
   isAnyOrUnknown,
   isBooleanType,
+  isNever,
+  isNullishOrVoid,
   isNumberType,
+  isObjectType,
+  isOpenType,
+  isOptionalSymbol,
   isSymbolKeyed,
   symbolName,
 } from "./checker-fields.js";
@@ -162,18 +170,53 @@ function joinsUndefined(type: TypeNode | undefined): boolean {
 }
 
 /**
- * The column kind a field's value type is stored in: boolean and number get numeric columns,
- * anything else, `undefined`-including unions among them, a plain array.
+ * The column kind a value type pins. The runtime picks a column from the field's default, so a type
+ * admitting defaults of different kinds pins none.
  *
  * @param checker - Checker that produced `type`.
- * @param type - The field's value type.
- * @returns The field's column kind.
+ * @param type - The value type of a field, or a member of one.
+ * @returns `"boolean"` or `"number"`, a branded one included, both stored in numeric columns;
+ *   `"plain"`, stored in a plain array, for any other closed type and for a union with `null` or
+ *   `undefined`, which only a reference holds; undefined for `any`, `unknown`, `never`, a union of
+ *   several kinds, and an open type whose constraint pins no kind.
+ * @throws When the compiler process has exited.
  */
-async function fieldKind(checker: Checker, type: Type): Promise<FieldKind> {
+async function fieldKind(checker: Checker, type: Type): Promise<FieldKind | undefined> {
   const base = await baseTypeOfLiteral(checker, type);
+  if (isAnyOrUnknown(base) || isNever(base)) return undefined;
   if (isBooleanType(base)) return "boolean";
   if (isNumberType(base)) return "number";
-  return "plain";
+  if (isOpenType(base)) {
+    const constraint = await baseConstraint(checker, base);
+    return constraint === undefined ? undefined : await fieldKind(checker, constraint);
+  }
+  const members = await unionMembers(base);
+  if (members !== undefined) {
+    if (members.some((member) => isNullishOrVoid(member))) return "plain";
+    return sharedKind(await fieldKinds(checker, members));
+  }
+  const parts = await intersectionMembers(base);
+  if (parts === undefined) return "plain";
+  const kinds = await fieldKinds(checker, parts);
+  return kinds.find((kind) => kind === "number" || kind === "boolean") ?? sharedKind(kinds);
+}
+
+async function fieldKinds(
+  checker: Checker,
+  types: readonly Type[],
+): Promise<(FieldKind | undefined)[]> {
+  return await Promise.all(types.map(async (type) => await fieldKind(checker, type)));
+}
+
+/**
+ * The one kind every item of a list holds.
+ *
+ * @param kinds - The kinds, undefined where a type pins none.
+ * @returns The kind, or undefined when two items differ or any of them is undefined.
+ */
+function sharedKind(kinds: readonly (FieldKind | undefined)[]): FieldKind | undefined {
+  const [first, ...rest] = kinds;
+  return rest.every((kind) => kind === first) ? first : undefined;
 }
 
 /**
@@ -377,7 +420,9 @@ class ShapeResolver {
     // The component meta is declared optional, so its type includes undefined.
     const fieldsType = await this.#property(await nonNullableType(this.#checker, meta), "fields");
     if (fieldsType === undefined) return undefined;
-    return { name, fields: await this.#fields(fieldsType), relation: relationMeta !== undefined };
+    const fields = await this.#fields(fieldsType);
+    if (fields === undefined) return undefined;
+    return { name, fields, relation: relationMeta !== undefined };
   }
 
   /**
@@ -385,16 +430,37 @@ class ShapeResolver {
    * property is no field: the runtime enumerates only string keys.
    *
    * @param type - A component's fields type.
-   * @returns The fields, each with its column kind.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @returns The fields, each with its column kind, or undefined when the type admits fields it
+   *   does not list, a field is optional, so the component can lack it, or a field's type pins no
+   *   kind.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
-  async #fields(type: Type): Promise<Field[]> {
-    const properties = await propertiesOfType(this.#checker, type);
-    return await Promise.all(
-      properties
-        .filter((property) => !isSymbolKeyed(property))
-        .map(async (property) => await this.#field(property)),
+  async #fields(type: Type): Promise<Field[] | undefined> {
+    if (!(await this.#listsEveryField(type))) return undefined;
+    const properties = (await propertiesOfType(this.#checker, type)).filter(
+      (property) => !isSymbolKeyed(property),
     );
+    if (properties.some((property) => isOptionalSymbol(property))) return undefined;
+    const fields = await Promise.all(
+      properties.map(async (property) => await this.#field(property)),
+    );
+    return resolvedAll(fields);
+  }
+
+  /**
+   * Whether the properties of a component's fields type are all the fields the component can have.
+   * An index signature admits others, except one valued `never`, which is how a tag's fields type
+   * says it has none.
+   *
+   * @param type - A component's fields type.
+   * @returns Whether they are; `false` for `any`, a type parameter, or an intersection with one.
+   * @throws When the compiler process has exited.
+   */
+  async #listsEveryField(type: Type): Promise<boolean> {
+    const parts = (await intersectionMembers(type)) ?? [type];
+    if (!parts.every((part) => isObjectType(part))) return false;
+    return (await indexValueTypes(this.#checker, type)).every((value) => isNever(value));
   }
 
   /**
@@ -404,17 +470,18 @@ class ShapeResolver {
    * `number` and would otherwise read as a numeric column.
    *
    * @param property - A property of a component's fields type.
-   * @returns The field with its column kind.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @returns The field with its column kind, or undefined when its type pins none.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
-  async #field(property: CheckerSymbol): Promise<Field> {
+  async #field(property: CheckerSymbol): Promise<Field | undefined> {
     const [, type, isRef] = await Promise.all([
       consultDeclarations(property, this.files),
       typeOfSymbol(this.#checker, property),
       this.#isRefField(property),
     ]);
     const kind = isRef ? "plain" : await fieldKind(this.#checker, type);
-    return { name: symbolName(property), kind };
+    return kind === undefined ? undefined : { name: symbolName(property), kind };
   }
 
   /**

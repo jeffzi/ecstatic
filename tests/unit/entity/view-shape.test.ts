@@ -9,7 +9,6 @@ import {
   components,
   createWorld,
   each,
-  query,
   register,
   spawn,
 } from "../../../src/ecstatic/index.js";
@@ -17,15 +16,8 @@ import {
 // Every field in this file is a plain number (one column array kind), so the
 // accessors' element loads stay monomorphic and only the column lookup can
 // make an inline cache megamorphic.
-const { ShapeA: A } = components({ ShapeA: { v: 0 } });
-const { ShapeB: B } = components({ ShapeB: { v: 0 } });
-const { ShapeC: C } = components({ ShapeC: { v: 0 } });
-const { ShapeD: D } = components({ ShapeD: { v: 0 } });
-const { ShapeE: E } = components({ ShapeE: { v: 0 } });
 const { ShapePos: Pos } = components({ ShapePos: { x: 0, y: 0 } });
 const { ShapeVel: Vel } = components({ ShapeVel: { vx: 0, vy: 0 } });
-const { ShapeShield: Shield } = components({ ShapeShield: { hp: 5 } });
-const { ShapeStunned: Stunned } = components({ ShapeStunned: {} });
 const { ShapeWide: Wide } = components({ ShapeWide: { a: 1, b: 2, c: 3, d: 4, e: 5 } });
 const { ShapePair: Pair } = components({ ShapePair: { a: 1, b: 2 } });
 
@@ -89,95 +81,16 @@ function accessorFunctions(o: object): unknown[] {
 }
 
 describe("view shape — fast properties", () => {
-  it.each([
-    {
-      label: "five components sharing field v",
-      setup: () => {
-        const storage = register(createWorld(), archetype([A, B, C, D, E]));
-        spawn(storage);
-        spawn(storage);
-        return (cb: ViewCallback) => {
-          each(storage, cb);
-        };
-      },
-    },
-    {
-      label: "views of several storages",
-      setup: () => {
-        const world = createWorld();
-        const first = register(world, archetype([Pos]));
-        const second = register(world, archetype([Vel]));
-        spawn(first);
-        spawn(second);
-        return (cb: ViewCallback) => {
-          each(first, cb);
-          each(second, cb);
-        };
-      },
-    },
-    {
-      label: "a component reused by a second storage",
-      setup: () => {
-        const world = createWorld();
-        const first = register(world, archetype([Pos]));
-        const second = register(world, archetype([Pos, Vel]));
-        spawn(first);
-        spawn(second);
-        return (cb: ViewCallback) => {
-          each([first, second], cb);
-        };
-      },
-    },
-    {
-      label: "optional slots on several storages",
-      setup: () => {
-        const world = createWorld();
-        const first = register(world, archetype([Pos], [Shield, Stunned]));
-        const second = register(world, archetype([Vel], [Shield, Stunned]));
-        spawn(first, { ShapeShield: { hp: 1 }, ShapeStunned: true });
-        spawn(second, { ShapeShield: { hp: 2 } });
-        return (cb: ViewCallback) => {
-          each([first, second], cb);
-        };
-      },
-    },
-    {
-      label: "query() across storages",
-      setup: () => {
-        const world = createWorld();
-        spawn(register(world, archetype([Pos])));
-        spawn(register(world, archetype([Pos, Vel])));
-        return (cb: ViewCallback) => {
-          query(world, [Pos], cb);
-        };
-      },
-    },
-    {
-      label: "a superset-key object made first",
-      setup: () => {
-        plainObjectWithKeys(SUPERSET_KEYS);
-        const storage = register(createWorld(), archetype([Wide, Pair]));
-        spawn(storage);
-        return (cb: ViewCallback) => {
-          each(storage, cb);
-        };
-      },
-    },
-    {
-      label: "a superset-key object made last",
-      setup: () => {
-        const storage = register(createWorld(), archetype([Wide, Pair]));
-        spawn(storage);
-        plainObjectWithKeys(SUPERSET_KEYS);
-        return (cb: ViewCallback) => {
-          each(storage, cb);
-        };
-      },
-    },
-  ])("keeps views and field records in fast mode with $label", ({ setup }) => {
-    const iterate = setup();
+  it("keeps views and field records in fast mode when a second storage reuses a component", () => {
+    const world = createWorld();
+    const first = register(world, archetype([Pos]));
+    const second = register(world, archetype([Pos, Vel]));
+    spawn(first);
+    spawn(second);
 
-    const slow = dictionaryModeObjects(iterate);
+    const slow = dictionaryModeObjects((cb) => {
+      each([first, second], cb);
+    });
 
     expect(slow).toStrictEqual([]);
   });

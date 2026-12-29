@@ -21,6 +21,7 @@ import {
   isUnionType,
   type Project,
   SignatureKind,
+  type RetainedSourceFile,
   type Snapshot,
   type Symbol as CheckerSymbol,
   SymbolFlags,
@@ -30,7 +31,7 @@ import {
 
 import { compilerFileName, nativeFileName } from "./file-names.js";
 
-export type { API, Checker, CheckerSymbol, Snapshot, Type };
+export type { API, Checker, CheckerSymbol, Project, RetainedSourceFile, Snapshot, Type };
 export { isStringLiteralType, SymbolFlags, TypeFlags };
 
 // ---------------------------------------------------------------------------
@@ -311,32 +312,30 @@ export function configuredProject(snapshot: Snapshot, tsconfig: string): Project
 }
 
 /**
- * Derives a snapshot that reads `files` in place of the disk, treats `removed` as missing, and
- * re-reads `changed` from the disk. Earlier layers carry forward, so `snapshot`'s served text stays
- * served unless `files` replaces it or `removed` names it.
+ * Derives a snapshot that reads `files` in place of the disk and re-reads `changed` from the disk.
+ * Earlier layers carry forward, so `snapshot`'s served text stays served unless `files` replaces it.
  *
  * @param snapshot - Snapshot the update builds on.
  * @param files - Text to serve, keyed by absolute file name.
- * @param changed - Absolute names of files changed on disk since `snapshot`.
- * @param removed - Absolute names of files to treat as missing, whatever the disk holds.
- * @returns The new snapshot, its programs rebuilt.
+ * @param changed - Absolute names of files changed on disk since `snapshot`, created ones too;
+ *   `"all"` when any file may have.
+ * @returns The new snapshot, its programs rebuilt, or `snapshot` itself when the compiler answers
+ *   with it.
  * @throws When the compiler process has exited.
  */
 export async function updateSnapshot(
   snapshot: Snapshot,
   files: Readonly<Record<string, string>>,
-  changed: readonly string[],
-  removed: readonly string[],
+  changed: readonly string[] | "all",
 ): Promise<Snapshot> {
   const served: Record<string, string> = {};
   for (const [name, text] of Object.entries(files)) served[compilerFileName(name)] = text;
+  const names = changed === "all" ? [] : changed.map((name) => compilerFileName(name));
   return await snapshot.update({
-    fileSystem: {
-      kind: "layer",
-      files: served,
-      removedPaths: removed.map((name) => compilerFileName(name)),
-    },
-    fileNotifications: { changed: changed.map((name) => compilerFileName(name)) },
+    fileSystem: { kind: "layer", files: served },
+    // The compiler looks for a file whose directory was missing again only once told it was created.
+    fileNotifications:
+      changed === "all" ? { invalidateAll: true } : { changed: names, created: names },
     // Without it the snapshot keeps the program built before the update.
     ensurePrograms: true,
   });
@@ -365,6 +364,18 @@ export async function projectSourceFile(project: Project, file: string): Promise
   const source = await project.program.getSourceFile(compilerFileName(file));
   if (source === undefined) throw new Error(`${file} is not part of the project`);
   return source;
+}
+
+/**
+ * The text of `file` as the program holds it.
+ *
+ * @param project - Project whose program to look in.
+ * @param file - Absolute file name.
+ * @returns The text, or undefined when `file` is not part of the program.
+ * @throws When the compiler process has exited.
+ */
+export async function projectText(project: Project, file: string): Promise<string | undefined> {
+  return (await project.program.getSourceFile(compilerFileName(file)))?.text;
 }
 
 /**
@@ -408,21 +419,30 @@ export async function programErrors(project: Project): Promise<string> {
 }
 
 /**
- * Parses a file from disk outside any program. The parse stays available until the process ends.
+ * Parses `text` outside any program and keeps the parse available until it is released.
  *
  * @param api - Client of the compiler process.
- * @param file - Absolute file name.
- * @returns The parsed source file.
- * @throws When the file cannot be read, naming it.
+ * @param file - The name to parse `text` under, whose extension sets the script kind.
+ * @param text - The text to parse.
+ * @returns The parse, for {@link release} to end.
+ * @throws When the compiler process has exited.
  */
-export async function parseFile(api: API, file: string): Promise<SourceFile> {
-  try {
-    const { sourceFile } = await api.createSourceFileFromFile(compilerFileName(file));
-    return sourceFile;
-  } catch (error) {
-    // The compiler names the file in its own spelling, which differs from `file`'s on Windows.
-    throw new Error(`cannot parse ${file}: ${String(error)}`, { cause: error });
-  }
+export async function parseRetained(
+  api: API,
+  file: string,
+  text: string,
+): Promise<RetainedSourceFile> {
+  return await api.createSourceFile(compilerFileName(file), text);
+}
+
+/**
+ * Lets the compiler process free a snapshot or a retained parse. Releasing again does nothing.
+ *
+ * @param held - The snapshot or parse nothing uses any more.
+ * @throws When the compiler process has exited.
+ */
+export async function release(held: Snapshot | RetainedSourceFile): Promise<void> {
+  await held.dispose();
 }
 
 /**
@@ -436,8 +456,8 @@ export async function parseFile(api: API, file: string): Promise<SourceFile> {
  * @throws When the compiler process has exited.
  */
 export async function parseText(api: API, fileName: string, text: string): Promise<SourceFile> {
-  const retained = await api.createSourceFile(compilerFileName(fileName), text);
-  await retained.dispose();
+  const retained = await parseRetained(api, fileName, text);
+  await release(retained);
   return retained.sourceFile;
 }
 
@@ -500,7 +520,8 @@ export async function resolveSymbol(
  *
  * @param checker - Checker that produced `symbol`.
  * @param symbol - Symbol to follow; undefined stands for none.
- * @returns The declaring symbol: `symbol` itself when it is no alias.
+ * @returns The declaring symbol: `symbol` itself when it is no alias, undefined when an alias names
+ *   nothing.
  * @throws When the compiler process has exited.
  */
 export async function resolveAlias(
@@ -508,7 +529,9 @@ export async function resolveAlias(
   symbol: CheckerSymbol | undefined,
 ): Promise<CheckerSymbol | undefined> {
   if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return symbol;
-  return await checker.getAliasedSymbol(symbol);
+  const declaring = await checker.getAliasedSymbol(symbol);
+  // The compiler answers an alias that names nothing with a stand-in that nothing declares.
+  return declaring.declarations.length === 0 ? undefined : declaring;
 }
 
 /**
@@ -649,6 +672,49 @@ export async function propertiesOfType(
 }
 
 /**
+ * The declared properties behind `symbol`: for a property a mapped type copies from another type,
+ * the property it copies, and for one of a union or intersection, each member's.
+ *
+ * @param checker - Checker that produced `symbol`.
+ * @param symbol - Property to trace.
+ * @returns The properties; `symbol` alone when nothing is behind it.
+ * @throws When the compiler process has exited.
+ */
+export async function rootSymbols(
+  checker: Checker,
+  symbol: CheckerSymbol,
+): Promise<readonly CheckerSymbol[]> {
+  return await checker.getRootSymbols(symbol);
+}
+
+/**
+ * The global type named `name`, whatever a module declares under the same name.
+ *
+ * @param checker - Checker of the program to search.
+ * @param name - Name of the type.
+ * @returns The type's symbol, or undefined when the program has no such global type.
+ * @throws When the compiler process has exited.
+ */
+export async function globalType(
+  checker: Checker,
+  name: string,
+): Promise<CheckerSymbol | undefined> {
+  return await checker.resolveName(name, SymbolFlags.Type);
+}
+
+/**
+ * The value types of the index signatures of `type`.
+ *
+ * @param checker - Checker that produced `type`.
+ * @param type - Type to inspect.
+ * @returns The value type of each index signature; empty when `type` declares none.
+ * @throws When the compiler process has exited.
+ */
+export async function indexValueTypes(checker: Checker, type: Type): Promise<readonly Type[]> {
+  return (await checker.getIndexInfosOfType(type)).map(({ valueType }) => valueType);
+}
+
+/**
  * The type of the value `symbol` declares.
  *
  * @param checker - Checker that produced `symbol`.
@@ -742,6 +808,18 @@ export async function typeAtLocation(checker: Checker, node: Node): Promise<Type
  */
 export async function apparentType(checker: Checker, type: Type): Promise<Type> {
   return await checker.getApparentType(type);
+}
+
+/**
+ * The constraint every instantiation of an open type satisfies, such as a type parameter's.
+ *
+ * @param checker - Checker that produced `type`.
+ * @param type - Type to resolve.
+ * @returns The constraint with its own type parameters resolved, or undefined when there is none.
+ * @throws When the compiler process has exited.
+ */
+export async function baseConstraint(checker: Checker, type: Type): Promise<Type | undefined> {
+  return await checker.getBaseConstraintOfType(type);
 }
 
 /**

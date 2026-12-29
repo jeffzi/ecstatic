@@ -154,7 +154,20 @@ export function releaseHeld(base: number): void {
   top = base;
 }
 
-function fillRows(col: { [i: number]: unknown }, row: number, count: number, value: unknown): void {
+/**
+ * Write one value into a run of consecutive rows of a column.
+ *
+ * @param col - Column written.
+ * @param row - First dense row written.
+ * @param count - Number of consecutive rows written.
+ * @param value - The value every row gets.
+ */
+export function fillRows(
+  col: { [i: number]: unknown },
+  row: number,
+  count: number,
+  value: unknown,
+): void {
   for (let i = 0; i < count; i++) {
     col[row + i] = value;
   }

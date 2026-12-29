@@ -1,6 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
 
-import { sourceFileName } from "../../../../src/plugin/optimizer/compiler.js";
+import { API } from "typescript/async";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+
 import { loadDebug } from "../../../../src/plugin/optimizer/emit/debug.js";
 import type { Session } from "../../../../src/plugin/optimizer/session.js";
 import {
@@ -8,14 +10,11 @@ import {
   closeProject,
   openProject,
   projectPath,
-  runtimeProject,
   SPAWN_TIMEOUT_MS,
   writeProject,
 } from "../project.js";
 
 const DEBUG_FILE = "src/ecstatic/debug.ts";
-
-const NO_DEBUG = "no top-level DEBUG declaration with an initializer";
 
 let session: Session;
 
@@ -28,50 +27,57 @@ beforeAll(async () => {
 
 afterAll(() => closeProject(session));
 
+/**
+ * Counts the parses requested of the compiler until the current test finishes.
+ *
+ * @returns Reads the count so far.
+ */
+function recordParses(): () => number {
+  const spies = [
+    vi.spyOn(API.prototype, "createSourceFile"),
+    vi.spyOn(API.prototype, "createSourceFileFromFile"),
+  ];
+  onTestFinished(() => {
+    for (const spy of spies) spy.mockRestore();
+  });
+  return () => spies.reduce((count, spy) => count + spy.mock.calls.length, 0);
+}
+
 describe("loadDebug", () => {
   describe("when the runtime root declares a top-level DEBUG with an initializer", () => {
-    it.each([
-      {
-        name: "a single declaration",
-        source: "export const DEBUG: boolean = !(globalThis as { NDEBUG?: unknown }).NDEBUG;\n",
-        initializer: "!(globalThis as { NDEBUG?: unknown }).NDEBUG",
-      },
-      {
-        name: "a later declaration of a list, after other statements",
-        source:
+    it("copies the initializer of a later declaration of a list, after other statements", async () => {
+      const root = writeProject({
+        [DEBUG_FILE]:
           "export function checks(): boolean {\n    return true;\n}\nlet ready = 1, DEBUG = ready > 0;\n",
-        initializer: "ready > 0",
-      },
-    ])("copies the initializer of $name", async ({ source, initializer }) => {
-      const root = writeProject({ [DEBUG_FILE]: source });
+      });
 
       const debug = await loadDebug(session, root);
 
-      expect(sourceFileName(debug.getSourceFile())).toBe(projectPath(root, DEBUG_FILE));
-      expect(debug.getText()).toBe(initializer);
+      expect(debug.getText()).toBe("ready > 0");
     });
 
-    it("copies the initializer from the runtime's own debug module", async () => {
-      const root = writeProject(runtimeProject());
+    it("parses an unchanged module once, however often it is loaded", async () => {
+      const root = writeProject({ [DEBUG_FILE]: "export const DEBUG = 1 > 0;\n" });
+      const parses = recordParses();
+
+      await Promise.all([loadDebug(session, root), loadDebug(session, root)]);
+      await loadDebug(session, root);
+
+      expect(parses()).toBe(1);
+    });
+
+    it("copies the edited initializer after the module changes on disk", async () => {
+      const root = writeProject({ [DEBUG_FILE]: "export const DEBUG = 1 > 0;\n" });
+      await loadDebug(session, root);
+      writeFileSync(projectPath(root, DEBUG_FILE), "export const DEBUG = 2 > 3;\n");
 
       const debug = await loadDebug(session, root);
 
-      const declaration = debug.parent.getText();
-      expect(sourceFileName(debug.getSourceFile())).toBe(projectPath(root, DEBUG_FILE));
-      expect(declaration).toMatch(/^DEBUG\b/u);
-      expect(declaration.endsWith(`= ${debug.getText()}`)).toBe(true);
+      expect(debug.getText()).toBe("2 > 3");
     });
   });
 
   describe("when the runtime root has no DEBUG initializer to copy", () => {
-    it("rejects naming the file when it cannot be read", async () => {
-      const root = writeProject({ "src/ecstatic/index.ts": "export {};\n" });
-
-      const loading = loadDebug(session, root);
-
-      await expect(loading).rejects.toThrow(projectPath(root, DEBUG_FILE));
-    });
-
     it.each([
       { name: "no DEBUG declared", source: "export const CHECKS = true;\n" },
       {
@@ -89,11 +95,10 @@ describe("loadDebug", () => {
       },
     ])("rejects naming the file when it has $name", async ({ source }) => {
       const root = writeProject({ [DEBUG_FILE]: source });
-      const path = projectPath(root, DEBUG_FILE);
 
       const loading = loadDebug(session, root);
 
-      await expect(loading).rejects.toThrow(`${path}: ${NO_DEBUG}`);
+      await expect(loading).rejects.toThrow(projectPath(root, DEBUG_FILE));
     });
   });
 });

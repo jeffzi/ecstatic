@@ -118,6 +118,19 @@ const FORM_ESCAPE_CASES: readonly EscapeCase[] = [
     ],
   },
   {
+    name: "asserted slots and the asserted id assigned",
+    source: `each(enemies, (e: any) => {
+	(e.Position as any) = { x: 1, y: 2 };
+	e.id! = 0;
+	(e.Stunned as any) = true;
+});`,
+    want: [
+      { mark: "e.Position as", kind: "slot-assign" },
+      { mark: "e.id!", kind: "slot-assign" },
+      { mark: "e.Stunned as", kind: "slot-assign" },
+    ],
+  },
+  {
     name: "an optional chain continued past the field",
     source: `each(enemies, (e) => {
 	visit(e.Shield?.label.length);
@@ -162,6 +175,30 @@ const FORM_ESCAPE_CASES: readonly EscapeCase[] = [
       { mark: "e.Velocity.dx of", kind: "target" },
     ],
   },
+  {
+    name: "asserted fields as destructuring-assignment and for-of targets",
+    source: `each(enemies, (e) => {
+	[e.Position.x!] = [9];
+	[e.Shield!.active!] = [false];
+	for (e.Velocity.dx! of xs) visit(0);
+});`,
+    want: [
+      { mark: "e.Position.x!]", kind: "target" },
+      { mark: "e.Shield!.active!]", kind: "target" },
+      { mark: "e.Velocity.dx! of", kind: "target" },
+    ],
+  },
+  {
+    name: "a field deleted through its component, required or optional",
+    source: `each(enemies, (e: any) => {
+	delete e.Position.x;
+	delete e.Shield?.hp;
+});`,
+    want: [
+      { mark: "e.Position.x;", kind: "target" },
+      { mark: "e.Shield?.hp;", kind: "target" },
+    ],
+  },
 ];
 
 const OPERATION_ESCAPE_CASES: readonly EscapeCase[] = [
@@ -181,6 +218,24 @@ each(hooked, (e) => {
     ],
   },
   {
+    name: "a plain field of an optional component called or used as a template tag",
+    source: `import { ref } from "../../src/ecstatic/index.js";
+
+type Run = (...values: unknown[]) => number;
+const Hook = component("Hook", { run: ref<Run>() });
+const hooked = register(createWorld(), archetype([Position], [Hook]));
+each(hooked, (e) => {
+	visit((e.Hook?.run)!());
+	visit((e.Hook?.run)());
+	visit((e.Hook?.run)!\`text\`);
+});`,
+    want: [
+      { mark: "e.Hook?.run)!()", kind: "field-call" },
+      { mark: "e.Hook?.run)()", kind: "field-call" },
+      { mark: "e.Hook?.run)!`", kind: "field-call" },
+    ],
+  },
+  {
     name: "a number field called through a loosely typed view",
     source: `each(enemies, (e: any) => {
 	visit(e.Position.x());
@@ -194,11 +249,13 @@ each(hooked, (e) => {
 	e.Shield.active += 1;
 	e.Shield.active *= 2;
 	e.Shield.active ||= false;
+	(e.Shield.active as any)++;
 });`,
     want: [
       { mark: "e.Shield.active++", kind: "boolean-arithmetic" },
       { mark: "e.Shield.active +=", kind: "boolean-arithmetic" },
       { mark: "e.Shield.active *=", kind: "boolean-arithmetic" },
+      { mark: "e.Shield.active as any", kind: "boolean-arithmetic" },
     ],
   },
 ];

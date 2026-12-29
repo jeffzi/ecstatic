@@ -146,7 +146,11 @@ export interface Site {
   readonly callback: Callback | undefined;
   /** Why the call keeps its runtime call, in recorded order; empty while still a candidate. */
   readonly reasons: readonly Reason[];
-  /** The ecstatic sites inside this call's callback, in source order. */
+  /**
+   * The ecstatic sites inside an `each` or `query` call, its callback and every other operand
+   * alike, in source order; a site inside an inner `each` or `query` is in that one's `nested`.
+   * Empty for every other op, whose inner sites sit beside it.
+   */
   readonly nested: readonly Site[];
   /**
    * One shape for a single storage, one per element for an array literal of storages. Empty for a
@@ -155,8 +159,9 @@ export interface Site {
   readonly shapes: readonly ArchShape[];
   /**
    * The files whose edit can change how the site is rewritten, sorted and without duplicates: those
-   * declaring what analysis consulted, and the modules re-exporting it. The build reports them as
-   * dependencies. Add to it with {@link addDeclarationFile}.
+   * declaring what analysis consulted, and the modules re-exporting it, with
+   * {@link UNRESOLVED_MODULE} and a path when an import on the way names no module. The build
+   * reports them as dependencies. Add to it with {@link addDeclarationFile}.
    */
   readonly declarationFiles: string[];
   /**
@@ -248,6 +253,14 @@ export interface QueryTarget {
 }
 
 /**
+ * Starts the entry that stands among declaration files for a module specifier that names no module:
+ * its file is missing, or holds no import or export yet. The path the specifier names follows it, as
+ * written, extension included; nothing does when the specifier is no path. The compiler does not
+ * tell which files it looked for. No file name starts with it, as file names are absolute.
+ */
+export const UNRESOLVED_MODULE = "unresolved:";
+
+/**
  * Adds a declaration file to a site, keeping its list sorted and free of duplicates.
  *
  * @param site - Site whose `declarationFiles` grows.
@@ -289,8 +302,9 @@ export interface Callback {
    */
   readonly varDecls: readonly NodeID[];
   /**
-   * In source order, the `varDecls` that declare a name the first parameter's object pattern binds:
-   * such a `var` starts with the parameter's value, which a fresh per-row binding would lose.
+   * In source order, the declarations that take over a name the first parameter binds: the
+   * `varDecls` of such a name, which start with the parameter's value, and a function of the body
+   * itself with the view's name, which replaces it.
    */
   readonly paramRedeclarations: readonly NodeID[];
   /**

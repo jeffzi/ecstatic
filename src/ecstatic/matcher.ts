@@ -62,8 +62,7 @@ export function maskSatisfies(
  * storage's matcher for its triple. Growth replaces `matched` on that same object
  * ({@link growMatcherArrays}).
  *
- * @param storage - Storage whose `matchers` and `matcherMatched` lists are searched and, on a
- *   miss, appended to in lockstep.
+ * @param storage - Storage whose `matchers` list is searched and, on a miss, appended to.
  * @param allMask - Optional bits every matching row must have set.
  * @param anyMask - Optional bits of which a matching row needs at least one; 0 means no `any`
  *   constraint.
@@ -100,7 +99,6 @@ export function matcherFor(
   const filterMask = allMask | anyMask | noneMask;
   const m: Matcher = { allMask, anyMask, noneMask, filterMask, matched };
   matchers.push(m);
-  storage.matcherMatched.push(matched);
   return m;
 }
 
@@ -109,7 +107,7 @@ export function matcherFor(
  * Matchers whose `filterMask` doesn't overlap `changedBit` are skipped, and that skip leaves
  * their visit sets intact.
  *
- * @param storage - Storage whose `matchers` and parallel `matcherMatched` arrays are updated.
+ * @param storage - Storage whose matchers' `matched` flags are updated.
  * @param di - Dense row index whose flags are recomputed; must be a live row (`di < storage.n`).
  * @param newMask - The row's complete mask after the change, tested as-is — `storage.mask[di]` is
  *   not read, so callers may write it before or after this call.
@@ -122,15 +120,13 @@ export function refreshMatchersBit(
   newMask: number,
   changedBit: number,
 ): void {
-  const matched = storage.matcherMatched;
   const matchers = storage.matchers;
   const count = matchers.length;
   for (let mi = 0; mi < count; mi++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < count ≤ matchers.length
     const m = matchers[mi]!;
     if ((changedBit & m.filterMask) !== 0) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < count; matched parallel to matchers
-      matched[mi]![di] = maskSatisfies(newMask, m.allMask, m.anyMask, m.noneMask) ? 1 : 0;
+      m.matched[di] = maskSatisfies(newMask, m.allMask, m.anyMask, m.noneMask) ? 1 : 0;
     }
   }
 }
@@ -140,21 +136,17 @@ export function refreshMatchersBit(
  * across all of the storage's matchers. Runs unconditionally on every spawn: recycled rows hold
  * the previous occupant's flags.
  *
- * @param storage - Storage whose matchers are all visited; a storage with none returns at once.
+ * @param storage - Storage whose matchers are all visited; a storage with none does nothing.
  * @param di - Dense row index of the freshly spawned entity.
  * @param mask - The row's complete optional-presence mask as written at spawn.
  */
 export function refreshMatchersMask(storage: Storage, di: number, mask: number): void {
-  const matcherN = storage.matchers.length;
-  if (matcherN !== 0) {
-    const matched = storage.matcherMatched;
-    const matchers = storage.matchers;
-    for (let mi = 0; mi < matcherN; mi++) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN ≤ matchers.length
-      const m = matchers[mi]!;
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN; matched parallel to matchers
-      matched[mi]![di] = maskSatisfies(mask, m.allMask, m.anyMask, m.noneMask) ? 1 : 0;
-    }
+  const matchers = storage.matchers;
+  const matcherN = matchers.length;
+  for (let mi = 0; mi < matcherN; mi++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN ≤ matchers.length
+    const m = matchers[mi]!;
+    m.matched[di] = maskSatisfies(mask, m.allMask, m.anyMask, m.noneMask) ? 1 : 0;
   }
 }
 
@@ -184,15 +176,12 @@ export function applyMaskOr(storage: Storage, di: number, mask: number): void {
  *
  * @param storage - Storage whose `mask[di]` is updated and whose matchers are refreshed.
  * @param di - Dense row index of a live entity.
- * @param mask - The positive bits being cleared; only gates the refresh as the changed bits and
- *   is never applied to the row mask itself.
- * @param notMask - Precomputed complement of `mask`, ANDed into the row mask. Must agree with
- *   `mask`: the write uses only this value and the refresh only `mask`.
+ * @param mask - Bits to clear in the row mask; the same value gates the refresh as the changed bits.
  */
-export function applyMaskAnd(storage: Storage, di: number, mask: number, notMask: number): void {
+export function applyMaskAnd(storage: Storage, di: number, mask: number): void {
   const entityMask = storage.mask;
   // oxlint-disable-next-line typescript/no-non-null-assertion -- di is a valid dense index
-  const newMask = entityMask[di]! & notMask;
+  const newMask = entityMask[di]! & ~mask;
   entityMask[di] = newMask;
   if (storage.matchers.length !== 0) {
     refreshMatchersBit(storage, di, newMask, mask);
@@ -219,13 +208,11 @@ export function refreshMatchersAll(storage: Storage, changedBits: number): void 
   const entityMask = storage.mask;
   const n = storage.n;
   const matchers = storage.matchers;
-  const matched = storage.matcherMatched;
   for (let mi = 0; mi < matcherN; mi++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN ≤ matchers.length
     const matcher = matchers[mi]!;
     if ((changedBits & matcher.filterMask) !== 0) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN; matched parallel to matchers
-      refreshOneMatcherDense(entityMask, matcher, matched[mi]!, n);
+      refreshOneMatcherDense(entityMask, matcher, n);
     }
   }
 }
@@ -234,18 +221,11 @@ export function refreshMatchersAll(storage: Storage, changedBits: number): void 
  * One matcher's flags over the dense range `[0, n)`, with the masks hoisted out of the loop.
  *
  * @param entityMask - The storage's per-row mask column (`storage.mask`), read per row.
- * @param matcher - Matcher whose three masks are tested; flags are written through the `matched`
- *   argument, which aliases `matcher.matched`.
- * @param matched - Flag array written for rows `[0, n)`; the caller passes
- *   `storage.matcherMatched[mi]`, the same object as `matcher.matched`.
+ * @param matcher - Matcher whose three masks are tested and whose `matched` flags are written.
  * @param n - Number of live rows (`storage.n`); rows at or beyond it are left stale by design.
  */
-function refreshOneMatcherDense(
-  entityMask: Uint32Array,
-  matcher: Matcher,
-  matched: Uint8Array,
-  n: number,
-): void {
+function refreshOneMatcherDense(entityMask: Uint32Array, matcher: Matcher, n: number): void {
+  const matched = matcher.matched;
   const allMask = matcher.allMask;
   const anyMask = matcher.anyMask;
   const noneMask = matcher.noneMask;
@@ -280,35 +260,30 @@ export function refreshMatchersRows(
   }
   const entityMask = storage.mask;
   const matchers = storage.matchers;
-  const matched = storage.matcherMatched;
-  const rowCtx: RowRefreshCtx = { entityMask, rows, rowCount };
   for (let mi = 0; mi < matcherN; mi++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN ≤ matchers.length
     const matcher = matchers[mi]!;
     if ((changedBits & matcher.filterMask) !== 0) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matcherN; matched parallel to matchers
-      refreshOneMatcherRows(rowCtx, matcher, matched[mi]!);
+      refreshOneMatcherRows(entityMask, rows, rowCount, matcher);
     }
   }
-}
-
-interface RowRefreshCtx {
-  entityMask: Uint32Array;
-  rows: readonly number[];
-  rowCount: number;
 }
 
 /**
  * One matcher's flags over pre-resolved dense rows, with the masks hoisted out of the loop.
  *
- * @param ctx - The mask column and row list shared by every matcher in the batch, built once per
- *   {@link refreshMatchersRows} call.
- * @param matcher - Matcher whose three masks are tested.
- * @param matched - Flag array written at each listed row; the caller passes
- *   `storage.matcherMatched[mi]`, the same object as `matcher.matched`.
+ * @param entityMask - The storage's per-row mask column (`storage.mask`), read per listed row.
+ * @param rows - Dense row indices to re-test.
+ * @param rowCount - Number of leading entries of `rows` that are valid.
+ * @param matcher - Matcher whose three masks are tested and whose `matched` flags are written.
  */
-function refreshOneMatcherRows(ctx: RowRefreshCtx, matcher: Matcher, matched: Uint8Array): void {
-  const { entityMask, rows, rowCount } = ctx;
+function refreshOneMatcherRows(
+  entityMask: Uint32Array,
+  rows: readonly number[],
+  rowCount: number,
+  matcher: Matcher,
+): void {
+  const matched = matcher.matched;
   const allMask = matcher.allMask;
   const anyMask = matcher.anyMask;
   const noneMask = matcher.noneMask;
@@ -321,29 +296,22 @@ function refreshOneMatcherRows(ctx: RowRefreshCtx, matcher: Matcher, matched: Ui
 }
 
 /**
- * Rebuild every matcher's `matched` array at the new capacity, keeping
- * `storage.matcherMatched[i]` the same object as `storage.matchers[i].matched` (the flatColumns
- * pattern: both views rebuilt together on growth).
+ * Rebuild every matcher's `matched` array at the new capacity.
  *
  * Part of the runtime contract with the optimizer: the new array is assigned to
  * `matched` on the existing matcher object; the matcher itself is never replaced, so a cached
  * matcher reads its current `matched` after growth.
  *
  * @param storage - Storage being grown; each of its matchers gets a fresh `Uint8Array` with the
- *   old flags copied in, and `matcherMatched` is rewritten in place to alias them.
+ *   old flags copied in.
  * @param capacity - New row capacity (the grown `entities.length`); never smaller than the
  *   current `matched` length.
  * @throws RangeError if `capacity` is smaller than a matcher's current `matched` length
  */
 export function growMatcherArrays(storage: Storage, capacity: number): void {
-  const matchers = storage.matchers;
-  const matcherMatched = storage.matcherMatched;
-  for (let mi = 0; mi < matchers.length; mi++) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- mi < matchers.length
-    const m = matchers[mi]!;
+  for (const matcher of storage.matchers) {
     const next = new Uint8Array(capacity);
-    next.set(m.matched);
-    m.matched = next;
-    matcherMatched[mi] = next;
+    next.set(matcher.matched);
+    matcher.matched = next;
   }
 }

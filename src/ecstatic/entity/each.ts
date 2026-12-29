@@ -17,9 +17,10 @@ import type { ArchetypeDescriptor, ComponentsOf, OptionalsOf } from "../archetyp
 import type { ComponentDescriptor, ComponentFields, ComponentName } from "../component.js";
 import type { EntityId } from "../entity-id.js";
 import type { EachFilter } from "../filter.js";
-import { resolveFilter } from "../filter.js";
+import { resolveFilter, TRIVIAL_MATCHER } from "../filter.js";
 import type { Matcher } from "../matcher.js";
 import type { FieldColumn, Storage } from "../world.js";
+import type { AllNames } from "./optional-types.js";
 import type { IsTagFields } from "./spawn.js";
 
 /**
@@ -46,6 +47,10 @@ export type ViewSlotValue<P> = P extends {
  * optional slots additionally read `undefined` while disabled (data) or in
  * place of `true` (tags), narrowing through truthiness.
  *
+ * The slots themselves are read-only: write a component through its fields
+ * (`e.Position.x = 1`). Assigning a whole slot (`e.Position = {...}`) is a type
+ * error, and throws a `TypeError` past a cast.
+ *
  * Views are ephemeral: they are rebound per row and must not be stored — the
  * ID is the durable handle for anything outliving the callback.
  */
@@ -54,7 +59,7 @@ export type EachView<A extends ArchetypeDescriptor = ArchetypeDescriptor> = {
   readonly id: EntityId<A>;
 } & (ArchetypeDescriptor extends A
   ? { readonly [key: string]: unknown }
-  : { [P in ComponentsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> } & {
+  : { readonly [P in ComponentsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> } & {
       readonly [P in OptionalsOf<A>[number] as ComponentName<P>]: ViewSlotValue<P> | undefined;
     });
 
@@ -73,17 +78,11 @@ type PropertyOf<T, K extends PropertyKey> = K extends keyof T ? T[K] : unknown;
  * Shapes a view type by a filter: `all` members are promoted (the
  * `undefined` arm removed), `none` members are removed from the view
  * entirely, and `any` members stay optional. A bare component array is
- * shorthand for `{all}`. Distributive over view unions.
+ * shorthand for `{all}`. Distributive over view unions and filter unions.
  */
-export type ViewApplyFilter<V, F> = F extends readonly ComponentDescriptor[]
-  ? ViewApplyFilterImpl<V, F[number], never>
-  : ViewApplyFilterImpl<
-      V,
-      F extends { readonly all: readonly (infer All extends ComponentDescriptor)[] } ? All : never,
-      F extends { readonly none: readonly (infer None extends ComponentDescriptor)[] }
-        ? None
-        : never
-    >;
+export type ViewApplyFilter<V, F> = F extends unknown
+  ? ViewApplyFilterImpl<V, FilterAllComps<F>, FilterNoneComps<F>>
+  : never;
 
 /** All-axis component union of a filter (array shorthand included). */
 type FilterAllComps<F> = F extends readonly ComponentDescriptor[]
@@ -92,7 +91,6 @@ type FilterAllComps<F> = F extends readonly ComponentDescriptor[]
     ? C
     : never;
 
-/** None-axis component union of a filter. */
 type FilterNoneComps<F> = F extends {
   readonly none: readonly (infer C extends ComponentDescriptor)[];
 }
@@ -106,12 +104,7 @@ type FilterNoneComps<F> = F extends {
  */
 type CanMatchFilter<A, F> = ArchetypeDescriptor extends A
   ? true
-  : [
-        Exclude<
-          ComponentName<FilterAllComps<F>>,
-          ComponentName<ComponentsOf<A>[number] | OptionalsOf<A>[number]>
-        >,
-      ] extends [never]
+  : [Exclude<ComponentName<FilterAllComps<F>>, AllNames<A>>] extends [never]
     ? [Extract<ComponentName<FilterNoneComps<F>>, ComponentName<ComponentsOf<A>[number]>>] extends [
         never,
       ]
@@ -139,7 +132,7 @@ export type FilteredViewOf<S extends Storage, F> =
 type PromoteAll<U, All extends ComponentDescriptor> = [All] extends [never]
   ? U
   : Omit<U, ComponentName<All>> & {
-      [C in All as ComponentName<C>]: Exclude<PropertyOf<U, ComponentName<C>>, undefined>;
+      readonly [C in All as ComponentName<C>]: Exclude<PropertyOf<U, ComponentName<C>>, undefined>;
     };
 
 type ViewApplyFilterImpl<
@@ -152,7 +145,6 @@ type ViewApplyFilterImpl<
     : Omit<PromoteAll<U, All>, ComponentName<None>>
   : never;
 
-/** A generated view paired with its row-index rebinder. */
 export interface BoundView {
   view: EachView;
   bind: (rowIndex: number) => void;
@@ -182,6 +174,18 @@ function newAccessorHost(): Record<string, unknown> {
 }
 
 /**
+ * Define a required component's slot on a view, as an enumerable data property
+ * that throws when strict code assigns to it.
+ *
+ * @param view - The view under construction; gains the property.
+ * @param name - The component's name, which must not be on the view yet.
+ * @param value - What the slot reads as for the life of the view.
+ */
+function defineSlot(view: Record<string, unknown>, name: string, value: unknown): void {
+  Object.defineProperty(view, name, { enumerable: true, value });
+}
+
+/**
  * Generate a view for a storage: an `id` accessor plus one slot per
  * component — a getter/setter sub-object per data component, literal `true`
  * for required tags, and mask-tested accessors for optionals. Accessors read
@@ -194,6 +198,10 @@ function newAccessorHost(): Record<string, unknown> {
  * row: boolean fields come out as `true`/`false`, and a disabled optional
  * reads `undefined`, which `JSON.stringify` omits.
  *
+ * No slot can be reassigned. The view is pooled, so a replaced slot would
+ * detach every later pass from the columns. Required slots are non-writable
+ * data properties rather than getters, which keeps reading them a plain load.
+ *
  * All accessor objects are built eagerly here; the per-row bind swaps only
  * the closed-over row index, so binding allocates nothing.
  *
@@ -201,8 +209,8 @@ function newAccessorHost(): Record<string, unknown> {
  *   over; the view is tied to this one storage for its whole lifetime.
  * @returns A newly allocated view and its rebinder, owned by the per-storage
  *   pool; the view reads an arbitrary row until `bind` has been called.
- * @throws If a data component has no field columns or an optional has no
- *   presence bit (invariant guards, unreachable)
+ * @throws If a required data component has no field columns or an optional has
+ *   no presence bit (invariant guards, unreachable)
  */
 function buildView(storage: Storage): BoundView {
   let row = 0;
@@ -252,14 +260,14 @@ function buildView(storage: Storage): BoundView {
   for (const comp of storage.archetype.components) {
     if (comp.__ecstatic_fields.length === 0) {
       // Required tag: always present, no columns to accessorize
-      view[comp.__ecstatic_name] = true;
+      defineSlot(view, comp.__ecstatic_name, true);
       continue;
     }
     // Every required data component has field columns (createStorage invariant)
     const columns = storage.fieldColumns.get(comp);
     /* istanbul ignore next */
     if (columns === undefined) throw new Error("invariant: missing columns for required component");
-    view[comp.__ecstatic_name] = fieldAccessorsFor(comp, columns);
+    defineSlot(view, comp.__ecstatic_name, fieldAccessorsFor(comp, columns));
   }
 
   // Optional slots test the row's mask bit on every read, so enable/disable
@@ -303,6 +311,7 @@ const viewPools = new WeakMap<Storage, { depth: number; views: BoundView[] }>();
  * @returns The pooled view for the current nesting depth, shared with every
  *   other iteration at that depth, so it must not be retained past the
  *   matching release.
+ * @throws If the view cannot be built (invariant guards of `buildView`, unreachable)
  */
 export function acquireView(storage: Storage): BoundView {
   let pool = viewPools.get(storage);
@@ -324,6 +333,7 @@ export function acquireView(storage: Storage): BoundView {
  *
  * @param storage - The same storage passed to the paired acquire; only that
  *   storage's nesting depth is decremented.
+ * @throws If the storage has no view pool (invariant guard, unreachable)
  */
 export function releaseView(storage: Storage): void {
   const pool = viewPools.get(storage);
@@ -363,9 +373,9 @@ export function releaseView(storage: Storage): void {
  * @param fn - Called once per visited entity with the storage's pooled view
  *   rebound in place; the same object is passed on every call, so keep the
  *   `id` rather than the view for anything outliving the callback.
- * @throws Error ("invalid each arguments") if the second argument is not a
- *   callback, or is not a filter (a non-null object) followed by a callback;
- *   reachable only past the overload types.
+ * @throws Error ("invalid each arguments") if the second argument is neither a
+ *   callback nor a filter (a non-null object) followed by a callback; reachable
+ *   only past the overload types.
  * @throws Whatever `fn` throws, after the pooled view has been released.
  */
 export function each<S extends Storage>(storage: S, fn: (view: EachViewOf<S>) => void): void;
@@ -432,28 +442,21 @@ function eachStorage(
   filterArg: readonly ComponentDescriptor[] | EachFilter | null,
   fn: (view: EachView) => void,
 ): void {
-  let matcher: Matcher | null = null;
-  if (filterArg !== null) {
-    const resolved = resolveFilter(storage, filterArg);
-    if (resolved === false) {
-      return;
-    }
-    matcher = resolved;
+  const matcher = filterArg === null ? TRIVIAL_MATCHER : resolveFilter(storage, filterArg);
+  if (matcher !== false) {
+    eachStorageMatched(storage, matcher, fn);
   }
-
-  eachStorageMatched(storage, matcher, fn);
 }
 
 /**
- * Iterate one storage against an already-resolved matcher (`null` or the
- * trivial matcher iterate unfiltered).
+ * Iterate one storage against an already-resolved matcher.
  *
  * @param storage - Storage to walk; an empty storage returns before any view
  *   is acquired.
  * @param matcher - Resolved matcher whose per-row `matched` flags gate each
  *   visit, read live so a same-pass enable or disable changes which
- *   not-yet-visited rows are seen; `null` or an all-zero-mask matcher visits
- *   every row.
+ *   not-yet-visited rows are seen; a matcher with no mask set visits every
+ *   row.
  * @param fn - Called once per visited row, from the last row down to row 0,
  *   with the storage's pooled view rebound in place; the same object is
  *   reused across calls and must not be retained.
@@ -461,21 +464,16 @@ function eachStorage(
  */
 export function eachStorageMatched(
   storage: Storage,
-  matcher: Matcher | null,
+  matcher: Matcher,
   fn: (view: EachView) => void,
 ): void {
-  const activeMatcher =
-    matcher !== null && (matcher.allMask !== 0 || matcher.anyMask !== 0 || matcher.noneMask !== 0)
-      ? matcher
-      : null;
-
   if (storage.n === 0) {
     return;
   }
 
   const bound = acquireView(storage);
   try {
-    if (activeMatcher === null) {
+    if (matcher.filterMask === 0) {
       for (let i = storage.n - 1; i >= 0; i--) {
         bound.bind(i);
         fn(bound.view);
@@ -486,7 +484,7 @@ export function eachStorageMatched(
     // array, and a callback that spawns past capacity must not detach the
     // in-flight pass from later same-pass enable/disable updates.
     for (let i = storage.n - 1; i >= 0; i--) {
-      if (activeMatcher.matched[i] !== 0) {
+      if (matcher.matched[i] !== 0) {
         bound.bind(i);
         fn(bound.view);
       }

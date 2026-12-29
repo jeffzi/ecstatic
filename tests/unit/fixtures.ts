@@ -1,5 +1,16 @@
-import { entityIndex } from "../../src/ecstatic/entity-id.js";
-import { despawn, type EntityId, type Storage } from "../../src/ecstatic/index.js";
+import { entityIndex, MAX_GEN } from "../../src/ecstatic/entity-id.js";
+import {
+  archetype,
+  components,
+  createWorld,
+  despawn,
+  each,
+  type EntityId,
+  register,
+  spawn,
+  type Storage,
+  type World,
+} from "../../src/ecstatic/index.js";
 
 /** Dense row of a live entity: sparse lookup by entity index. */
 export function rowOf(storage: { sparse: Int32Array }, id: number): number {
@@ -21,6 +32,85 @@ export function despawnOnRead(
       return value;
     },
   };
+}
+
+/**
+ * Two rows of an empty `storage`, where despawning `victim` leaves its sparse slot
+ * pointing at the bystander's row: a write that resolves the victim's row after a getter despawned
+ * it lands on the bystander.
+ *
+ * @param world - World that has never spawned an entity.
+ * @param storage - Storage of that world.
+ * @returns The ids of the two rows.
+ */
+export function spawnVictim(
+  world: World,
+  storage: Storage,
+): { bystander: EntityId; victim: EntityId } {
+  // Takes slot 0: once free, slot 0 is what the victim's sparse entry names after its despawn.
+  const slotZero = spawn(register(world, archetype([])));
+  const bystander = spawn(storage);
+  const victim = spawn(storage);
+  despawn(world, slotZero);
+  return { bystander, victim };
+}
+
+/** Number of distinct generations a slot hands out before its ids repeat. */
+const SLOT_GENERATIONS = MAX_GEN - 1;
+
+/**
+ * Despawns and respawns the slot of `id` until the slot's live entity carries its last generation.
+ * Freeing that entity makes `id` the slot's next id again.
+ *
+ * @param storage - Storage that owns `id`, with no other free slot in its world.
+ * @param id - A live entity, the first its slot issued.
+ * @returns The slot's live entity.
+ */
+export function spendGenerations(storage: Storage, id: EntityId): EntityId {
+  let occupant = id;
+  for (let i = 1; i < SLOT_GENERATIONS; i++) {
+    despawn(storage, occupant);
+    occupant = spawn(storage);
+  }
+  return occupant;
+}
+
+/** Tags read by the filter `Alpha ∧ (Beta ∨ Gamma) ∧ ¬Delta`, and one, `Extra`, outside it. */
+export const {
+  ParityAlpha: Alpha,
+  ParityBeta: Beta,
+  ParityGamma: Gamma,
+  ParityDelta: Delta,
+  ParityExtra: Extra,
+} = components({
+  ParityAlpha: {},
+  ParityBeta: {},
+  ParityGamma: {},
+  ParityDelta: {},
+  ParityExtra: {},
+});
+
+const ParityArch = archetype([], [Alpha, Beta, Gamma, Delta, Extra]);
+
+/**
+ * Storage of the parity tags, with its filter's visits.
+ *
+ * @returns The storage, and `matchedIds`, which gives the ids the filter visits in order. Its first
+ *   call registers the filter's matcher.
+ */
+export function createParityStorage(): {
+  storage: Storage<typeof ParityArch>;
+  matchedIds: () => number[];
+} {
+  const storage = register(createWorld(), ParityArch);
+  const matchedIds = (): number[] => {
+    const visited: number[] = [];
+    each(storage, { all: [Alpha], any: [Beta, Gamma], none: [Delta] }, (e) => {
+      visited.push(e.id);
+    });
+    return visited;
+  };
+  return { storage, matchedIds };
 }
 
 /**

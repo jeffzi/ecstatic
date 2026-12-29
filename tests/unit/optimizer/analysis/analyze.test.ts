@@ -282,6 +282,21 @@ const viaParenthesizedArrow = (v: any) => (each(v, () => {}));
     },
     { name: "query with three arguments", call: "query(s, [] as const, () => {})", expected: [] },
     {
+      name: "each with its storage spread",
+      call: "each(...([s] as const), () => {})",
+      expected: ["ARG_COUNT"],
+    },
+    {
+      name: "each with its callback spread",
+      call: "each(s, ...([() => {}] as const))",
+      expected: ["ARG_COUNT"],
+    },
+    {
+      name: "query with its target spread",
+      call: "query(s, ...([[]] as const), () => {})",
+      expected: ["ARG_COUNT"],
+    },
+    {
       name: "another op with any count",
       call: "has(1)",
       typeError: "has takes two arguments",
@@ -357,6 +372,32 @@ query(s, [], (e) => has(e, s));
         })),
       );
     });
+  });
+
+  it("reports the calls in every argument of an iterating call as its nested sites", async () => {
+    const sites = await installedSites(`import { each, query, has, spawn, get } from "ecstatic";
+declare const s: any;
+each(spawn(s), get(1, s), () => { has(1, s); });
+query((() => { each(s, () => { get(1, s); }); return s; })(), spawn(s), () => {});
+`);
+
+    expect(summarize(sites)).toStrictEqual([
+      {
+        op: "each",
+        nested: [
+          { op: "spawn", nested: [] },
+          { op: "get", nested: [] },
+          { op: "has", nested: [] },
+        ],
+      },
+      {
+        op: "query",
+        nested: [
+          { op: "each", nested: [{ op: "get", nested: [] }] },
+          { op: "spawn", nested: [] },
+        ],
+      },
+    ]);
   });
 
   it("counts the column of a call after non-ASCII text on its line in UTF-16 code units", async () => {

@@ -12,8 +12,6 @@
 import type { ComponentDescriptor } from "./component.js";
 import { isComponentDescriptor } from "./component.js";
 
-export type { ComponentDescriptor } from "./component.js";
-
 /** Archetype descriptor stored in the cache and returned to users */
 export interface ArchetypeDescriptor<
   C extends readonly ComponentDescriptor[] = readonly ComponentDescriptor[],
@@ -24,11 +22,7 @@ export interface ArchetypeDescriptor<
   readonly optionals: Readonly<O>;
   readonly componentByName: Map<string, ComponentDescriptor>;
   readonly componentLookup: Set<ComponentDescriptor>;
-  readonly optionalBits: Map<string, number>;
-  readonly optionalNotBits: Map<string, number>;
   readonly optionalBitLookup: Map<ComponentDescriptor, number>;
-  readonly optionalNotBitLookup: Map<ComponentDescriptor, number>;
-  readonly archetype: ArchetypeDescriptor<C, O>;
 }
 
 /**
@@ -81,6 +75,7 @@ const RESERVED_NAMES = new Set<string>([
   // Read from the running engine so a name it adds to Object.prototype is reserved too
   ...Object.getOwnPropertyNames(Object.prototype),
   // Storage structure fields
+  "archetype",
   "entities",
   "sparse",
   "n",
@@ -95,24 +90,18 @@ const RESERVED_NAMES = new Set<string>([
   "optionals",
   "componentByName",
   "componentLookup",
-  "optionalBits",
-  "optionalNotBits",
   "optionalBitLookup",
-  "optionalNotBitLookup",
-  "archetype",
   // Runtime bookkeeping
   "generation",
   "despawnClear",
   "hasDespawnClear",
   "hasOptionalData",
   "matchers",
-  "matcherMatched",
   // Relation bookkeeping
   "relationTargetColumns",
   "relationDescriptors",
   "relationOptionalBits",
   "relationN",
-  "hasRelations",
 ]);
 
 /**
@@ -341,8 +330,7 @@ function validateArchetype(
  *   makes spawn and despawn allocate.
  * @param optionals - Already-validated optional components; the entry at
  *   position `i` is assigned presence bit `1 << i`.
- * @returns A new descriptor with a fresh module-wide id and `archetype`
- *   pointing at itself; the caller is responsible for caching it.
+ * @returns A new descriptor with a fresh module-wide id; the caller is responsible for caching it.
  */
 function buildArchetypeDescriptor(
   required: readonly ComponentDescriptor[],
@@ -359,46 +347,18 @@ function buildArchetypeDescriptor(
   }
 
   // Bits are assigned as 1, 2, 4, 8, ... in declaration order
-  const optionalBits = new Map<string, number>();
-  const optionalNotBits = new Map<string, number>();
   const optionalBitLookup = new Map<ComponentDescriptor, number>();
-  const optionalNotBitLookup = new Map<ComponentDescriptor, number>();
 
-  for (let i = 0; i < optionals.length; i++) {
-    const comp = optionals[i];
-    /* istanbul ignore next */
-    if (comp === undefined) throw new Error("invariant: optional index out of bounds");
-    const bit = 1 << i;
-    const notBit = ~bit >>> 0; // 32-bit bitwise complement
-
-    optionalBits.set(comp.__ecstatic_name, bit);
-    optionalNotBits.set(comp.__ecstatic_name, notBit);
-    optionalBitLookup.set(comp, bit);
-    optionalNotBitLookup.set(comp, notBit);
+  for (const [i, comp] of optionals.entries()) {
+    optionalBitLookup.set(comp, 1 << i);
   }
 
-  const ownRequired: readonly ComponentDescriptor[] = [...required];
-  const ownOptionals: readonly ComponentDescriptor[] = [...optionals];
-
-  // Cast to mutable to allow self-reference setup
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- mutable construction
-  const desc = {
+  return {
     id,
-    components: ownRequired,
-    optionals: ownOptionals,
+    components: [...required],
+    optionals: [...optionals],
     componentByName,
     componentLookup,
-    optionalBits,
-    optionalNotBits,
     optionalBitLookup,
-    optionalNotBitLookup,
-  } as {
-    -readonly [K in keyof ArchetypeDescriptor]: ArchetypeDescriptor[K];
   };
-
-  // Set the self-reference: .archetype === self, uniform .archetype deref for code holding
-  // either a storage or an archetype descriptor
-  desc.archetype = desc;
-
-  return desc;
 }
