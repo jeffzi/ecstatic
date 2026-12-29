@@ -194,9 +194,9 @@ the instrument: it holds every operation to a byte budget that only ratchets dow
 **measures, never reasons**: V8's escape analysis can remove an allocation silently, and stop
 removing it just as silently, so "that object gets scalar-replaced" is never an acceptable argument.
 
-A few operations carry a nonzero budget: `spawnMany`'s returned ids array is one by design, and a
-call-site record literal the engine declines to scalar-replace is another. Every nonzero budget
-names what allocates and why it stands.
+A few operations carry a nonzero budget: `spawnMany`'s returned ids array is one by design, and the
+map entry `link` adds under the target is another. Every nonzero budget names what allocates and why
+it stands.
 
 ## 10. Runtime-first: the unoptimized runtime is the floor
 

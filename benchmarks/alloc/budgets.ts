@@ -27,9 +27,7 @@ export const ALLOC_BUDGETS: Readonly<Record<string, number>> = {
   get_1field: 0,
   get_2field: 0,
   set_1field: 0,
-  // `set(storage, id, Comp, record)` walks the record with `Object.entries`,
-  // which allocates the entries array and one pair per field.
-  set_record: 192,
+  set_record: 0,
   has: 0,
   has_any: 0,
   alive: 0,
@@ -52,9 +50,7 @@ export const ALLOC_BUDGETS: Readonly<Record<string, number>> = {
   rel_count_sources: 0,
   rel_has_sources: 0,
   // Iterating a reverse-map bucket destructures `Map` entries, one pair per
-  // source; `getSources` skips the callback but not the entries. The 16 bytes
-  // per op dropped from the old budget of 80 came from the shared `sink`
-  // boxing `e.id`, not from the reverse map.
+  // source; `getSources` skips the callback but not the entries.
   rel_query_sources: 64,
   rel_get_sources: 64,
   // Spawning with a required relation inserts the source into the target's

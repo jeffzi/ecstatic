@@ -78,7 +78,7 @@ operation for 28 hot operations — iteration, access, tags, spawn/despawn, reso
 op is a repset case `alloc/<op>` in `benchmarks/alloc/ops.bench.ts`; the gate runs repset with
 `--measure memory` on Node, divides each case's median bytes per call by `DEFAULT_N`, and compares
 the result against `ALLOC_BUDGETS` in `benchmarks/alloc/budgets.ts`. A budget of `0` means the
-operation must not allocate at all; the eight nonzero budgets pin allocations that were measured
+operation must not allocate at all; the seven nonzero budgets pin allocations that were measured
 when the budget was written, with a comment naming the cause where it is known. Those nonzero
 budgets are the allocation backlog.
 

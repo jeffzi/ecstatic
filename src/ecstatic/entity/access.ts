@@ -17,6 +17,7 @@ import type {
 import { getRelationMeta } from "../relation.js";
 import type { Storage, TypedArray, World } from "../world.js";
 import { resolveEntityArch, resolveRelationColumns, targetColumnOf } from "./common.js";
+import { heldTop, holdRecordValues, releaseHeld, writeHeldRecord } from "./held.js";
 
 /**
  * Values record accepted by the record form of `set`.
@@ -127,8 +128,7 @@ interface RowCtx {
  * @param fieldName - Declared field name on `comp`.
  * @param value - New value, stored by reference; on a boolean field `true`
  *   is encoded as 1 and any other value as 0, matching the Uint8Array column.
- * @throws Whatever {@link resolveFieldColumn} throws when the component or
- *   field cannot be resolved on the archetype.
+ * @throws Whatever {@link resolveFieldColumn} throws
  */
 function writeField(
   row: RowCtx,
@@ -154,6 +154,8 @@ function writeField(
  * @returns The current field value
  * @throws If the entity ID is stale or from another storage (under DEBUG)
  * @throws If the component or field cannot be resolved on the archetype
+ * @throws If the component is an optional disabled on the entity (under DEBUG)
+ * @throws If the entity's sparse slot is empty (invariant guard, unreachable for a validated id)
  */
 export function get<V>(storageOrWorld: Storage | World, id: EntityId, field: FieldDescriptor<V>): V;
 export function get(
@@ -180,11 +182,15 @@ export function get(
  * Write one field via a descriptor or multiple fields via a partial
  * component record.
  *
- * The record form reads every value once, before the entity's row is
- * resolved, so a getter that grows the storage or despawns another entity in
- * it still has the values land in the entity's current row. It skips a field
- * of any kind whose value is `undefined`, so only the single-field form clears
- * a ref field.
+ * The record form reads each field the component declares from the record,
+ * inherited accessors included, and ignores every other property. A record
+ * that names no declared field writes nothing, even when the component is not
+ * on the archetype or is disabled on the entity.
+ *
+ * Every value is read once, before the entity's row is resolved, so a getter
+ * that grows the storage or despawns another entity in it still has the values
+ * land in the entity's current row. A field of any kind whose value is
+ * `undefined` is skipped, so only the single-field form clears a ref field.
  *
  * @param storageOrWorld - The entity's storage, or the world to resolve it
  *   from; the storage form additionally checks ownership under DEBUG.
@@ -196,8 +202,9 @@ export function get(
  *   field. In the record form, a partial values record whose omitted and
  *   `undefined` fields keep their current values.
  * @throws If the entity ID is stale or from another storage (under DEBUG)
- * @throws If the component or a field the write names, `undefined` or not,
- *   cannot be resolved on the archetype
+ * @throws If the write names a declared field, `undefined` or not, of a
+ *   component that is not on the archetype
+ * @throws If the single-field form names a field the component does not declare
  * @throws If the component is an optional disabled on the entity and the write
  *   names a field, `undefined` or not (under DEBUG)
  * @throws If the component is a relation and the write names its reserved `target` field
@@ -250,20 +257,48 @@ export function set(
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the overload signatures guarantee valuesOrValue is a Record<string, unknown> here
   const values = valuesOrValue as Record<string, unknown>;
   guardRelationTargetWrite(componentOrField, values);
-  // `Object.entries` runs every getter on `values` before the row is resolved; one of them may
-  // have despawned the entity.
-  const entries = Object.entries(values);
-  if (DEBUG && storage.generation[entityIndex(id)] !== id) {
-    throw new Error(ERROR_STALE_ENTITY_ID);
-  }
-  const row = entityRow(storage, id);
-  for (const [fieldName, value] of entries) {
-    if (value === undefined) {
-      // A skipped field must still throw when it is unknown or its component is disabled.
-      resolveFieldColumn(storage, row.di, componentOrField, fieldName);
-    } else {
-      writeField(row, componentOrField, fieldName, value);
+  writeRecord(storage, id, componentOrField, values);
+}
+
+/**
+ * Write the declared fields a record names into an entity's row.
+ *
+ * @param storage - Storage the entity lives in.
+ * @param id - Entity id, already validated against `storage`; checked again under DEBUG once the
+ *   record is read, because a getter may have despawned the entity.
+ * @param comp - Component whose fields are written.
+ * @param values - The caller's record, each declared field read once before anything is written.
+ * @throws If DEBUG and a getter on `values` despawned the entity
+ * @throws Whatever {@link resolveFieldColumn} throws, when the record names a declared field
+ * @throws If the entity's sparse slot is empty (invariant guard, unreachable for a validated id)
+ * @throws Whatever a getter on `values` throws; the row is left unchanged
+ */
+function writeRecord(
+  storage: Storage,
+  id: EntityId,
+  comp: ComponentDescriptor,
+  values: Record<string, unknown>,
+): void {
+  const base = heldTop();
+  try {
+    const firstNamed = holdRecordValues(comp, values);
+    const index = entityIndex(id);
+    if (DEBUG && storage.generation[index] !== id) {
+      throw new Error(ERROR_STALE_ENTITY_ID);
     }
+    if (firstNamed === -1) {
+      return;
+    }
+    const di = storage.sparse[index];
+    /* istanbul ignore next */
+    if (di === undefined) throw new Error("invariant: entity missing from sparse array");
+    // Called for its checks: the component is on the archetype and, under DEBUG, enabled on the row.
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- holdRecordValues returned an index into the declared fields
+    resolveFieldColumn(storage, di, comp, comp.__ecstatic_fields[firstNamed]!);
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- resolveFieldColumn throws for a component without columns
+    writeHeldRecord(base, comp, storage.fieldColumns.get(comp)!, di);
+  } finally {
+    releaseHeld(base);
   }
 }
 
@@ -296,6 +331,7 @@ function entityRow(storage: Storage, id: EntityId): RowCtx {
  *   disabled on this entity, the entity is unlinked (0 sentinel), or the
  *   target has since been despawned (stale generation).
  * @throws If the relation is not on the entity's archetype
+ * @throws If the entity's sparse slot is empty (invariant guard, unreachable for a live id)
  */
 export function getTarget<R extends Relation>(
   world: World,

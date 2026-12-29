@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** Keep a field's current value when the record passed to `set` holds `undefined` for
   it, instead of overwriting it. To clear a ref field, use the single-field form:
   `set(storage, id, Comp.field, undefined)`
+- **Breaking:** Ignore a property the component does not declare in the record passed to `set`,
+  instead of throwing
 - **Breaking:** Reject every `Object.prototype` member name (`__proto__`, `constructor`, `toString`,
   and the rest) as a component name in `archetype()` and `Archetype()`. Rename any component that
   uses one
@@ -29,10 +31,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   installed, keep only one; otherwise rename one of the components
 - **Breaking:** Reject an array as a component or relation field's default, as an object already is.
   Declare the field with `ref()` and set it on each entity
-- **Breaking:** Reject `__proto__` as a field name in components, relations, and resources.
-  Components and relations also reject every other `Object.prototype` member name (`constructor`,
-  `toString`, and the rest) and names starting with `__ecstatic_`. Relations also reject
-  `isRelation` and `constraints`. Rename any field that uses one
+- **Breaking:** Reject these field names: `__proto__` in components, relations, and resources; every
+  other `Object.prototype` member name (`constructor`, `toString`, and the rest) and names starting
+  with `__ecstatic_` in components and relations; `isRelation` and `constraints` in relations.
+  Rename any field that uses one
 - **Breaking:** Reject an assignment to a view's component slot (`e.Position = {...}`), which did
   not save the values and broke later passes. Write the component's fields instead:
   `e.Position.x = 1`
@@ -53,23 +55,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Keep every value and link a call writes when a getter in its record spawns an entity, despawns one
-  the call does not name, or returns a different value on a second read
-- Throw, while debug checks are active, when a getter in a call's record despawns an entity the call
-  names, relation targets included
+  the call does not name, or returns a different value on a second read, and throw, while debug
+  checks are active, when the getter despawns one the call names, relation targets included
 - Add no entity when `spawn` or `spawnMany` throws, and leave the component disabled when a getter
   in the record passed to `enable` throws
+- Store the values of a class instance's accessors when it is the record passed to `set`, instead of
+  dropping them
 - Treat every ID a slot has held as dead while the slot is empty, and stop treating ID 0 as alive in
   a world that has not spawned yet
-- Stop `querySources` from looping forever when its callback links the source to the target it
-  already has, and keep that source's place in the order
-- Throw when `querySources` gets a callback that is not a function, even when the target is dead or
-  has no sources
-- Share an instance of an `Array`, `Date`, `Map`, or `Set` subclass held in a resource, instead of
-  copying it into a plain container
+- Stop `querySources` from looping forever, or losing the source's place in the order, when its
+  callback links the source to the target it already has, and throw when the callback is not a
+  function, even if the target is dead or has no sources
+- Share an instance of an `Array`, `Date`, `Map`, or `Set` subclass held in a resource instead of
+  copying it into a plain container, and throw an error that names the resource, instead of
+  overflowing the stack, when a value given to `resource` or `setResource` contains itself
 - Accept an identical re-declaration of a component or resource whose default holds `NaN`, or of a
   resource whose default holds an invalid `Date`
-- Throw an error that names the resource when a value given to `resource` or `setResource` contains
-  itself, instead of overflowing the stack
 - Keep an archetype's components and a relation's constraints unchanged when the array passed to
   `archetype()`, `Archetype()`, or `relation()` is modified afterwards
 
@@ -87,8 +88,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `process.env.NDEBUG`. Set `define: { NDEBUG: "true" }` in esbuild/Vite, or, without a bundler, set
   `globalThis.NDEBUG = true` before the package is first imported
 - **Breaking:** Lower the limits to 1,048,576 entities per world (was 16,777,216) and 1,023
-  generations per slot (was 536,870,911). A dead ID now matches a live entity again once its slot
-  has been recycled 1,023 times
+  generations per slot (was 536,870,911), so a dead ID matches a live entity again once its slot has
+  been recycled 1,023 times
 - Speed up `get`, `despawn`, and `alive` on recycled slots
 - Speed up view field access in `each` and `query` when components share field names
 
