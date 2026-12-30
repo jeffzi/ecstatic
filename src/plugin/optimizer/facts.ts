@@ -173,14 +173,20 @@ export interface Site {
   readonly call: NodeID;
   readonly op: Op;
   readonly context: StmtContext;
-  /** The filter argument of an `each` call that passes one; undefined on every other site. */
+  /**
+   * The filter argument of an `each` call that passes one; undefined on every other site, and on an
+   * `each` that keeps its runtime form for its callee or its argument count.
+   */
   readonly filter?: Filter | undefined;
   /**
    * The target argument of a `query` call; undefined on every other site, and on a `query` that keeps
    * its runtime form for its callee or its argument count.
    */
   readonly target?: QueryTarget | undefined;
-  /** Set for an `each` call whose storages argument is an array literal, whatever its length. */
+  /**
+   * Set for an `each` call whose storages argument is an array literal, whatever its length; unset on
+   * one that keeps its runtime form for its callee or its argument count.
+   */
   readonly arrayLiteral: boolean;
 }
 
