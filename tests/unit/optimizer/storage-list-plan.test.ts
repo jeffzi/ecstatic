@@ -109,11 +109,6 @@ describe("plan", () => {
         call: { shapes: [], filter: SHIELDED },
         want: shieldedInlining(),
       },
-      {
-        name: "no pass for an empty list, whose callback never sees a view that escapes",
-        call: { shapes: [], views: [escaping(escapeAt("key", 3, 7))] },
-        want: listInlining(),
-      },
     ])("plans one inlining with $name", ({ call, want }) => {
       const result = plan([listEach(call)]);
 

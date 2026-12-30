@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { EscapeKind } from "../../../../src/plugin/optimizer/facts.js";
+import type { EscapeKind, ViewFacts } from "../../../../src/plugin/optimizer/facts.js";
+import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import { SPAWN_TIMEOUT_MS } from "../project.js";
 import {
   CallbackProject,
+  type Located,
+  type LocatedUse,
   markOffset,
   nodeOffset,
   useAt,
@@ -34,7 +37,13 @@ interface WantView {
   readonly escapes: readonly WantEscape[];
 }
 
-/** A source whose loop lists several storages, with the view facts of each in list order. */
+/** View facts with the start offset of each node in place of its node ID. */
+interface LocatedView {
+  readonly uses: readonly LocatedUse[];
+  readonly escapes: readonly { readonly kind: EscapeKind; readonly offset: number }[];
+}
+
+/** A source whose loop lists its storages, with the view facts to report in order. */
 interface ListCase {
   readonly name: string;
   readonly source: string;
@@ -44,6 +53,22 @@ interface ListCase {
 /** `uses` in a storage that lacks every component they name. */
 function absent(uses: readonly WantUse[]): WantUse[] {
   return uses.map((use) => (use.comp === undefined ? use : { ...use, absent: true }));
+}
+
+/** Replaces the node IDs of `views` with the start offsets of those nodes in `table`. */
+function viewsAt(table: NodeTable, views: readonly ViewFacts[]): LocatedView[] {
+  return views.map(({ uses, escapes }) => ({
+    uses: uses.map((use) => useAt(table, use)),
+    escapes: escapes.map(({ kind, node }) => ({ kind, offset: nodeOffset(table, node) })),
+  }));
+}
+
+/** The view facts `want` describes, located in `located`. */
+function wantedViews(located: Located, want: readonly WantView[]): LocatedView[] {
+  return want.map(({ uses, escapes }) => ({
+    uses: uses.map((use) => wantedUse(located, use)),
+    escapes: escapes.map(({ kind, mark }) => ({ kind, offset: markOffset(located, mark) })),
+  }));
 }
 
 const SHARED_VIEW: WantView = {
@@ -180,9 +205,41 @@ const LIST_CASES: readonly ListCase[] = [
   },
 ];
 
+/** A spread hides how many storages it lists, so unlike an empty list it still gets a view. */
+const SHAPELESS_CASES: readonly ListCase[] = [
+  {
+    name: "no view for an empty list",
+    source: `each([], (e: any) => {
+	visit(e.Velocity.length);
+});`,
+    want: [],
+  },
+  {
+    name: "no view for an empty list with a filter",
+    source: `each([], { all: [Shield] }, (e: any) => {
+	visit(e.Velocity.length);
+});`,
+    want: [],
+  },
+  {
+    name: "one view, classified against no shape, for a list holding a spread",
+    source: `each([...[enemies, marked]], (e: any) => {
+	visit(e.Velocity.length);
+});`,
+    want: [
+      {
+        uses: [
+          { kind: "field-read", comp: "Velocity", field: "length", mark: "e.Velocity.length" },
+        ],
+        escapes: [],
+      },
+    ],
+  },
+];
+
 const project = new CallbackProject(
   [],
-  LIST_CASES.map(({ source }) => source),
+  [...LIST_CASES, ...SHAPELESS_CASES].map(({ source }) => source),
 );
 
 beforeAll(() => project.open(), SPAWN_TIMEOUT_MS);
@@ -197,17 +254,17 @@ describe("callback summary, when the loop lists several storages", () => {
 
       const { callback, table } = await project.summarize(located);
 
-      expect(
-        callback.views.map(({ uses, escapes }) => ({
-          uses: uses.map((use) => useAt(table, use)),
-          escapes: escapes.map(({ kind, node }) => ({ kind, offset: nodeOffset(table, node) })),
-        })),
-      ).toStrictEqual(
-        want.map(({ uses, escapes }) => ({
-          uses: uses.map((use) => wantedUse(located, use)),
-          escapes: escapes.map(({ kind, mark }) => ({ kind, offset: markOffset(located, mark) })),
-        })),
-      );
+      expect(viewsAt(table, callback.views)).toStrictEqual(wantedViews(located, want));
     },
   );
+});
+
+describe("callback analysis, when the listed storages resolve to no shape", () => {
+  it.each(SHAPELESS_CASES)("reports $name", async ({ source, want }) => {
+    const located = await project.viewCall(source);
+
+    const { callback, table } = await project.analyzed(located);
+
+    expect(viewsAt(table, callback.views)).toStrictEqual(wantedViews(located, want));
+  });
 });

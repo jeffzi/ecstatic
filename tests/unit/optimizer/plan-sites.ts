@@ -37,12 +37,12 @@ export function eachOver(shape: ArchShape, cb: Callback): Site {
  * @param shapes - The shape of each listed storage, in list order.
  * @param cb - The callback, whose own view facts are replaced.
  * @param views - The view facts in each listed storage; clean in every one by default.
- * @returns The site, whose empty list has one view entry, as the analysis reports it.
+ * @returns The site, with one view entry per listed storage by default, so none for an empty list.
  */
 export function eachOverList(
   shapes: readonly ArchShape[],
   cb: Callback,
-  views: readonly ViewFacts[] = shapes.length === 0 ? [CLEAN_VIEW] : shapes.map(() => CLEAN_VIEW),
+  views: readonly ViewFacts[] = shapes.map(() => CLEAN_VIEW),
 ): Site {
   return { ...statement("each", { ...cb, views }), shapes, arrayLiteral: true };
 }

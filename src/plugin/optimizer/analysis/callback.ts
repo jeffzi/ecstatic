@@ -41,6 +41,7 @@ import {
   type InlineCallback,
   isInlineCallback,
   isTypeOnly,
+  listedStorages,
 } from "../syntax.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
 import {
@@ -104,7 +105,7 @@ export async function prepareCallback(
   const { table, checker, roots } = scope;
   const binding = bindingOf(fn, checker);
   const [classifiers, hazards, functionLocal, ndebugBound, rowCalls] = await Promise.all([
-    classifyReferences(scope, viewShapes(site, components), fn, binding),
+    classifyReferences(scope, viewShapes(site, fn, components), fn, binding),
     hazardsOf(scope, site.shapes, fn, binding.view),
     functionLocalUses(checker, fn),
     bindsNdebug(checker, fn.parent),
@@ -181,14 +182,27 @@ function holdsTaggedTemplate(node: Node): boolean {
  * it, and no presence bit can be read off it.
  *
  * @param site - The site of the call passing the callback.
- * @param components - The components a `query` call's target pins; undefined for any other call.
- * @returns The shapes; empty when nothing resolved.
+ * @param fn - The callback.
+ * @param components - The components a `query` call's target pins; undefined when it pins none, and
+ *   for an `each`.
+ * @returns The shapes: empty for an `each` over an empty array literal, undefined when nothing
+ *   resolved.
  */
 function viewShapes(
   site: Site,
+  fn: InlineCallback,
   components: readonly QueryComponent[] | undefined,
-): readonly ArchShape[] {
-  return components === undefined ? site.shapes : [{ required: components, optional: [] }];
+): readonly ArchShape[] | undefined {
+  if (components !== undefined) return [{ required: components, optional: [] }];
+  const resolved = site.shapes.length > 0 || (site.op === "each" && listsNoStorage(fn.parent));
+  return resolved ? site.shapes : undefined;
+}
+
+/** Whether the first argument of a call is an array literal with no element, not even a spread. */
+function listsNoStorage(call: Node): boolean {
+  if (!isCallExpression(call)) return false;
+  const [storages] = call.arguments;
+  return storages !== undefined && listedStorages(storages).length === 0;
 }
 
 /** What a callback's parameters bind. */
@@ -250,17 +264,17 @@ function paramForm(param: ParameterDeclaration): ParamForm {
  * issued together: the storages share the answers.
  *
  * @param scope - The callback's file and checker.
- * @param shapes - The shapes {@link viewShapes} gives the site.
+ * @param shapes - The shapes {@link viewShapes} gives the site; undefined when nothing resolved.
  * @param fn - The callback.
  * @param binding - What the callback's parameters bind.
- * @returns One classifier per shape, in order, holding the uses and escapes found; a single one
- *   when no shape resolved.
+ * @returns One classifier per shape, in order, holding the uses and escapes found: none for an empty
+ *   list of storages, and a single one, against no shape, when nothing resolved.
  * @throws When a consulted declaration's source file is no longer available, or the compiler process
  *   has exited.
  */
 async function classifyReferences(
   scope: CallbackScope,
-  shapes: readonly ArchShape[],
+  shapes: readonly ArchShape[] | undefined,
   fn: InlineCallback,
   binding: Binding,
 ): Promise<ViewClassifier[]> {
@@ -282,9 +296,9 @@ async function classifyReferences(
   ]);
   const { ownDeclarations } = scan;
   const resolved = { view, pattern, symbols, declarations, ownDeclarations, globalUndefined };
-  const storages = shapes.length === 0 ? [undefined] : shapes;
-  return storages.map((shape) => {
-    const classifier = new ViewClassifier({ ...resolved, storage: { shape, listed: shapes } });
+  const listed = shapes ?? [];
+  return (shapes ?? [undefined]).map((shape) => {
+    const classifier = new ViewClassifier({ ...resolved, storage: { shape, listed } });
     classifier.classifyParamPattern();
     for (const id of scan.evaluated) classifier.reference(id);
     scan.deferred.forEach(({ id }, i) => {

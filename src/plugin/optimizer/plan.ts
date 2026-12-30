@@ -597,12 +597,10 @@ class Planner {
    * @param callback - The site's callback.
    * @returns `UNSUPPORTED_ASSIGNMENT` for a field written as a pattern or `for…of` target,
    *   `VIEW_ESCAPES` naming the reference's line, column, and use for any other, and `undefined`
-   *   when no reference escapes, or when the site lists no storage.
+   *   when no reference escapes.
    */
   #escapeVerdict(site: Site, callback: Callback): Verdict | undefined {
-    // The callback of an empty list still has one view entry, for a view it never gets.
-    const views = site.arrayLiteral && site.shapes.length === 0 ? [] : callback.views;
-    const [first] = views
+    const [first] = callback.views
       .flatMap(({ escapes }) => escapes)
       .filter((escape) => escape.kind !== "nested-loop" || !this.#inlinedChild(site, escape.loop))
       .toSorted((a, b) => a.pos.offset - b.pos.offset);

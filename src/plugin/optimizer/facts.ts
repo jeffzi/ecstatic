@@ -288,7 +288,8 @@ export interface Callback {
   readonly functionLocal: readonly NodeID[];
   /**
    * What the callback does with its view in each storage: one entry per shape of the site, in that
-   * order, so a storage listed twice has two. A `query`, and a site with no shape, has one entry.
+   * order, so a storage listed twice has two and an `each` over an empty array literal has none. A
+   * `query`, and an `each` whose storages did not resolve to shapes, has one entry.
    */
   readonly views: readonly ViewFacts[];
   /** In source order, the callback's own return statements, not those of nested functions. */
