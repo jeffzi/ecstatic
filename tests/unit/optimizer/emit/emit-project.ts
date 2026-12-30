@@ -13,6 +13,7 @@ import type { FoldedFilter } from "../../../../src/plugin/optimizer/fold.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import {
   type EachInlining,
+  type EachPass,
   type Inlining,
   type Mode,
   plan,
@@ -193,15 +194,31 @@ export function rewriteAt(planned: PlannedCase, index: number): EachInlining {
 }
 
 /**
+ * The one pass of an each call over a single storage.
+ *
+ * @param inlining - The inlined call.
+ * @returns Its pass.
+ * @throws Error when the call has no pass, or more than one.
+ */
+export function solePass({ passes }: EachInlining): EachPass {
+  const [pass] = passes;
+  if (pass === undefined || passes.length > 1) {
+    throw new Error(`the each inlining has ${passes.length} passes, not one`);
+  }
+  return pass;
+}
+
+/**
  * Classifies how an inlining's filter is applied.
  *
  * @param inlining - The inlining whose planned filter is classified.
  * @returns The fold's kind, `"runtime"`, or `undefined` when unfiltered.
+ * @throws Error when the inlining has no pass, or more than one.
  */
 export function filterOutcome(
   inlining: EachInlining,
 ): FoldedFilter["kind"] | "runtime" | undefined {
-  const { filter } = inlining;
+  const { filter } = solePass(inlining);
   if (filter === undefined) return undefined;
   return filter.kind === "folded" ? filter.fold.kind : "runtime";
 }
@@ -260,7 +277,7 @@ export interface EmitOptions {
 /** Maps the call of every site in `sites`, at any depth, to the view uses of its callback. */
 function viewUses(sites: readonly Site[], uses = new Map<NodeID, readonly ViewUse[]>()) {
   for (const site of sites) {
-    if (site.callback !== undefined) uses.set(site.call, site.callback.viewUses);
+    if (site.callback !== undefined) uses.set(site.call, site.callback.views[0]?.uses ?? []);
     viewUses(site.nested, uses);
   }
   return uses;

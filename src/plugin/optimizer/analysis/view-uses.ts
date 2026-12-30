@@ -23,13 +23,7 @@ import {
 import { hasExpression } from "typescript/ast/utils";
 
 import type { CheckerSymbol } from "../compiler.js";
-import {
-  type ArchShape,
-  componentField,
-  type EscapeKind,
-  type Operand,
-  type UseKind,
-} from "../facts.js";
+import type { EscapeKind, Operand, UseKind } from "../facts.js";
 import { arithmeticOperator, outermostErased, outermostWrapper, skipWrappers } from "../syntax.js";
 import {
   blockScope,
@@ -45,7 +39,15 @@ import {
   isWriteTarget,
   patternKey,
 } from "./roles.js";
-import { ID_KEY, type SlotInfo, slotInfo, viewKey } from "./view-key.js";
+import {
+  type FieldInfo,
+  ID_KEY,
+  type ListedStorage,
+  slotField,
+  type SlotInfo,
+  slotInfo,
+  viewKey,
+} from "./view-key.js";
 
 /** A view use found in a callback, before its node is registered. */
 export interface FoundUse {
@@ -54,6 +56,8 @@ export interface FoundUse {
   readonly comp: string;
   readonly field: string;
   readonly alias: boolean;
+  /** Set when the storage lacks `comp` and another listed storage holds it. */
+  readonly absent?: true;
   /** The operand of a `compare` use's comparison that is the slot; absent for every other kind. */
   readonly slotOperand?: Operand;
 }
@@ -71,10 +75,10 @@ export type FoundEscape =
 /** What classifying a callback's view references reads, every checker answer resolved ahead. */
 export interface ViewContext {
   /**
-   * The shapes the view's keys are read against: those an `each` iterates, or one holding every
-   * component a `query` names. With none, every key reads as a data slot holding any field.
+   * The storage the view's keys are read against. A `query` has one, whose shape holds every
+   * component it names. With no shape, every key reads as a data slot holding any field.
    */
-  readonly shapes: readonly ArchShape[];
+  readonly storage: ListedStorage;
   /** The symbol of the identifier first parameter; undefined for any other form. */
   readonly view: CheckerSymbol | undefined;
   /** The object pattern of the first parameter, which destructures the view in place of a symbol. */
@@ -122,8 +126,8 @@ const NO_REFERENT: Referent = { view: false, alias: undefined };
 
 /**
  * Classifies the references a callback makes to its view, and to aliases of the view's slots,
- * against the site's shapes: each is a use that lowers or an escape that does not. Uses are kept in
- * the order they are classified; escapes in that order too, for the caller to sort by position.
+ * against one storage: each is a use that lowers or an escape that does not. Uses are kept in the
+ * order they are classified; escapes in that order too, for the caller to sort by position.
  */
 export class ViewClassifier {
   readonly uses: FoundUse[] = [];
@@ -134,7 +138,7 @@ export class ViewClassifier {
   /**
    * Creates a classifier for one callback's view references.
    *
-   * @param context - The site's shapes, and the resolved symbols and declarations to classify against.
+   * @param context - The storage, and the resolved symbols and declarations to classify against.
    */
   constructor(context: ViewContext) {
     this.#context = context;
@@ -185,8 +189,15 @@ export class ViewClassifier {
 
   #use(node: Node, kind: UseKind, slot: SlotRef | undefined, how: UseDetail = {}): void {
     const { alias = false, field = "", slotOperand } = how;
-    const use = { node, kind, comp: slot?.comp ?? "", field, alias };
-    this.uses.push(slotOperand === undefined ? use : { ...use, slotOperand });
+    this.uses.push({
+      node,
+      kind,
+      comp: slot?.comp ?? "",
+      field,
+      alias,
+      ...(slot?.info.absent === true ? { absent: true } : {}),
+      ...(slotOperand === undefined ? {} : { slotOperand }),
+    });
   }
 
   #referent(id: Identifier): Referent {
@@ -225,10 +236,10 @@ export class ViewClassifier {
   }
 
   /**
-   * What the shapes hold under a key, unless it is absent or `id`, which is no component.
+   * What the storage holds under a key, unless there is none or it is `id`, which is no component.
    *
    * @param key - The view key, when there is one.
-   * @returns The slot, or undefined when `key` is absent, `id`, or names no slot.
+   * @returns The slot, or undefined when `key` is undefined, `id`, or names no slot.
    */
   #dataKeySlot(key: string | undefined): SlotRef | undefined {
     return key === undefined || key === ID_KEY ? undefined : this.#slot(key);
@@ -242,7 +253,8 @@ export class ViewClassifier {
    */
   #viewKey(access: Node): string | undefined {
     if (!isPropertyAccessExpression(access) && !isElementAccessExpression(access)) return undefined;
-    return viewKey(access, this.#isView(skipWrappers(access.expression)), this.#context.shapes);
+    const onView = this.#isView(skipWrappers(access.expression));
+    return viewKey(access, onView, this.#context.storage.listed);
   }
 
   /**
@@ -332,7 +344,7 @@ export class ViewClassifier {
    * @param key - The field the property reads.
    */
   #classifyPatternField(element: BindingElement, owner: SlotRef, key: string): void {
-    const field = fieldOf(owner.info, key);
+    const field = slotField(owner.info, key);
     if (field === undefined) this.escape(element, "key");
     else this.#use(element, "field-read", owner, { field: field.name });
   }
@@ -485,7 +497,7 @@ export class ViewClassifier {
    * @param alias - Whether `S` is an alias of the slot.
    */
   #classifySlotKey(access: PropertyAccessExpression, slot: SlotRef, alias: boolean): void {
-    const field = fieldOf(slot.info, access.name.text);
+    const field = slotField(slot.info, access.name.text);
     if (field === undefined) this.escape(access, "key");
     else if (startsChain(access)) this.escape(access, "chain");
     else this.#classifyField(access, field, slot, alias);
@@ -549,14 +561,13 @@ export class ViewClassifier {
   }
 
   /**
-   * What the shapes hold under a view key.
+   * What the storage holds under a view key.
    *
    * @param comp - The key.
-   * @returns The slot, or undefined when some shape holds no component of that name or the shapes
-   *   disagree on whether it is a tag.
+   * @returns The slot, or undefined when no listed storage holds a component of that name.
    */
   #slot(comp: string): SlotRef | undefined {
-    const info = slotInfo(this.#context.shapes, comp);
+    const info = slotInfo(this.#context.storage, comp);
     return info === undefined ? undefined : { comp, info };
   }
 
@@ -635,27 +646,4 @@ function startsChain(access: PropertyAccessExpression): boolean {
 function constIdentifierInitializer(decl: Node): Expression | undefined {
   if (!isVariableDeclaration(decl) || !isIdentifier(decl.name)) return undefined;
   return blockScope(decl.parent) === "const" ? decl.initializer : undefined;
-}
-
-/** A field of a slot, with whether the first shape's component stores it as a boolean. */
-interface FieldInfo {
-  readonly name: string;
-  readonly boolean: boolean;
-}
-
-/**
- * A slot's field. With no shape resolved, every name is a field of unknown kind.
- *
- * @param info - The slot.
- * @param name - The field's name.
- * @returns The field, or undefined when some shape's component lacks it.
- */
-function fieldOf(info: SlotInfo, name: string): FieldInfo | undefined {
-  let boolean: boolean | undefined;
-  for (const comp of info.comps) {
-    const field = componentField(comp, name);
-    if (field === undefined) return undefined;
-    boolean ??= field.kind === "boolean";
-  }
-  return { name, boolean: boolean ?? false };
 }

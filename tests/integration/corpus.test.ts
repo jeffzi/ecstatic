@@ -19,7 +19,8 @@ import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
 import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
-  type EachInlining,
+  type EachPass,
+  type Inlining,
   plan,
   type PlannedRowCall,
   type PlanResult,
@@ -291,16 +292,25 @@ function argumentForm({ call }: PlannedRowCall): string {
   return "argument" in call ? call.argument : "plain";
 }
 
-/** Whether `call` names a field of a component that the shape of `inlining` holds as optional. */
-function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boolean {
+/** Whether `call` names a field of a component that the shape of a pass holds as optional. */
+function namesOptional({ shape }: EachPass, { call }: PlannedRowCall): boolean {
   if (!("field" in call)) return false;
   const { name } = call.field.component;
   return shape.optional.some((component) => component.name === name);
 }
 
-/** The each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
-function plannedEach(planned: PlanResult | undefined): EachInlining[] {
-  return (planned?.rewrites ?? []).filter((inlining) => inlining.op === "each");
+/** The calls `planned` turns into loops: a planned each over an array literal keeps its runtime call. */
+function emittedRewrites(planned: PlanResult | undefined): Inlining[] {
+  return (planned?.rewrites ?? []).filter(
+    (inlining) => inlining.op === "query" || !inlining.arrayLiteral,
+  );
+}
+
+/** The passes of the each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
+function eachPasses(planned: PlanResult | undefined): EachPass[] {
+  return emittedRewrites(planned).flatMap((inlining) =>
+    inlining.op === "each" ? inlining.passes : [],
+  );
 }
 
 /**
@@ -311,9 +321,9 @@ function plannedEach(planned: PlanResult | undefined): EachInlining[] {
  *   reads or writes belongs to an optional component.
  */
 function rowCallKeys(planned: PlanResult | undefined): string[] {
-  return plannedEach(planned).flatMap((inlining) =>
-    (inlining.rowCalls ?? []).map((row) => {
-      const optional = namesOptional(inlining, row) ? " optional" : "";
+  return eachPasses(planned).flatMap((pass) =>
+    (pass.rowCalls ?? []).map((row) => {
+      const optional = namesOptional(pass, row) ? " optional" : "";
       return `${row.call.form} ${row.call.op} ${argumentForm(row)}${optional}`;
     }),
   );
@@ -410,7 +420,7 @@ describe("fixture corpus", () => {
     });
 
     it("output is rewritten exactly when a call plans a rewrite", () => {
-      const rewrites = run.planned.get(input)?.rewrites.length ?? 0;
+      const rewrites = emittedRewrites(run.planned.get(input)).length;
 
       const rewritten = moduleOf(run, input).output !== undefined;
 
@@ -418,7 +428,7 @@ describe("fixture corpus", () => {
     });
 
     it.runIf(all.length === 0)("plans a rewrite, as it expects no diagnostic", () => {
-      expect(run.planned.get(input)?.rewrites.length ?? 0).toBeGreaterThan(0);
+      expect(emittedRewrites(run.planned.get(input))).not.toHaveLength(0);
     });
   });
 

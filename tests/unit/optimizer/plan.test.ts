@@ -110,7 +110,7 @@ function inlinedAt(call: NodeID, offset: number): EachInlining {
 
 /** The hoisted inlining of each call 3 at offset 40 over the ship shape, with `filter`. */
 function shipInlined(filter: PlannedFilter): EachInlining {
-  return { ...inlinedAt(3, 40), shape: SHIP_SHAPE, filter };
+  return { ...inlinedAt(3, 40), passes: [{ shape: SHIP_SHAPE, filter }] };
 }
 
 /** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
@@ -139,7 +139,7 @@ function fromLoop(loop: NodeID, line: number, column: number): ViewEscape {
 
 /** An inline callback whose view references escape at `escapes`. */
 function escaping(...escapes: ViewEscape[]): Callback {
-  return viewCallback({ escapes });
+  return viewCallback({ views: [{ uses: [], escapes }] });
 }
 
 /** `result` with its bails ordered by call ID. */
@@ -494,23 +494,21 @@ describe("plan", () => {
 
   describe("when the call form has no rewrite", () => {
     const cb = escaping(escapeAt("view", 3, 7));
-    const notRewritten = bailAt(2, 20, "OP_NOT_REWRITTEN");
+    const escape = viewEscapes(2, 20, "line 3, column 7: the view as a value");
 
     it.each([
       {
-        name: "each with an unsupported non-literal filter and an escaping view reference",
+        name: "each with an unsupported non-literal filter",
         site: filteredBy(eachAt(2, 20, cb), UNSUPPORTED_FILTER),
-        want: viewEscapes(2, 20, "line 3, column 7: the view as a value"),
       },
       {
-        name: "each over an array literal of one storage with an escaping view reference",
-        site: { ...eachAt(2, 20, cb), arrayLiteral: true },
-        want: notRewritten,
+        name: "each over an array literal of one storage with an unsupported non-literal filter",
+        site: { ...filteredBy(eachAt(2, 20, cb), UNSUPPORTED_FILTER), arrayLiteral: true },
       },
-    ])("bails silently unless a filtered each escapes: $name", ({ site, want }) => {
+    ])("reports an escaping view reference first: $name", ({ site }) => {
       const result = plan([site]);
 
-      expect(result).toStrictEqual({ bails: [want], rewrites: [] });
+      expect(result).toStrictEqual({ bails: [escape], rewrites: [] });
     });
   });
 

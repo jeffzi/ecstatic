@@ -56,6 +56,7 @@ function inLoop(body: string, declarations = ""): string {
 interface WantCall {
   readonly op: RowCall["op"];
   readonly form?: RowCall["form"];
+  readonly elements?: RowCall["elements"];
   readonly handle?: string;
   readonly call: string;
   /** What the call takes after its entity argument. */
@@ -81,6 +82,7 @@ function disableOf(
     handle,
     call: `${callee}(${handle}, e.id, Shield)`,
     operand: { component: { name: "Shield", node: "Shield" } },
+    ...(form === "world" ? { elements: [] } : {}),
   };
 }
 
@@ -256,6 +258,19 @@ const FORM_CASES: readonly ReportedCase[] = [
     want: [disableOf("shared")],
   },
   {
+    name: "a const one element of the iterated array literal names",
+    source: loopOver(
+      "[register(createWorld(), Enemy), (enemies)]",
+      "disable(enemies, e.id, Shield);",
+    ),
+    want: [{ ...disableOf("enemies"), elements: [1] }],
+  },
+  {
+    name: "a const two elements of the iterated array literal name",
+    source: loopOver("[enemies, marked, enemies]", "disable(enemies, e.id, Shield);"),
+    want: [{ ...disableOf("enemies"), elements: [0, 2] }],
+  },
+  {
     name: "a world, whichever storage the loop iterates",
     source: loopOver(
       "[enemies, marked]",
@@ -319,8 +334,16 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     source: inLoop("disable(other, e.id, Shield);", "const other = enemies;\n"),
   },
   {
-    name: "a storage iterated through an array",
-    source: loopOver("[enemies]", "disable(enemies, e.id, Shield);"),
+    name: "a const the iterated array literal does not list",
+    source: loopOver("[enemies, marked]", "disable(linked, e.id, Shield);"),
+  },
+  {
+    name: "a let the iterated array literal lists",
+    source: loopOver(
+      "[moving, enemies]",
+      "disable(moving, e.id, Shield);",
+      "let moving = enemies;\n",
+    ),
   },
   {
     name: "a component whose type is a union of components",
@@ -517,6 +540,7 @@ function describedCalls(located: Located, { callback, table }: Summarized): Want
   return callback.rowCalls.map((call) => ({
     op: call.op,
     form: call.form,
+    elements: call.elements,
     handle: text(call.handle),
     call: text(call.node),
     operand: operandOf(call, text),
@@ -525,7 +549,7 @@ function describedCalls(located: Located, { callback, table }: Summarized): Want
 
 describe("callback summary, when the body calls ops on the current entity", () => {
   it.each([...OPERAND_CASES, ...FORM_CASES])(
-    "reports each call with its form and operands for $name",
+    "reports each call with its form, elements, and operands for $name",
     async ({ source: text, want }) => {
       const located = await project.viewCall(text);
 
@@ -534,6 +558,7 @@ describe("callback summary, when the body calls ops on the current entity", () =
       expect(describedCalls(located, summarized)).toStrictEqual(
         want.map((call) => ({
           form: "storage",
+          elements: [0],
           handle: "enemies",
           ...call,
         })),

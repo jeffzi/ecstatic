@@ -286,14 +286,11 @@ export interface Callback {
    * function, whose `this` and `arguments` belong to the enclosing scope.
    */
   readonly functionLocal: readonly NodeID[];
-  /** In source order, the references to the view parameter, and to its slot aliases, that lower. */
-  readonly viewUses: readonly ViewUse[];
   /**
-   * In source order, the references to the view parameter, and to its slot aliases, that do not
-   * lower, and the direct `eval` calls. The call keeps its runtime form while any is listed, bar
-   * the `nested-loop` ones whose loops plan finds inlined.
+   * What the callback does with its view in each storage: one entry per shape of the site, in that
+   * order, so a storage listed twice has two. A `query`, and a site with no shape, has one entry.
    */
-  readonly escapes: readonly ViewEscape[];
+  readonly views: readonly ViewFacts[];
   /** In source order, the callback's own return statements, not those of nested functions. */
   readonly returns: readonly Return[];
   /**
@@ -383,6 +380,18 @@ export type UseKind =
 /** An operand of a binary expression. */
 export type Operand = "left" | "right";
 
+/** The references a callback makes to its view, classified against one storage. */
+export interface ViewFacts {
+  /** In source order, the references to the view parameter, and to its slot aliases, that lower. */
+  readonly uses: readonly ViewUse[];
+  /**
+   * In source order, the references to the view parameter, and to its slot aliases, that do not
+   * lower, and the direct `eval` calls. The call keeps its runtime form while any is listed, bar
+   * the `nested-loop` ones whose loops plan finds inlined.
+   */
+  readonly escapes: readonly ViewEscape[];
+}
+
 /** One reference to a callback's view parameter, or to an alias of one of its slots. */
 export interface ViewUse {
   /** The component of every use but `id`. */
@@ -398,6 +407,11 @@ export interface ViewUse {
   readonly kind: UseKind;
   /** Set when the use reaches the slot through an alias, `p.f` rather than `e.C.f`. */
   readonly alias: boolean;
+  /**
+   * Set when the storage lacks the component `comp` and another listed storage holds it: the slot
+   * reads as `undefined` on every row.
+   */
+  readonly absent?: true;
   /** The operand of a `compare` use's comparison that is the slot; absent for every other kind. */
   readonly slotOperand?: Operand;
 }
@@ -409,8 +423,8 @@ export interface ViewUse {
  * - `computed` reads the view or a slot with a computed key, in an access or a pattern.
  * - `slot-value` uses a data slot, or an alias of one, as a value outside a field, test, or
  *   comparison position.
- * - `key` names a key that is neither `id`, a component of the shape, nor a data field of the
- *   component.
+ * - `key` names a key that is neither `id`, a component of a listed storage, nor a data field of the
+ *   component: the storage's own, or when it lacks the component, those the other storages hold.
  * - `slot-assign` assigns or updates a slot or `id`.
  * - `chain` continues an optional chain past the field, `e.C?.f.g`.
  * - `nested` references the view, or an alias, inside a nested function.
@@ -550,9 +564,9 @@ export type RowOperands =
   | SetRecordOperands;
 
 /**
- * What the first argument of a {@link RowCall} is: `storage` names the `const` binding the `each`
- * call iterates, and `world` is any expression typed as a `World`, which can be another world than
- * the iterated storage's.
+ * What the first argument of a {@link RowCall} is: `storage` names a `const` binding the `each` call
+ * iterates, alone or as an element of its array literal, and `world` is any expression typed as a
+ * `World`, which can be another world than the iterated storage's.
  */
 export type RowForm = "storage" | "world";
 
@@ -560,6 +574,12 @@ interface RowCallBase {
   /** The call. */
   readonly node: NodeID;
   readonly form: RowForm;
+  /**
+   * The indexes, in ascending order, of the listed storages the storage argument names: every element
+   * of the array literal that is the same `const` binding, or 0 for a call over one storage. Empty in
+   * the `world` form.
+   */
+  readonly elements: readonly number[];
   /** The storage or world argument. */
   readonly handle: NodeID;
   /** Whether the call sits in code that runs only when called, or when an instance is built. */

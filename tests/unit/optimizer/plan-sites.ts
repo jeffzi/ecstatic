@@ -9,12 +9,32 @@ import type {
   QueryTarget,
   Reason,
   Site,
+  ViewFacts,
 } from "../../../src/plugin/optimizer/facts.js";
-import type { Bail, EachInlining } from "../../../src/plugin/optimizer/plan.js";
+import type { Bail, EachInlining, EachPass } from "../../../src/plugin/optimizer/plan.js";
+
+/** The view facts of a storage the callback does nothing with its view in. */
+const CLEAN_VIEW: ViewFacts = { uses: [], escapes: [] };
 
 /** An `each` site over the one shape `shape` running `cb`, yet to be {@link placed}. */
 export function eachOver(shape: ArchShape, cb: Callback): Site {
   return { ...statement("each", cb), shapes: [shape] };
+}
+
+/**
+ * An `each` site over an array literal of storages running `cb`, yet to be {@link placed}.
+ *
+ * @param shapes - The shape of each listed storage, in list order.
+ * @param cb - The callback, whose own view facts are replaced.
+ * @param views - The view facts in each listed storage; clean in every one by default.
+ * @returns The site, whose empty list has one view entry, as the analysis reports it.
+ */
+export function eachOverList(
+  shapes: readonly ArchShape[],
+  cb: Callback,
+  views: readonly ViewFacts[] = shapes.length === 0 ? [CLEAN_VIEW] : shapes.map(() => CLEAN_VIEW),
+): Site {
+  return { ...statement("each", { ...cb, views }), shapes, arrayLiteral: true };
 }
 
 /** A `query` site over `target` running `cb`, yet to be {@link placed}. */
@@ -22,13 +42,23 @@ export function queryOver(target: QueryTarget, cb: Callback): Site {
   return { ...statement("query", cb), target };
 }
 
-/** The hoisted inlining over `shape` of the each call `call` at `offset`, every list empty. */
+/** The hoisted inlining of the each call `call` at `offset`, with one unfiltered pass over `shape`. */
 export function inliningOver(shape: ArchShape, call: NodeID, offset: number): EachInlining {
+  return { ...listInliningOver([{ shape }], call, offset), arrayLiteral: false };
+}
+
+/** The hoisted inlining of the each call `call` at `offset`, which lists its storages, with `passes`. */
+export function listInliningOver(
+  passes: readonly EachPass[],
+  call: NodeID,
+  offset: number,
+): EachInlining {
   return {
     op: "each",
     call,
     pos: at(offset),
-    shape,
+    arrayLiteral: true,
+    passes,
     mode: "hoisted",
     continues: [],
     varToLet: [],
@@ -41,12 +71,11 @@ export function at(offset: number): Position {
   return { file: "main.ts", offset, line: 1, column: offset + 1 };
 }
 
-/** An inline callback with the given summary, every list empty unless overridden. */
+/** An inline callback with the given summary: unless overridden, one clean view and no other fact. */
 export function callback(overrides: Partial<Callback> = {}): Callback {
   return {
     functionLocal: [],
-    viewUses: [],
-    escapes: [],
+    views: [CLEAN_VIEW],
     returns: [],
     varDecls: [],
     paramRedeclarations: [],

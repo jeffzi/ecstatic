@@ -34,7 +34,7 @@ import { visitNode } from "typescript/ast/visitor";
 
 import { shapeKey, type SpawnTarget, type ViewUse } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
-import type { EachInlining, Inlining, QueryInlining } from "../plan.js";
+import type { EachInlining, EachPass, Inlining, QueryInlining } from "../plan.js";
 import { callbackParameters, type InlineCallback, isInlineCallback } from "../syntax.js";
 import type { Rule } from "./catalog.js";
 import {
@@ -107,8 +107,25 @@ interface RowPass extends LoopCall {
   readonly presence: Presence;
   /** The parts deciding which rows are visited. */
   readonly selection: RowSelection;
-  /** The one-storage loop's inlining, whose row calls and spawn targets are rewritten. */
-  readonly each: EachInlining | undefined;
+  /** The pass of an `each`, whose row calls are rewritten; `undefined` in a query. */
+  readonly each: EachPass | undefined;
+  /** The spawn targets the loop guards; none in a query. */
+  readonly spawnTargets: readonly SpawnTarget[];
+}
+
+/**
+ * The one pass of an `each` over a single storage.
+ *
+ * @param inlining - The planned inlining.
+ * @returns Its pass.
+ * @throws Error when the inlining lists its storages in an array literal, or has no pass.
+ */
+function solePass({ arrayLiteral, passes }: EachInlining): EachPass {
+  const [pass] = passes;
+  if (arrayLiteral || pass === undefined) {
+    throw new Error("emit: the call does not iterate a single storage");
+  }
+  return pass;
 }
 
 /**
@@ -176,7 +193,8 @@ export class Loop {
    *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
    *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
    *   plan names no column for a planned call's field, or a planned call has no storage, world, or
-   *   entity argument, or a query's callback uses a component its target does not name.
+   *   entity argument, or a query's callback uses a component its target does not name, or an `each`
+   *   lists its storages in an array literal.
    */
   build(call: CallExpression, uses: readonly ViewUse[]): Block {
     const callback = call.arguments.at(-1);
@@ -211,9 +229,10 @@ export class Loop {
     if (storageArgument === undefined || storageArgument === parts.callback) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
+    const pass = solePass(inlining);
     const storage = this.#names.local(LOOP_LOCALS.storage);
-    const filter = this.#filterPass(inlining);
-    const key = shapeKey(inlining.shape);
+    const filter = this.#filterPass(pass);
+    const key = shapeKey(pass.shape);
     const prologue = [
       constStatement([declaration(storage, storageArgument)]),
       ...filter.temps(),
@@ -223,13 +242,14 @@ export class Loop {
     if (filter.skips) return createBlock(prologue, true);
     const matcher = filter.matcher(storage);
     this.#site = filter.site;
-    const presence = new ShapePresence(inlining.shape, storage);
+    const presence = new ShapePresence(pass.shape, storage);
     const counted = this.#rowPass({
       ...parts,
       storage,
       presence,
       selection: filter,
-      each: inlining,
+      each: pass,
+      spawnTargets: inlining.spawnTargets,
     });
     return createBlock([...prologue, ...matcher, ...filter.gated(counted)], true);
   }
@@ -257,7 +277,14 @@ export class Loop {
     const { components } = inlining;
     const presence = new StoragePresence({ components, storage, names, applied });
     const opening = pass.resolve(world, target);
-    const rows = this.#rowPass({ ...parts, storage, presence, selection: pass, each: undefined });
+    const rows = this.#rowPass({
+      ...parts,
+      storage,
+      presence,
+      selection: pass,
+      each: undefined,
+      spawnTargets: [],
+    });
     return createBlock([...opening, pass.storageLoop(rows)], true);
   }
 
@@ -310,7 +337,7 @@ export class Loop {
             shape: each.shape,
             namespace,
           });
-    const spawnTargets = this.#spawnTargets(each?.spawnTargets ?? []);
+    const spawnTargets = this.#spawnTargets(pass.spawnTargets);
     const rewrites = { lowering, transplant, rowCalls, spawnTargets };
     const rowLoop = (rowTest: Expression | undefined): Statement =>
       transplant.labeled(rowsFromLast(n, i, this.#rowBody(callback, rewrites), rowTest));
@@ -330,18 +357,18 @@ export class Loop {
   /**
    * The parts the filter argument of an `each` adds.
    *
-   * @param inlining - The planned inlining.
+   * @param pass - The planned pass.
    * @returns The pass of a literal filter or of one resolved at runtime, or {@link NO_FILTER} for a
    *   call without a filter argument.
    * @throws Error when an element of a literal filter, or a filter resolved at runtime, is not in
    *   the node table or is no expression.
    */
-  #filterPass({ filter, mode }: EachInlining): RowFilter {
+  #filterPass({ filter }: EachPass): RowFilter {
     if (filter === undefined) return NO_FILTER;
     const { namespace, debug } = this.#guard;
     const parts = {
       table: this.#table,
-      mode,
+      mode: this.#inlining.mode,
       names: this.#names,
       applied: this.#applied,
       namespace,

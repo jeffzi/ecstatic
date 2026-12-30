@@ -11,14 +11,17 @@ import { debugPath } from "./emit/debug.js";
 import { createEmitFile, type EmitFile } from "./emit/emit.js";
 import type { PrintedFile } from "./emit/print.js";
 import { type NodeID, type Site, UNRESOLVED_MODULE, type ViewUse } from "./facts.js";
-import { type Bail, type Inlining, plan, thrownMessage } from "./plan.js";
+import { type Bail, type Inlining, plan, type PlanResult, thrownMessage } from "./plan.js";
 import type { ProjectView, Session } from "./session.js";
 
 /** One module after analysis, plan, and emit. */
 export interface RewrittenModule {
   /** The rewritten text and its source map; `undefined` when no call was rewritten. */
   readonly output: PrintedFile | undefined;
-  /** The calls that keep their runtime form, in plan order, then those whose rewrite failed. */
+  /**
+   * The calls that keep their runtime form, in plan order, then each planned `each` over an array
+   * literal of storages, then those whose rewrite failed.
+   */
   readonly bails: readonly Bail[];
   /** Set when analyzing the file threw; the file is then left unchanged and `bails` is empty. */
   readonly fileBail: FileBail | undefined;
@@ -163,7 +166,7 @@ async function rewriteModule(
       incomplete: true,
     };
   }
-  const { bails, rewrites } = plan(analysis.sites);
+  const { bails, rewrites } = withoutStorageLists(plan(analysis.sites));
   const { inlined, failed } = await emitRewrites(context, { view, source }, analysis, rewrites);
   const consulted = new Set([...declarationFiles(analysis.sites), ...analysis.unnamed]);
   if (inlined !== undefined) consulted.add(inlined.debug);
@@ -179,6 +182,28 @@ async function rewriteModule(
       .map((name) => name.slice(UNRESOLVED_MODULE.length))
       .filter((path) => path !== ""),
     incomplete: unresolved.length > 0,
+  };
+}
+
+/** Whether `inlining` replaces an `each` over an array literal of storages. */
+function iteratesList(inlining: Inlining): boolean {
+  return inlining.op === "each" && inlining.arrayLiteral;
+}
+
+/**
+ * Turns every planned `each` over an array literal of storages into a silent bail: the emitter
+ * builds the loop of a single storage only.
+ *
+ * @param planned - The plan of one file.
+ * @returns The plan with those calls kept as runtime calls.
+ */
+function withoutStorageLists({ bails, rewrites }: PlanResult): PlanResult {
+  const kept = rewrites
+    .filter(iteratesList)
+    .map(({ op, pos, call }): Bail => ({ op, pos, call, reason: "OP_NOT_REWRITTEN" }));
+  return {
+    bails: [...bails, ...kept],
+    rewrites: rewrites.filter((inlining) => !iteratesList(inlining)),
   };
 }
 
@@ -222,7 +247,7 @@ async function emitRewrites(
       continue;
     }
     try {
-      context.inline(file, rewrite, site.callback?.viewUses ?? []);
+      context.inline(file, rewrite, site.callback?.views[0]?.uses ?? []);
     } catch (error) {
       failed.push(internalBail(rewrite, thrownMessage(error)));
     }

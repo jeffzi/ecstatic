@@ -12,6 +12,7 @@ import {
   MODE_SOURCE,
   RUN_TIMEOUT_MS,
   rewriteAt,
+  solePass,
 } from "./emit-project.js";
 
 /** The shape guard of a loop, capturing the shape key it checks the storage against. */
@@ -422,7 +423,7 @@ export function scenario(): unknown {
         async () => {
           const planned = await project.planned(CASE_PRELUDE + GUARD_SOURCE);
           const module = await project.emitModule(planned, "guarded");
-          const key = shapeKey(rewriteAt(planned, 0).shape);
+          const key = shapeKey(solePass(rewriteAt(planned, 0)).shape);
 
           const results = await project.runSettings({ rewritten: module });
 
@@ -440,7 +441,7 @@ export function scenario(): unknown {
         const { text } = await project.emit(planned);
 
         expect(guards(text)).toStrictEqual(
-          eachRewrites(planned).map(({ shape }) => shapeKey(shape)),
+          eachRewrites(planned).map((inlining) => shapeKey(solePass(inlining).shape)),
         );
         expect(new Set(guards(text)).size).toBe(2);
       });

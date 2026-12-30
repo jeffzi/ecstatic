@@ -68,6 +68,7 @@ describe("plan", () => {
         components: [{ node: 91, name: "Stunned" }],
         node: 5,
         form: "world",
+        elements: [],
         handle: 90,
         nested: false,
         ndebugBound: false,
@@ -142,7 +143,12 @@ describe("plan", () => {
     ];
 
     const result = plan([
-      queryAt(1, 10, viewCallback({ escapes }), queryAt(2, 30, viewCallback())),
+      queryAt(
+        1,
+        10,
+        viewCallback({ views: [{ uses: [], escapes }] }),
+        queryAt(2, 30, viewCallback()),
+      ),
     ]);
 
     expect(result).toStrictEqual({

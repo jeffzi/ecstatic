@@ -17,14 +17,18 @@ import type {
 import {
   type Bail,
   type EachInlining,
+  type EachPass,
   type Mode,
   plan,
+  type PlannedRowCall,
 } from "../../../src/plugin/optimizer/plan.js";
 import {
   bailAt,
   eachOver,
+  eachOverList,
   inliningOver,
   keptCallback,
+  listInliningOver,
   placed,
   statement,
   viewCallback,
@@ -58,18 +62,34 @@ const GUARD_SHAPE: ArchShape = {
   ],
 };
 
+/** Shield optional, as in the guard shape, but holding a boolean `hp`. */
+const TOGGLE_SHAPE: ArchShape = {
+  required: [],
+  optional: [
+    { name: "Shield", fields: [{ name: "hp", kind: "boolean" }], relation: false },
+    { name: "Stunned", fields: [], relation: false },
+  ],
+};
+
+/** Position required, and no Shield. */
+const BARE_SHAPE: ArchShape = {
+  required: [{ name: "Position", fields: [X], relation: false }],
+  optional: [],
+};
+
 // ---------------------------------------------------------------------------
 // Row call builders
 // ---------------------------------------------------------------------------
 
 /** What a row call reports beside its op and operands. */
-type RowTraits = Pick<RowCall, "node" | "form" | "handle" | "nested" | "ndebugBound">;
+type RowTraits = Pick<RowCall, "node" | "form" | "elements" | "handle" | "nested" | "ndebugBound">;
 
 /** A storage-form row call at node 5, in no nested function, unless overridden. */
 function rowCall(operands: RowOperands, traits: Partial<RowTraits> = {}): RowCall {
   return {
     node: 5,
     form: "storage",
+    elements: [0],
     handle: 90,
     nested: false,
     ndebugBound: false,
@@ -167,6 +187,26 @@ function guardInlining(call: NodeID, mode: Mode = "hoisted"): EachInlining {
   return { ...inliningOver(GUARD_SHAPE, call, offsetOf(call)), mode };
 }
 
+/** The hoisted inlining of the each call `call` over the guard shape, rewriting `rowCalls`. */
+function elidingLoop(call: NodeID, rowCalls: readonly PlannedRowCall[]): EachInlining {
+  return { ...guardInlining(call), passes: [{ shape: GUARD_SHAPE, rowCalls }] };
+}
+
+/** Each call 1 over storages of `shapes` listed in an array literal, whose callback makes `call`. */
+function listLoop(
+  shapes: readonly ArchShape[],
+  call: RowCall,
+  traits: Partial<Callback> = {},
+): Site {
+  const cb = viewCallback({ rowCalls: [call], ...traits });
+  return placed(eachOverList(shapes, cb), 1, offsetOf(1), siteOf(call));
+}
+
+/** The inlining of {@link listLoop}'s each call with `passes`. */
+function listInlining(...passes: readonly EachPass[]): EachInlining {
+  return listInliningOver(passes, 1, offsetOf(1));
+}
+
 // ---------------------------------------------------------------------------
 // Case tables
 // ---------------------------------------------------------------------------
@@ -222,7 +262,7 @@ describe("plan", () => {
 
           expect(result).toStrictEqual({
             bails: [],
-            rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
+            rewrites: [elidingLoop(1, [{ call, fields }])],
           });
         },
       );
@@ -269,7 +309,7 @@ describe("plan", () => {
 
         expect(result).toStrictEqual({
           bails: [],
-          rewrites: [{ ...guardInlining(1), rowCalls: [{ call, fields }] }],
+          rewrites: [elidingLoop(1, [{ call, fields }])],
         });
       });
 
@@ -283,13 +323,10 @@ describe("plan", () => {
         expect(result).toStrictEqual({
           bails: [],
           rewrites: [
-            {
-              ...guardInlining(1),
-              rowCalls: [
-                { call: read, fields: [X] },
-                { call: written, fields: [X] },
-              ],
-            },
+            elidingLoop(1, [
+              { call: read, fields: [X] },
+              { call: written, fields: [X] },
+            ]),
           ],
         });
       });
@@ -309,7 +346,7 @@ describe("plan", () => {
             rowBail(kept, "OP_NOT_REWRITTEN"),
             bailAt(15, 150, "OP_NOT_REWRITTEN", "spawn"),
           ],
-          rewrites: [{ ...guardInlining(1), rowCalls: [{ call: written, fields: [X] }] }],
+          rewrites: [elidingLoop(1, [{ call: written, fields: [X] }])],
         });
       });
     });
@@ -397,6 +434,67 @@ describe("plan", () => {
       });
     });
 
+    describe("when the each lists several storages", () => {
+      it("rewrites a world-form call in each pass whose shape allows it, with that shape's columns", () => {
+        const call = rowCall(getOf("Shield", "hp"), { form: "world", elements: [] });
+
+        const result = plan([listLoop([GUARD_SHAPE, BARE_SHAPE, TOGGLE_SHAPE], call)]);
+
+        expect(result).toStrictEqual({
+          bails: [],
+          rewrites: [
+            listInlining(
+              { shape: GUARD_SHAPE, rowCalls: [{ call, fields: [HP] }] },
+              { shape: BARE_SHAPE },
+              {
+                shape: TOGGLE_SHAPE,
+                rowCalls: [{ call, fields: [{ name: "hp", kind: "boolean" }] }],
+              },
+            ),
+          ],
+        });
+      });
+
+      it("rewrites a storage-form call only in the passes over the storage it names", () => {
+        const call = rowCall(hasOf("Shield"), { elements: [1, 2] });
+
+        const result = plan([listLoop([TOGGLE_SHAPE, GUARD_SHAPE, GUARD_SHAPE], call)]);
+
+        expect(result).toStrictEqual({
+          bails: [],
+          rewrites: [
+            listInlining(
+              { shape: TOGGLE_SHAPE },
+              { shape: GUARD_SHAPE, rowCalls: [{ call, fields: [] }] },
+              { shape: GUARD_SHAPE, rowCalls: [{ call, fields: [] }] },
+            ),
+          ],
+        });
+      });
+
+      it("keeps the bail of a call that only a storage it does not name could rewrite", () => {
+        const call = rowCall(hasOf("Shield"), { elements: [0] });
+
+        const result = plan([listLoop([BARE_SHAPE, GUARD_SHAPE], call)]);
+
+        expect(result).toStrictEqual({
+          bails: [rowBail(call, "OP_NOT_REWRITTEN")],
+          rewrites: [listInlining({ shape: BARE_SHAPE }, { shape: GUARD_SHAPE })],
+        });
+      });
+
+      it("bails as unsafe a call that one pass could rewrite but for a removal in the body", () => {
+        const call = rowCall(hasOf("Shield"), { form: "world", elements: [] });
+
+        const result = plan([listLoop([BARE_SHAPE, GUARD_SHAPE], call, { despawnCalls: 1 })]);
+
+        expect(result).toStrictEqual({
+          bails: [rowBail(call, "ELISION_UNSAFE")],
+          rewrites: [listInlining({ shape: BARE_SHAPE }, { shape: GUARD_SHAPE })],
+        });
+      });
+    });
+
     describe("when loops nest", () => {
       const own = rowCall(hasOf("Shield"), { node: 21 });
       const outerCall = rowCall(hasOf("Shield"), { node: 22, nested: true });
@@ -419,7 +517,7 @@ describe("plan", () => {
             rowBail(direct, "OP_NOT_REWRITTEN"),
             bailAt(1, 10, "OP_NOT_REWRITTEN"),
           ],
-          rewrites: [{ ...guardInlining(2), rowCalls: [{ call: own, fields: [] }] }],
+          rewrites: [elidingLoop(2, [{ call: own, fields: [] }])],
         });
       });
 
@@ -439,7 +537,7 @@ describe("plan", () => {
             rowBail(outerCall, "ELISION_UNSAFE"),
             bailAt(2, 20, "CALLBACK_PARAMS"),
           ],
-          rewrites: [{ ...guardInlining(1), rowCalls: [{ call: direct, fields: [] }] }],
+          rewrites: [elidingLoop(1, [{ call: direct, fields: [] }])],
         });
       });
     });

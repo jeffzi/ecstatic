@@ -325,7 +325,7 @@ describe("query target analysis", () => {
     const { site, table, offsetOf } = await querySite(VIEW_SOURCE);
 
     expect(
-      site.callback?.escapes.map(({ kind, node }) => ({
+      site.callback?.views[0]?.escapes.map(({ kind, node }) => ({
         kind,
         start: table.node(node)?.getStart(),
       })),

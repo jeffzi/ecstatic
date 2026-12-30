@@ -31,6 +31,7 @@ import {
   type QueryComponent,
   type Site,
   type ViewEscape,
+  type ViewFacts,
 } from "../facts.js";
 import type { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
@@ -102,24 +103,23 @@ export async function prepareCallback(
 ): Promise<() => Callback> {
   const { table, checker, roots } = scope;
   const binding = bindingOf(fn, checker);
-  const [references, hazards, functionLocal, ndebugBound, rowCalls] = await Promise.all([
+  const [classifiers, hazards, functionLocal, ndebugBound, rowCalls] = await Promise.all([
     classifyReferences(scope, viewShapes(site, components), fn, binding),
     hazardsOf(scope, site.shapes, fn, binding.view),
     functionLocalUses(checker, fn),
     bindsNdebug(checker, fn.parent),
     prepareRowCalls({ checker, roots, site, view: binding.view }, fn),
   ]);
-  for (const call of directEvalCalls(fn)) references.escape(call, "eval");
+  for (const call of directEvalCalls(fn)) {
+    for (const classifier of classifiers) classifier.escape(call, "eval");
+  }
   for (const file of [...hazards.declarationFiles, ...rowCalls.declarationFiles]) {
     addDeclarationFile(site, file);
   }
   const varDecls = ownVarDeclarations(fn);
   return () => ({
     functionLocal: functionLocal.map((node) => table.register(node)),
-    viewUses: references.uses.map(({ node, ...use }) => ({ ...use, node: table.register(node) })),
-    escapes: references.escapes
-      .map((escape) => viewEscape(scope, escape))
-      .toSorted((a, b) => a.pos.offset - b.pos.offset),
+    views: classifiers.map((classifier) => viewFacts(scope, classifier)),
     returns: ownReturns(fn).map(({ node, nested }) => ({ node: table.register(node), nested })),
     varDecls: varDecls.map((decl) => table.register(decl)),
     paramRedeclarations: paramRedeclarations(fn, binding, varDecls).map((node) =>
@@ -245,14 +245,16 @@ function paramForm(param: ParameterDeclaration): ParamForm {
 }
 
 /**
- * Classifies the references a callback makes to its view and to aliases of the view's slots. The
- * body is scanned first, then every checker query the classification needs is issued together.
+ * Classifies the references a callback makes to its view and to aliases of the view's slots, once
+ * per storage. The body is scanned first, then every checker query the classification needs is
+ * issued together: the storages share the answers.
  *
  * @param scope - The callback's file and checker.
  * @param shapes - The shapes {@link viewShapes} gives the site.
  * @param fn - The callback.
  * @param binding - What the callback's parameters bind.
- * @returns The classifier holding the uses and escapes found.
+ * @returns One classifier per shape, in order, holding the uses and escapes found; a single one
+ *   when no shape resolved.
  * @throws When a consulted declaration's source file is no longer available.
  */
 async function classifyReferences(
@@ -260,7 +262,7 @@ async function classifyReferences(
   shapes: readonly ArchShape[],
   fn: InlineCallback,
   binding: Binding,
-): Promise<ViewClassifier> {
+): Promise<ViewClassifier[]> {
   const { checker } = scope;
   const { viewName, pattern, param } = binding;
   const scan = new ReferenceScan(scope);
@@ -277,21 +279,18 @@ async function classifyReferences(
     binds ? scan.globalUndefined() : new Set<Node>(),
     Promise.all(scan.deferred.map(async ({ loop }) => await loop)),
   ]);
-  const classifier = new ViewClassifier({
-    shapes,
-    view,
-    pattern,
-    symbols,
-    declarations,
-    ownDeclarations: scan.ownDeclarations,
-    globalUndefined,
+  const { ownDeclarations } = scan;
+  const resolved = { view, pattern, symbols, declarations, ownDeclarations, globalUndefined };
+  const storages = shapes.length === 0 ? [undefined] : shapes;
+  return storages.map((shape) => {
+    const classifier = new ViewClassifier({ ...resolved, storage: { shape, listed: shapes } });
+    classifier.classifyParamPattern();
+    for (const id of scan.evaluated) classifier.reference(id);
+    scan.deferred.forEach(({ id }, i) => {
+      classifier.nestedReference(id, loops[i]);
+    });
+    return classifier;
   });
-  classifier.classifyParamPattern();
-  for (const id of scan.evaluated) classifier.reference(id);
-  scan.deferred.forEach(({ id }, i) => {
-    classifier.nestedReference(id, loops[i]);
-  });
-  return classifier;
 }
 
 /**
@@ -328,6 +327,15 @@ async function declaredSymbols(
     if (symbol !== undefined) declarations.set(symbol, decl);
   });
   return declarations;
+}
+
+function viewFacts(scope: CallbackScope, { uses, escapes }: ViewClassifier): ViewFacts {
+  return {
+    uses: uses.map(({ node, ...use }) => ({ ...use, node: scope.table.register(node) })),
+    escapes: escapes
+      .map((escape) => viewEscape(scope, escape))
+      .toSorted((a, b) => a.pos.offset - b.pos.offset),
+  };
 }
 
 function viewEscape({ table, file }: CallbackScope, escape: FoundEscape): ViewEscape {

@@ -23,15 +23,7 @@ import {
 } from "typescript/ast/is";
 
 import { type Checker, type CheckerSymbol, declarationsOf, resolveSymbol } from "../compiler.js";
-import type {
-  NamedComponent,
-  Op,
-  RowCall,
-  RowField,
-  RowForm,
-  RowOperands,
-  Site,
-} from "../facts.js";
+import type { NamedComponent, Op, RowCall, RowField, RowOperands, Site } from "../facts.js";
 import type { NodeTable } from "../nodes.js";
 import { declarationKind, type InlineCallback, isTypeOnly, skipErased } from "../syntax.js";
 import { stringLiteralValue } from "./checker-fields.js";
@@ -122,7 +114,7 @@ export async function prepareRowCalls(
   const view = await scope.view;
   const files = new Set<string>();
   const iterated =
-    view === undefined || candidates.length === 0 ? undefined : await iteratedConst(scope, fn);
+    view === undefined || candidates.length === 0 ? [] : await iteratedConsts(scope, fn);
   const reader = new RowCallReader({ checker, roots, files, view, iterated });
   const registrations = await Promise.all(
     candidates.map(async (candidate) => await reader.read(candidate)),
@@ -200,23 +192,41 @@ function takesRow(call: CallExpression, op: RowOp): boolean {
 }
 
 /**
- * The `const` binding an `each` call iterates.
+ * The `const` binding of each storage an `each` call lists.
  *
  * @param scope - The iteration call.
  * @param fn - Its callback.
- * @returns The binding's symbol, an import's followed to what it imports, or undefined when the call
- *   is a `query` or its storages argument names no `const`.
+ * @returns One entry per element of an array literal, or one for any other storages argument: the
+ *   binding's symbol, or undefined for an expression that names no `const`. Empty for a `query`.
  * @throws When a declaration's source file is no longer available, or the compiler process has
  *   exited.
  */
-async function iteratedConst(
+async function iteratedConsts(
   { checker, site }: RowCallScope,
   fn: InlineCallback,
-): Promise<CheckerSymbol | undefined> {
+): Promise<(CheckerSymbol | undefined)[]> {
   const call = fn.parent;
   const [storages] = isCallExpression(call) ? call.arguments : [];
-  if (site.op !== "each" || storages === undefined) return undefined;
-  const name = skipErased(storages);
+  if (site.op !== "each" || storages === undefined) return [];
+  const listed = isArrayLiteralExpression(storages) ? storages.elements : [storages];
+  return await Promise.all(listed.map(async (storage) => await constBinding(checker, storage)));
+}
+
+/**
+ * The `const` binding an expression names.
+ *
+ * @param checker - Checker of the program holding `expr`.
+ * @param expr - The expression.
+ * @returns The binding's symbol, an import's followed to what it imports, or undefined when `expr`
+ *   names no `const`.
+ * @throws When a declaration's source file is no longer available, or the compiler process has
+ *   exited.
+ */
+async function constBinding(
+  checker: Checker,
+  expr: Expression,
+): Promise<CheckerSymbol | undefined> {
+  const name = skipErased(expr);
   if (!isIdentifier(name)) return undefined;
   const symbol = await resolveSymbol(checker, name);
   const declarations = await declarationsOf(symbol);
@@ -252,9 +262,12 @@ interface ReaderScope {
   /** The consulted declaration files, which every read adds to. */
   readonly files: Set<string>;
   readonly view: CheckerSymbol | undefined;
-  /** The symbol of the `const` binding the loop iterates; undefined when it names none. */
-  readonly iterated: CheckerSymbol | undefined;
+  /** The symbol of the `const` binding of each listed storage; undefined for one that names none. */
+  readonly iterated: readonly (CheckerSymbol | undefined)[];
 }
+
+/** What the first argument of a call names. */
+type Handle = Pick<RowCall, "form" | "elements">;
 
 class RowCallReader {
   readonly #scope: ReaderScope;
@@ -276,15 +289,15 @@ class RowCallReader {
     const [handle, entity, ...rest] = call.arguments;
     if (handle === undefined || entity === undefined) return undefined;
     if (!(await this.#isCurrentEntity(entity))) return undefined;
-    const [form, operands, ndebugBound] = await Promise.all([
-      this.#form(handle),
+    const [named, operands, ndebugBound] = await Promise.all([
+      this.#handle(handle),
       this.#operands(op, rest),
       bindsNdebug(this.#scope.checker, call),
     ]);
-    if (form === undefined || operands === undefined) return undefined;
+    if (named === undefined || operands === undefined) return undefined;
     return (table) => ({
       node: table.register(call),
-      form,
+      ...named,
       handle: table.register(handle),
       nested,
       ndebugBound,
@@ -304,24 +317,27 @@ class RowCallReader {
   }
 
   /**
-   * The form of a call by its first argument.
+   * What the first argument of a call names.
    *
    * @param handle - The storage or world argument.
-   * @returns The form, or undefined for a storage that is not the iterated `const` binding, and for
-   *   a type that is neither.
+   * @returns The form with the listed storages it names, or undefined for a storage that is no listed
+   *   `const` binding, and for a type that is neither.
    * @throws When a consulted declaration's source file is no longer available, or the compiler
    *   process has exited.
    */
-  async #form(handle: Expression): Promise<RowForm | undefined> {
+  async #handle(handle: Expression): Promise<Handle | undefined> {
     const { checker, files, roots, iterated } = this.#scope;
     // Consulted for a storage too: another module can export the iterated one under this name.
-    const [type, isIterated] = await Promise.all([
+    const [type, matches] = await Promise.all([
       consultedType(checker, handle, files, roots),
-      refersTo(checker, iterated, skipErased(handle)),
+      Promise.all(
+        iterated.map(async (symbol) => await refersTo(checker, symbol, skipErased(handle))),
+      ),
     ]);
-    if (isIterated) return "storage";
+    const elements = matches.flatMap((isNamed, i) => (isNamed ? [i] : []));
+    if (elements.length > 0) return { form: "storage", elements };
     const brand = await consultedProperty(checker, type, "__brand", files);
-    return stringLiteralValue(brand) === "World" ? "world" : undefined;
+    return stringLiteralValue(brand) === "World" ? { form: "world", elements: [] } : undefined;
   }
 
   /**
