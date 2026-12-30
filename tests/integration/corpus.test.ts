@@ -20,7 +20,6 @@ import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
   type EachPass,
-  type Inlining,
   plan,
   type PlannedRowCall,
   type PlanResult,
@@ -253,8 +252,8 @@ async function rewriteAll(session: Session, files: readonly string[]): Promise<C
       planned.set(file, plan(analysis.sites));
       return analysis;
     },
-    inline: (file, inlining, uses) => {
-      file.inline(inlining, uses);
+    inline: (file, inlining, views) => {
+      file.inline(inlining, views);
       emitted.set(inlining.pos.file, file);
     },
   };
@@ -299,16 +298,9 @@ function namesOptional({ shape }: EachPass, { call }: PlannedRowCall): boolean {
   return shape.optional.some((component) => component.name === name);
 }
 
-/** The calls `planned` turns into loops: a planned each over an array literal keeps its runtime call. */
-function emittedRewrites(planned: PlanResult | undefined): Inlining[] {
-  return (planned?.rewrites ?? []).filter(
-    (inlining) => inlining.op === "query" || !inlining.arrayLiteral,
-  );
-}
-
 /** The passes of the each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
 function eachPasses(planned: PlanResult | undefined): EachPass[] {
-  return emittedRewrites(planned).flatMap((inlining) =>
+  return (planned?.rewrites ?? []).flatMap((inlining) =>
     inlining.op === "each" ? inlining.passes : [],
   );
 }
@@ -420,7 +412,7 @@ describe("fixture corpus", () => {
     });
 
     it("output is rewritten exactly when a call plans a rewrite", () => {
-      const rewrites = emittedRewrites(run.planned.get(input)).length;
+      const rewrites = run.planned.get(input)?.rewrites.length ?? 0;
 
       const rewritten = moduleOf(run, input).output !== undefined;
 
@@ -428,8 +420,18 @@ describe("fixture corpus", () => {
     });
 
     it.runIf(all.length === 0)("plans a rewrite, as it expects no diagnostic", () => {
-      expect(emittedRewrites(run.planned.get(input))).not.toHaveLength(0);
+      expect(run.planned.get(input)?.rewrites ?? []).not.toHaveLength(0);
     });
+  });
+
+  it("compiles lists of no storage, one, two, and three", () => {
+    const lengths = [...run.planned.values()].flatMap((planned) =>
+      planned.rewrites.flatMap((inlining) =>
+        inlining.op === "each" && inlining.arrayLiteral ? [inlining.passes.length] : [],
+      ),
+    );
+
+    expect([...new Set(lengths)].toSorted((a, b) => a - b)).toStrictEqual([0, 1, 2, 3]);
   });
 
   it("applies every rule of the catalog in a fixture that claims it", () => {

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vites
 import { analyze } from "../../../src/plugin/optimizer/analysis/analyze.js";
 import { sourceFileName } from "../../../src/plugin/optimizer/compiler.js";
 import type { EmitFile } from "../../../src/plugin/optimizer/emit/emit.js";
-import type { Position, ViewUse } from "../../../src/plugin/optimizer/facts.js";
+import type { Position, ViewFacts } from "../../../src/plugin/optimizer/facts.js";
 import type { Bail, Inlining } from "../../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
@@ -525,9 +525,9 @@ async function loopBails(project: EmitProject, source: string) {
 /** Emits each inlining as the rewriter does, except that emitting the one at `target` throws. */
 function throwingEmitAt(target: Position): RewriteSeams {
   return {
-    inline: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => {
+    inline: (file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]) => {
       if (inlining.pos.offset === target.offset) throw new Error(THROWN);
-      file.inline(inlining, uses);
+      file.inline(inlining, views);
     },
   };
 }

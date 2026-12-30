@@ -8,7 +8,7 @@ import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
 import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
 import type { Rule } from "../../../../src/plugin/optimizer/emit/catalog.js";
 import { createEmitFile, type EmitFile } from "../../../../src/plugin/optimizer/emit/emit.js";
-import type { NodeID, Site, ViewUse } from "../../../../src/plugin/optimizer/facts.js";
+import type { NodeID, Site, ViewFacts } from "../../../../src/plugin/optimizer/facts.js";
 import type { FoldedFilter } from "../../../../src/plugin/optimizer/fold.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import {
@@ -252,8 +252,8 @@ export interface PlannedCase {
   readonly table: NodeTable;
   /** The plan's inlined calls, in plan order. */
   readonly rewrites: readonly Inlining[];
-  /** The view uses of each inlined call's callback. */
-  readonly uses: ReadonlyMap<NodeID, readonly ViewUse[]>;
+  /** What each call's callback does with its view: an entry per storage of an `each`, one for a `query`. */
+  readonly views: ReadonlyMap<NodeID, readonly ViewFacts[]>;
 }
 
 /** What one emit of a planned case gives. */
@@ -269,18 +269,18 @@ export interface EmitOptions {
   /** The runtime root whose `DEBUG` the preamble copies; the project's own by default. */
   readonly root?: string;
   /** Emits each inlining into the file in place of a plain `inline` call. */
-  readonly inline?: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => void;
+  readonly inline?: (file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]) => void;
   /** Passed to {@link createEmitFile}. */
   readonly beforeCommit?: (inlining: Inlining) => void;
 }
 
-/** Maps the call of every site in `sites`, at any depth, to the view uses of its callback. */
-function viewUses(sites: readonly Site[], uses = new Map<NodeID, readonly ViewUse[]>()) {
+/** Maps the call of every site in `sites`, at any depth, to the view facts of its callback. */
+function viewFacts(sites: readonly Site[], views = new Map<NodeID, readonly ViewFacts[]>()) {
   for (const site of sites) {
-    if (site.callback !== undefined) uses.set(site.call, site.callback.views[0]?.uses ?? []);
-    viewUses(site.nested, uses);
+    if (site.callback !== undefined) views.set(site.call, site.callback.views);
+    viewFacts(site.nested, views);
   }
-  return uses;
+  return views;
 }
 
 /** A project holding the runtime, the schema, and the case files, with one session over it. */
@@ -330,7 +330,7 @@ export class EmitProject {
     if (rewrites.length === 0) {
       throw new Error(`${rel}: the plan rewrites no call; bails ${JSON.stringify(bails)}`);
     }
-    return { rel, source, table, rewrites, uses: viewUses(sites) };
+    return { rel, source, table, rewrites, views: viewFacts(sites) };
   }
 
   /** Emits every inlining of `planned`, in plan order, and prints the file. */
@@ -343,9 +343,9 @@ export class EmitProject {
     });
     for (const rewrite of planned.rewrites) {
       const inlining = options.mode === undefined ? rewrite : { ...rewrite, mode: options.mode };
-      const uses = planned.uses.get(rewrite.call) ?? [];
-      if (options.inline === undefined) file.inline(inlining, uses);
-      else options.inline(file, inlining, uses);
+      const views = planned.views.get(rewrite.call) ?? [];
+      if (options.inline === undefined) file.inline(inlining, views);
+      else options.inline(file, inlining, views);
     }
     const { text } = await file.print();
     return { text, applied: file.applied() };

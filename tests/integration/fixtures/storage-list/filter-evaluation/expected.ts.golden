@@ -1,0 +1,486 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3, site_4, site_5, site_6;
+// rewrite-applies: storage-list
+// rewrite-applies: filter-masked
+// rewrite-applies: filter-skip
+// rewrite-applies: filter-trivial
+// rewrite-applies: filter-element-guard
+// rewrite-applies: filter-runtime
+// rewrite-applies: filter-runtime-object
+import {
+  archetype,
+  component,
+  createWorld,
+  each,
+  type EachFilter,
+  register,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("LedgerSpot", { x: 0 });
+const Seal = component("LedgerSeal");
+const Page = component("LedgerPage");
+
+/** Records `label` in `trace`, then returns `value`. */
+type Pick = <T>(label: string, value: T) => T;
+
+/** Storages that hold a seal as optional, lack it, and require it, with one sealed row or one row each. */
+function shelves() {
+  const world = createWorld();
+  const loose = register(world, archetype([Spot], [Seal]));
+  const paged = register(world, archetype([Spot, Page]));
+  const sealed = register(world, archetype([Spot, Seal]));
+  spawn(loose, { LedgerSpot: { x: 1 }, LedgerSeal: true });
+  spawn(loose, { LedgerSpot: { x: 2 } });
+  spawn(paged, { LedgerSpot: { x: 3 } });
+  spawn(sealed, { LedgerSpot: { x: 4 } });
+  return { loose, paged, sealed };
+}
+
+/** Runs `call` and records what it throws. */
+function attempt(trace: unknown[], call: () => void): void {
+  try {
+    call();
+  } catch (error) {
+    trace.push(error instanceof Error ? `${error.constructor.name}: ${error.message}` : error);
+  }
+}
+
+/** Writes the filter's elements in the call: a call, and a getter, among them. */
+function literal(trace: unknown[], pick: Pick): void {
+  const { loose, paged, sealed } = shelves();
+  const parts = {
+    get seal(): typeof Seal {
+      trace.push("get seal");
+      return Seal;
+    },
+  };
+
+  for (const round of [1, 2]) {
+    trace.push("round", round);
+    {
+        const storage = pick("loose", loose), storage_1 = pick("paged", paged), storage_2 = pick("sealed", sealed);
+        const element = pick("none", Page), element_1 = parts.seal, element_2 = pick("all", Spot);
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c10:LedgerSpot{1:x=n}|c10:LedgerSeal{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage, element, false), ecstatic_internal.assertFilterMember(storage, element_1, true), ecstatic_internal.assertFilterMember(storage, element_2, true));
+        site ??= { s: void 0, m: void 0 };
+        let matcher = site.m;
+        if (site.s !== storage) {
+            matcher = ecstatic_internal.matcherFor(storage, 1, 0, 0);
+            site.s = storage;
+            site.m = matcher;
+        }
+        const n = storage.n;
+        if (n > 0) {
+            const LedgerSpotRecord = storage.LedgerSpot;
+            for (let i = n - 1; i >= 0; i--) {
+                if (matcher.matched[i] !== 0) {
+                    trace.push(LedgerSpotRecord.x[i]);
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c10:LedgerSpot{1:x=n}c10:LedgerPage{}|");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_1, element, true), ecstatic_internal.assertFilterMember(storage_1, element_1, false), ecstatic_internal.assertFilterMember(storage_1, element_2, true));
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c10:LedgerSpot{1:x=n}c10:LedgerSeal{}|");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_2, element, false), ecstatic_internal.assertFilterMember(storage_2, element_1, true), ecstatic_internal.assertFilterMember(storage_2, element_2, true));
+        const n_1 = storage_2.n;
+        if (n_1 > 0) {
+            const LedgerSpotRecord_1 = storage_2.LedgerSpot;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                trace.push(LedgerSpotRecord_1.x[i_1]);
+            }
+        }
+    }
+    {
+        const storage_3 = pick("skipped", paged);
+        const element_3 = pick("any", Seal), element_4 = parts.seal;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c10:LedgerSpot{1:x=n}c10:LedgerPage{}|");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_3, element_3, false), ecstatic_internal.assertFilterMember(storage_3, element_4, false));
+    }
+    {
+        const element_5 = pick("no storage", Page), element_6 = parts.seal;
+    }
+  }
+}
+
+/** Reads a filter element from a binding in its temporal dead zone, then once the binding is initialized. */
+function deadZone(trace: unknown[], pick: Pick): void {
+  const { loose, paged } = shelves();
+  const listed = (): void => {
+    {
+        const storage_4 = pick("loose", loose), storage_5 = pick("paged", paged);
+        const element_7 = pick("before", Seal), element_8 = late;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c10:LedgerSpot{1:x=n}|c10:LedgerSeal{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_4, element_7, true), ecstatic_internal.assertFilterMember(storage_4, element_8, true));
+        site_1 ??= { s: void 0, m: void 0 };
+        let matcher_1 = site_1.m;
+        if (site_1.s !== storage_4) {
+            matcher_1 = ecstatic_internal.matcherFor(storage_4, 1, 0, 0);
+            site_1.s = storage_4;
+            site_1.m = matcher_1;
+        }
+        const n_2 = storage_4.n;
+        if (n_2 > 0) {
+            const LedgerSpotRecord_2 = storage_4.LedgerSpot;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                if (matcher_1.matched[i_2] !== 0) {
+                    trace.push(LedgerSpotRecord_2.x[i_2]);
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c10:LedgerSpot{1:x=n}c10:LedgerPage{}|");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_5, element_7, false), ecstatic_internal.assertFilterMember(storage_5, element_8, true));
+    }
+  };
+  const unlisted = (): void => {
+    {
+        const element_9 = pick("before none", Seal), element_10 = late, element_11 = pick("after none", Seal);
+    }
+  };
+  attempt(trace, listed);
+  attempt(trace, unlisted);
+  const late = Spot;
+  listed();
+  unlisted();
+}
+
+/** Holds the filter in a binding whose axis is a getter, so each pass that resolves it shows. */
+function bound(trace: unknown[], pick: Pick): void {
+  const { loose, paged, sealed } = shelves();
+  const filter: EachFilter = {
+    get all() {
+      trace.push("read all");
+      return [Seal];
+    },
+  };
+
+  for (const round of [1, 2]) {
+    trace.push("round", round);
+    {
+        const storage_6 = pick("loose", loose), storage_7 = pick("paged", paged), storage_8 = pick("sealed", sealed);
+        const filter_1 = pick("filter", filter);
+        if (typeof filter_1 !== "object" || filter_1 === null)
+            ecstatic_internal.throwInvalidEachArguments();
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c10:LedgerSpot{1:x=n}|c10:LedgerSeal{}");
+        const all_1 = filter_1.all, any_1 = filter_1.any, none_1 = filter_1.none;
+        site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit = site_2.s === storage_6 && site_2.f === filter_1 && site_2.all === all_1 && site_2.any === any_1 && site_2.none === none_1;
+        if (hit && all_1 != null) {
+            const ids = site_2.allIds;
+            hit = all_1.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = all_1[k] === ids[k];
+        }
+        if (hit && any_1 != null) {
+            const ids = site_2.anyIds;
+            hit = any_1.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = any_1[k] === ids[k];
+        }
+        if (hit && none_1 != null) {
+            const ids = site_2.noneIds;
+            hit = none_1.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = none_1[k] === ids[k];
+        }
+        let matcher_2 = site_2.m;
+        if (!hit) {
+            const allIds = all_1 ?? [], anyIds = any_1 ?? [], noneIds = none_1 ?? [];
+            matcher_2 = ecstatic_internal.resolveFilterMasks(storage_6, allIds, anyIds, noneIds);
+            site_2.s = storage_6;
+            site_2.f = filter_1;
+            site_2.all = all_1;
+            site_2.any = any_1;
+            site_2.none = none_1;
+            site_2.allIds = [...allIds];
+            site_2.anyIds = [...anyIds];
+            site_2.noneIds = [...noneIds];
+            site_2.m = matcher_2;
+        }
+        if (matcher_2 !== false) {
+            const n_3 = storage_6.n;
+            if (n_3 > 0) {
+                const LedgerSpotRecord_3 = storage_6.LedgerSpot;
+                if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                    for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                        trace.push(LedgerSpotRecord_3.x[i_3]);
+                    }
+                }
+                else {
+                    for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                        if (matcher_2.matched[i_3] !== 0) {
+                            trace.push(LedgerSpotRecord_3.x[i_3]);
+                        }
+                    }
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c10:LedgerSpot{1:x=n}c10:LedgerPage{}|");
+        const all_2 = filter_1.all, any_2 = filter_1.any, none_2 = filter_1.none;
+        site_3 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_1 = site_3.s === storage_7 && site_3.f === filter_1 && site_3.all === all_2 && site_3.any === any_2 && site_3.none === none_2;
+        if (hit_1 && all_2 != null) {
+            const ids_1 = site_3.allIds;
+            hit_1 = all_2.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = all_2[k_1] === ids_1[k_1];
+        }
+        if (hit_1 && any_2 != null) {
+            const ids_1 = site_3.anyIds;
+            hit_1 = any_2.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = any_2[k_1] === ids_1[k_1];
+        }
+        if (hit_1 && none_2 != null) {
+            const ids_1 = site_3.noneIds;
+            hit_1 = none_2.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = none_2[k_1] === ids_1[k_1];
+        }
+        let matcher_3 = site_3.m;
+        if (!hit_1) {
+            const allIds_1 = all_2 ?? [], anyIds_1 = any_2 ?? [], noneIds_1 = none_2 ?? [];
+            matcher_3 = ecstatic_internal.resolveFilterMasks(storage_7, allIds_1, anyIds_1, noneIds_1);
+            site_3.s = storage_7;
+            site_3.f = filter_1;
+            site_3.all = all_2;
+            site_3.any = any_2;
+            site_3.none = none_2;
+            site_3.allIds = [...allIds_1];
+            site_3.anyIds = [...anyIds_1];
+            site_3.noneIds = [...noneIds_1];
+            site_3.m = matcher_3;
+        }
+        if (matcher_3 !== false) {
+            const n_4 = storage_7.n;
+            if (n_4 > 0) {
+                const LedgerSpotRecord_4 = storage_7.LedgerSpot;
+                if (matcher_3.allMask === 0 && matcher_3.anyMask === 0 && matcher_3.noneMask === 0) {
+                    for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                        trace.push(LedgerSpotRecord_4.x[i_4]);
+                    }
+                }
+                else {
+                    for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                        if (matcher_3.matched[i_4] !== 0) {
+                            trace.push(LedgerSpotRecord_4.x[i_4]);
+                        }
+                    }
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c10:LedgerSpot{1:x=n}c10:LedgerSeal{}|");
+        const all_3 = filter_1.all, any_3 = filter_1.any, none_3 = filter_1.none;
+        site_4 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_2 = site_4.s === storage_8 && site_4.f === filter_1 && site_4.all === all_3 && site_4.any === any_3 && site_4.none === none_3;
+        if (hit_2 && all_3 != null) {
+            const ids_2 = site_4.allIds;
+            hit_2 = all_3.length === ids_2.length;
+            for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+                hit_2 = all_3[k_2] === ids_2[k_2];
+        }
+        if (hit_2 && any_3 != null) {
+            const ids_2 = site_4.anyIds;
+            hit_2 = any_3.length === ids_2.length;
+            for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+                hit_2 = any_3[k_2] === ids_2[k_2];
+        }
+        if (hit_2 && none_3 != null) {
+            const ids_2 = site_4.noneIds;
+            hit_2 = none_3.length === ids_2.length;
+            for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+                hit_2 = none_3[k_2] === ids_2[k_2];
+        }
+        let matcher_4 = site_4.m;
+        if (!hit_2) {
+            const allIds_2 = all_3 ?? [], anyIds_2 = any_3 ?? [], noneIds_2 = none_3 ?? [];
+            matcher_4 = ecstatic_internal.resolveFilterMasks(storage_8, allIds_2, anyIds_2, noneIds_2);
+            site_4.s = storage_8;
+            site_4.f = filter_1;
+            site_4.all = all_3;
+            site_4.any = any_3;
+            site_4.none = none_3;
+            site_4.allIds = [...allIds_2];
+            site_4.anyIds = [...anyIds_2];
+            site_4.noneIds = [...noneIds_2];
+            site_4.m = matcher_4;
+        }
+        if (matcher_4 !== false) {
+            const n_5 = storage_8.n;
+            if (n_5 > 0) {
+                const LedgerSpotRecord_5 = storage_8.LedgerSpot;
+                if (matcher_4.allMask === 0 && matcher_4.anyMask === 0 && matcher_4.noneMask === 0) {
+                    for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                        trace.push(LedgerSpotRecord_5.x[i_5]);
+                    }
+                }
+                else {
+                    for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                        if (matcher_4.matched[i_5] !== 0) {
+                            trace.push(LedgerSpotRecord_5.x[i_5]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    {
+        const filter_2 = pick("filter of no storage", filter);
+        if (typeof filter_2 !== "object" || filter_2 === null)
+            ecstatic_internal.throwInvalidEachArguments();
+    }
+  }
+}
+
+/** Gives a filter that is no object, which the call refuses before any row. */
+function refused(trace: unknown[], pick: Pick): void {
+  const { loose, paged } = shelves();
+
+  for (const value of [null, 42]) {
+    const filter = value as unknown as EachFilter;
+    attempt(trace, () => {
+      {
+          const storage_9 = pick("loose", loose), storage_10 = pick("paged", paged);
+          const filter_3 = pick("filter", filter);
+          if (typeof filter_3 !== "object" || filter_3 === null)
+              ecstatic_internal.throwInvalidEachArguments();
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c10:LedgerSpot{1:x=n}|c10:LedgerSeal{}");
+          const all_4 = filter_3.all, any_4 = filter_3.any, none_4 = filter_3.none;
+          site_5 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+          let hit_3 = site_5.s === storage_9 && site_5.f === filter_3 && site_5.all === all_4 && site_5.any === any_4 && site_5.none === none_4;
+          if (hit_3 && all_4 != null) {
+              const ids_3 = site_5.allIds;
+              hit_3 = all_4.length === ids_3.length;
+              for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+                  hit_3 = all_4[k_3] === ids_3[k_3];
+          }
+          if (hit_3 && any_4 != null) {
+              const ids_3 = site_5.anyIds;
+              hit_3 = any_4.length === ids_3.length;
+              for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+                  hit_3 = any_4[k_3] === ids_3[k_3];
+          }
+          if (hit_3 && none_4 != null) {
+              const ids_3 = site_5.noneIds;
+              hit_3 = none_4.length === ids_3.length;
+              for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+                  hit_3 = none_4[k_3] === ids_3[k_3];
+          }
+          let matcher_5 = site_5.m;
+          if (!hit_3) {
+              const allIds_3 = all_4 ?? [], anyIds_3 = any_4 ?? [], noneIds_3 = none_4 ?? [];
+              matcher_5 = ecstatic_internal.resolveFilterMasks(storage_9, allIds_3, anyIds_3, noneIds_3);
+              site_5.s = storage_9;
+              site_5.f = filter_3;
+              site_5.all = all_4;
+              site_5.any = any_4;
+              site_5.none = none_4;
+              site_5.allIds = [...allIds_3];
+              site_5.anyIds = [...anyIds_3];
+              site_5.noneIds = [...noneIds_3];
+              site_5.m = matcher_5;
+          }
+          if (matcher_5 !== false) {
+              const n_6 = storage_9.n;
+              if (n_6 > 0) {
+                  const LedgerSpotRecord_6 = storage_9.LedgerSpot;
+                  if (matcher_5.allMask === 0 && matcher_5.anyMask === 0 && matcher_5.noneMask === 0) {
+                      for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                          trace.push(LedgerSpotRecord_6.x[i_6]);
+                      }
+                  }
+                  else {
+                      for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                          if (matcher_5.matched[i_6] !== 0) {
+                              trace.push(LedgerSpotRecord_6.x[i_6]);
+                          }
+                      }
+                  }
+              }
+          }
+          (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c10:LedgerSpot{1:x=n}c10:LedgerPage{}|");
+          const all_5 = filter_3.all, any_5 = filter_3.any, none_5 = filter_3.none;
+          site_6 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+          let hit_4 = site_6.s === storage_10 && site_6.f === filter_3 && site_6.all === all_5 && site_6.any === any_5 && site_6.none === none_5;
+          if (hit_4 && all_5 != null) {
+              const ids_4 = site_6.allIds;
+              hit_4 = all_5.length === ids_4.length;
+              for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+                  hit_4 = all_5[k_4] === ids_4[k_4];
+          }
+          if (hit_4 && any_5 != null) {
+              const ids_4 = site_6.anyIds;
+              hit_4 = any_5.length === ids_4.length;
+              for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+                  hit_4 = any_5[k_4] === ids_4[k_4];
+          }
+          if (hit_4 && none_5 != null) {
+              const ids_4 = site_6.noneIds;
+              hit_4 = none_5.length === ids_4.length;
+              for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+                  hit_4 = none_5[k_4] === ids_4[k_4];
+          }
+          let matcher_6 = site_6.m;
+          if (!hit_4) {
+              const allIds_4 = all_5 ?? [], anyIds_4 = any_5 ?? [], noneIds_4 = none_5 ?? [];
+              matcher_6 = ecstatic_internal.resolveFilterMasks(storage_10, allIds_4, anyIds_4, noneIds_4);
+              site_6.s = storage_10;
+              site_6.f = filter_3;
+              site_6.all = all_5;
+              site_6.any = any_5;
+              site_6.none = none_5;
+              site_6.allIds = [...allIds_4];
+              site_6.anyIds = [...anyIds_4];
+              site_6.noneIds = [...noneIds_4];
+              site_6.m = matcher_6;
+          }
+          if (matcher_6 !== false) {
+              const n_7 = storage_10.n;
+              if (n_7 > 0) {
+                  const LedgerSpotRecord_7 = storage_10.LedgerSpot;
+                  if (matcher_6.allMask === 0 && matcher_6.anyMask === 0 && matcher_6.noneMask === 0) {
+                      for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+                          trace.push(LedgerSpotRecord_7.x[i_7]);
+                      }
+                  }
+                  else {
+                      for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+                          if (matcher_6.matched[i_7] !== 0) {
+                              trace.push(LedgerSpotRecord_7.x[i_7]);
+                          }
+                      }
+                  }
+              }
+          }
+      }
+    });
+    attempt(trace, () => {
+      {
+          const filter_4 = pick("filter of no storage", filter);
+          if (typeof filter_4 !== "object" || filter_4 === null)
+              ecstatic_internal.throwInvalidEachArguments();
+      }
+    });
+  }
+}
+
+/**
+ * Evaluates every listed storage in list order, then the filter once for the whole call, before any row: with a
+ * literal filter, also in a pass its filter leaves without a row, and over a list of no storage.
+ *
+ * @returns Every evaluation, row, and error, in the order they happened.
+ */
+export function scenario(): unknown {
+  const trace: unknown[] = [];
+  const pick: Pick = (label, value) => {
+    trace.push(label);
+    return value;
+  };
+
+  literal(trace, pick);
+  deadZone(trace, pick);
+  bound(trace, pick);
+  refused(trace, pick);
+
+  return trace;
+}

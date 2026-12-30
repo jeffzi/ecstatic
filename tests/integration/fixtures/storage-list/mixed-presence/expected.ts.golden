@@ -1,0 +1,430 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: absent-presence
+// rewrite-applies: absent-field
+// rewrite-applies: mode-hoisted
+// rewrite-applies: mode-realloc-safe
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  type EntityId,
+  get,
+  register,
+  spawn,
+  type World,
+} from "ecstatic";
+
+const Spot = component("DuneSpot", { x: 0 });
+const Shell = component("DuneShell", { hp: 0, shut: false });
+const Wet = component("DuneWet");
+const Shelled = archetype([Spot, Shell, Wet]);
+const Either = archetype([Spot], [Wet, Shell]);
+const Bare = archetype([Spot]);
+
+/** A row whose shell and wetness some listed storage may lack, which the type of the list's own view leaves out. */
+interface DuneView {
+  readonly id: EntityId;
+  readonly DuneSpot: { x: number };
+  readonly DuneShell?: { hp: number; shut: boolean } | undefined;
+  readonly DuneWet?: true | undefined;
+}
+
+/** The constructor name of `error`, or its type when it is no `Error`. */
+function nameOf(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error;
+}
+
+/** Storages that require a shell, hold it as optional on one row of two, and lack it, with the ids of the shelled rows. */
+function dunes(world: World) {
+  const shelled = register(world, Shelled);
+  const either = register(world, Either);
+  const bare = register(world, Bare);
+  const required = spawn(shelled, { DuneSpot: { x: 1 }, DuneShell: { hp: 10, shut: true } });
+  const optional = spawn(either, { DuneSpot: { x: 2 }, DuneShell: { hp: 20 } });
+  spawn(either, { DuneSpot: { x: 3 }, DuneWet: true });
+  spawn(bare, { DuneSpot: { x: 4 } });
+  return { shelled, either, bare, required, optional };
+}
+
+/** Uses the shell in every form that has a lowering, in a body the optimizer hoists columns for. */
+function hoisted(): unknown {
+  const { shelled, either, bare, required, optional } = dunes(createWorld());
+  let trace = "";
+
+  // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+  {
+      const storage = shelled, storage_1 = either, storage_2 = bare;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c8:DuneSpot{1:x=n}c9:DuneShell{2:hp=n,4:shut=b}c7:DuneWet{}|");
+      const n = storage.n;
+      if (n > 0) {
+          const DuneSpotRecord = storage.DuneSpot, DuneShellRecord = storage.DuneShell;
+          const xColumn = DuneSpotRecord.x, hpColumn = DuneShellRecord.hp, shutColumn = DuneShellRecord.shut;
+          for (let i = n - 1; i >= 0; i--) {
+              trace += `|${xColumn[i]},${hpColumn[i]},${(shutColumn[i] !== 0)},${true}`;
+              trace += `,${(!true)},${true}`;
+              trace += `,${false}`;
+              const held = true;
+              if (held) {
+                  hpColumn[i] += 1;
+                  shutColumn[i] = ((!(shutColumn[i] !== 0)) === true ? 1 : 0);
+                  trace += `,${hpColumn[i]},${(shutColumn[i] !== 0)}`;
+              }
+              if (!true)
+                  trace += ",dry";
+              try {
+                  trace += `,${hpColumn[i]}`;
+              }
+              catch {
+                  trace += ",no read";
+              }
+              try {
+                  hpColumn[i] = 50;
+              }
+              catch {
+                  trace += ",no write";
+              }
+              try {
+                  const hp = hpColumn[i], closed = (shutColumn[i] !== 0);
+                  trace += `,${hp},${closed}`;
+              }
+              catch {
+                  trace += ",no pattern";
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:DuneSpot{1:x=n}|c7:DuneWet{}c9:DuneShell{2:hp=n,4:shut=b}");
+      const n_1 = storage_1.n;
+      if (n_1 > 0) {
+          const DuneSpotRecord_1 = storage_1.DuneSpot, DuneShellRecord_1 = storage_1.DuneShell;
+          const xColumn_1 = DuneSpotRecord_1.x, hpColumn_1 = DuneShellRecord_1.hp, shutColumn_1 = DuneShellRecord_1.shut, mask = storage_1.mask;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              trace += `|${xColumn_1[i_1]},${(((mask[i_1] & 2) !== 0) ? hpColumn_1[i_1] : void 0)},${(((mask[i_1] & 2) !== 0) ? (shutColumn_1[i_1] !== 0) : void 0)},${(((mask[i_1] & 1) !== 0) ? true : void 0)}`;
+              trace += `,${(!((mask[i_1] & 2) !== 0))},${((mask[i_1] & 2) !== 0)}`;
+              trace += `,${false}`;
+              const held = ((mask[i_1] & 2) !== 0);
+              if (held) {
+                  (held ? hpColumn_1 : void 0)[i_1] += 1;
+                  (held ? shutColumn_1 : void 0)[i_1] = ((!((held ? shutColumn_1 : void 0)[i_1] !== 0)) === true ? 1 : 0);
+                  trace += `,${(held ? hpColumn_1 : void 0)[i_1]},${((held ? shutColumn_1 : void 0)[i_1] !== 0)}`;
+              }
+              if (!((mask[i_1] & 1) !== 0))
+                  trace += ",dry";
+              try {
+                  trace += `,${(((mask[i_1] & 2) !== 0) ? hpColumn_1 : void 0)[i_1]}`;
+              }
+              catch {
+                  trace += ",no read";
+              }
+              try {
+                  (((mask[i_1] & 2) !== 0) ? hpColumn_1 : void 0)[i_1] = 50;
+              }
+              catch {
+                  trace += ",no write";
+              }
+              try {
+                  const {} = (((mask[i_1] & 2) !== 0) ? 0 : void 0), hp = hpColumn_1[i_1], closed = (shutColumn_1[i_1] !== 0);
+                  trace += `,${hp},${closed}`;
+              }
+              catch {
+                  trace += ",no pattern";
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:DuneSpot{1:x=n}|");
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const DuneSpotRecord_2 = storage_2.DuneSpot;
+          const xColumn_2 = DuneSpotRecord_2.x;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              trace += `|${xColumn_2[i_2]},${(void 0)},${(void 0)},${(void 0)}`;
+              trace += `,${(!false)},${false}`;
+              trace += `,${false}`;
+              const held = false;
+              if (held) {
+                  (void 0)[i_2] += 1;
+                  (void 0)[i_2] = !(void 0)[i_2];
+                  trace += `,${(void 0)[i_2]},${(void 0)[i_2]}`;
+              }
+              if (!false)
+                  trace += ",dry";
+              try {
+                  trace += `,${(void 0)[i_2]}`;
+              }
+              catch {
+                  trace += ",no read";
+              }
+              try {
+                  (void 0)[i_2] = 50;
+              }
+              catch {
+                  trace += ",no write";
+              }
+              try {
+                  const {} = (false ? 0 : void 0), hp = (void 0)[i_2], closed = (void 0)[i_2];
+                  trace += `,${hp},${closed}`;
+              }
+              catch {
+                  trace += ",no pattern";
+              }
+          }
+      }
+  }
+
+  return [trace, get(shelled, required, Shell.hp), get(either, optional, Shell.hp)];
+}
+
+/** Uses the shell beside calls that could grow a storage, and names the errors its uses throw. */
+function reallocSafe(): unknown {
+  const world = createWorld();
+  const { shelled, either, bare, required, optional } = dunes(world);
+  const trace: unknown[] = [];
+
+  // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+  {
+      const storage_3 = bare, storage_4 = either, storage_5 = shelled;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:DuneSpot{1:x=n}|");
+      const n_3 = storage_3.n;
+      if (n_3 > 0) {
+          const DuneSpotRecord_3 = storage_3.DuneSpot;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              trace.push(DuneSpotRecord_3.x[i_3], (void 0), (void 0), (!false));
+              try {
+                  trace.push((void 0)[i_3]);
+              }
+              catch (error) {
+                  trace.push("read", nameOf(error));
+              }
+              try {
+                  (void 0)[i_3] += trace.push("added");
+              }
+              catch (error) {
+                  trace.push("add", nameOf(error));
+              }
+              try {
+                  (void 0)[i_3] = trace.push("stored");
+              }
+              catch (error) {
+                  trace.push("store", nameOf(error));
+              }
+              try {
+                  (void 0)[i_3]++;
+              }
+              catch (error) {
+                  trace.push("update", nameOf(error));
+              }
+              try {
+                  const {} = (false ? 0 : void 0), hp = (void 0)[i_3], shut = (void 0)[i_3];
+                  trace.push(hp, shut);
+              }
+              catch (error) {
+                  trace.push("pattern", nameOf(error));
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:DuneSpot{1:x=n}|c7:DuneWet{}c9:DuneShell{2:hp=n,4:shut=b}");
+      const n_4 = storage_4.n;
+      if (n_4 > 0) {
+          const DuneSpotRecord_4 = storage_4.DuneSpot, DuneShellRecord_2 = storage_4.DuneShell;
+          let present, value, present_1, value_1;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              trace.push(DuneSpotRecord_4.x[i_4], (((storage_4.mask[i_4] & 2) !== 0) ? DuneShellRecord_2.hp[i_4] : void 0), (((storage_4.mask[i_4] & 1) !== 0) ? true : void 0), (!((storage_4.mask[i_4] & 2) !== 0)));
+              try {
+                  trace.push(((((storage_4.mask[i_4] & 2) !== 0) ? DuneShellRecord_2.shut : void 0)[i_4] !== 0));
+              }
+              catch (error) {
+                  trace.push("read", nameOf(error));
+              }
+              try {
+                  (present = ((storage_4.mask[i_4] & 2) !== 0), value = (present ? DuneShellRecord_2.hp : void 0)[i_4], value = value + (trace.push("added")), (present ? DuneShellRecord_2.hp : void 0)[i_4] = value);
+              }
+              catch (error) {
+                  trace.push("add", nameOf(error));
+              }
+              try {
+                  (present_1 = ((storage_4.mask[i_4] & 2) !== 0), value_1 = trace.push("stored"), (present_1 ? DuneShellRecord_2.hp : void 0)[i_4] = value_1);
+              }
+              catch (error) {
+                  trace.push("store", nameOf(error));
+              }
+              try {
+                  (((storage_4.mask[i_4] & 2) !== 0) ? DuneShellRecord_2.hp : void 0)[i_4]++;
+              }
+              catch (error) {
+                  trace.push("update", nameOf(error));
+              }
+              try {
+                  const {} = (((storage_4.mask[i_4] & 2) !== 0) ? 0 : void 0), hp = DuneShellRecord_2.hp[i_4], shut = (DuneShellRecord_2.shut[i_4] !== 0);
+                  trace.push(hp, shut);
+              }
+              catch (error) {
+                  trace.push("pattern", nameOf(error));
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:DuneSpot{1:x=n}c9:DuneShell{2:hp=n,4:shut=b}c7:DuneWet{}|");
+      const n_5 = storage_5.n;
+      if (n_5 > 0) {
+          const DuneSpotRecord_5 = storage_5.DuneSpot, DuneShellRecord_3 = storage_5.DuneShell;
+          let value_2, value_3;
+          for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+              trace.push(DuneSpotRecord_5.x[i_5], DuneShellRecord_3.hp[i_5], true, (!true));
+              try {
+                  trace.push((DuneShellRecord_3.shut[i_5] !== 0));
+              }
+              catch (error) {
+                  trace.push("read", nameOf(error));
+              }
+              try {
+                  (value_2 = DuneShellRecord_3.hp[i_5], value_2 = value_2 + (trace.push("added")), DuneShellRecord_3.hp[i_5] = value_2);
+              }
+              catch (error) {
+                  trace.push("add", nameOf(error));
+              }
+              try {
+                  (value_3 = trace.push("stored"), DuneShellRecord_3.hp[i_5] = value_3);
+              }
+              catch (error) {
+                  trace.push("store", nameOf(error));
+              }
+              try {
+                  DuneShellRecord_3.hp[i_5]++;
+              }
+              catch (error) {
+                  trace.push("update", nameOf(error));
+              }
+              try {
+                  const hp = DuneShellRecord_3.hp[i_5], shut = (DuneShellRecord_3.shut[i_5] !== 0);
+                  trace.push(hp, shut);
+              }
+              catch (error) {
+                  trace.push("pattern", nameOf(error));
+              }
+          }
+      }
+  }
+
+  return [trace, get(shelled, required, Shell.hp), get(either, optional, Shell.hp)];
+}
+
+/** Reads a shell where no row lacks one: under a test of its presence, and over a storage without rows. */
+function unreached(): unknown {
+  const world = createWorld();
+  const { shelled, either, bare } = dunes(world);
+  const vacant = register(createWorld(), Bare);
+  let guarded = "";
+  let direct = "";
+
+  {
+      const storage_6 = bare, storage_7 = either, storage_8 = shelled;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:DuneSpot{1:x=n}|");
+      const n_6 = storage_6.n;
+      if (n_6 > 0) {
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              if (false)
+                  guarded += `${(void 0)[i_6]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:DuneSpot{1:x=n}|c7:DuneWet{}c9:DuneShell{2:hp=n,4:shut=b}");
+      const n_7 = storage_7.n;
+      if (n_7 > 0) {
+          const DuneShellRecord_4 = storage_7.DuneShell;
+          const hpColumn_2 = DuneShellRecord_4.hp, mask_1 = storage_7.mask;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              if (((mask_1[i_7] & 2) !== 0))
+                  guarded += `${(((mask_1[i_7] & 2) !== 0) ? hpColumn_2 : void 0)[i_7]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c8:DuneSpot{1:x=n}c9:DuneShell{2:hp=n,4:shut=b}c7:DuneWet{}|");
+      const n_8 = storage_8.n;
+      if (n_8 > 0) {
+          const DuneShellRecord_5 = storage_8.DuneShell;
+          const hpColumn_3 = DuneShellRecord_5.hp;
+          for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+              if (true)
+                  guarded += `${hpColumn_3[i_8]};`;
+          }
+      }
+  }
+  {
+      const storage_9 = shelled, storage_10 = vacant;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c8:DuneSpot{1:x=n}c9:DuneShell{2:hp=n,4:shut=b}c7:DuneWet{}|");
+      const n_9 = storage_9.n;
+      if (n_9 > 0) {
+          const DuneShellRecord_6 = storage_9.DuneShell;
+          const hpColumn_4 = DuneShellRecord_6.hp;
+          for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+              let held = true;
+              {
+                  direct += `${hpColumn_4[i_9]};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c8:DuneSpot{1:x=n}|");
+      const n_10 = storage_10.n;
+      if (n_10 > 0) {
+          for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+              let held = false;
+              {
+                  direct += `${(void 0)[i_10]};`;
+              }
+          }
+      }
+  }
+
+  return [guarded, direct];
+}
+
+/** Disables the shell of the storage that holds it as optional, after which reading its field throws. */
+function disabled(): unknown {
+  const { shelled, either } = dunes(createWorld());
+  const trace: unknown[] = [];
+
+  {
+      const storage_11 = shelled, storage_12 = either;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c8:DuneSpot{1:x=n}c9:DuneShell{2:hp=n,4:shut=b}c7:DuneWet{}|");
+      const n_11 = storage_11.n;
+      if (n_11 > 0) {
+          const DuneSpotRecord_6 = storage_11.DuneSpot, DuneShellRecord_7 = storage_11.DuneShell;
+          for (let i_11 = n_11 - 1; i_11 >= 0; i_11--) {
+              if (DuneSpotRecord_6.x[i_11] === 2)
+                  disable(either, storage_11.entities[i_11], Shell);
+              try {
+                  trace.push(DuneShellRecord_7.hp[i_11]);
+              }
+              catch (error) {
+                  trace.push(nameOf(error));
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c8:DuneSpot{1:x=n}|c7:DuneWet{}c9:DuneShell{2:hp=n,4:shut=b}");
+      const n_12 = storage_12.n;
+      if (n_12 > 0) {
+          const DuneSpotRecord_7 = storage_12.DuneSpot, DuneShellRecord_8 = storage_12.DuneShell;
+          for (let i_12 = n_12 - 1; i_12 >= 0; i_12--) {
+              if (DuneSpotRecord_7.x[i_12] === 2)
+                  disable(either, storage_12.entities[i_12], Shell);
+              try {
+                  trace.push((((storage_12.mask[i_12] & 2) !== 0) ? DuneShellRecord_8.hp : void 0)[i_12]);
+              }
+              catch (error) {
+                  trace.push(nameOf(error));
+              }
+          }
+      }
+  }
+
+  return trace;
+}
+
+/**
+ * Lists storages that hold a component and a tag as required and as optional, and one that lacks both, which only the
+ * type written on the callback's parameter lets the body name.
+ *
+ * @returns What each row read, in visit order, and the fields the writes left.
+ */
+export function scenario(): unknown {
+  return [hoisted(), reallocSafe(), unreached(), disabled()];
+}

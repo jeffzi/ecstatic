@@ -23,7 +23,7 @@ import {
 } from "typescript/ast/factory";
 import { isCallExpression, isExpressionStatement } from "typescript/ast/is";
 
-import type { ViewUse } from "../facts.js";
+import type { ViewFacts } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { Inlining } from "../plan.js";
 import type { Session } from "../session.js";
@@ -53,17 +53,19 @@ export interface EmitFileOptions {
 export interface EmitFile {
   /**
    * Replaces the call of `inlining` with the loops of `eachStorage` and `eachStorageMatched`
-   * (`src/ecstatic/entity/each.ts`), run over every storage `query` (`src/ecstatic/query.ts`) visits
-   * for a `query`, lowering the view uses of its callback. A throw leaves the file as it was before
-   * the call, so the caller can keep that site's runtime call.
+   * (`src/ecstatic/entity/each.ts`), run over every storage an `each` lists, or `query`
+   * (`src/ecstatic/query.ts`) visits for a `query`, lowering the view uses of its callback. A throw
+   * leaves the file as it was before the call, so the caller can keep that site's runtime call.
    *
    * @param inlining - The planned inlining.
-   * @param uses - The view uses of the inlining's callback.
-   * @throws Error when a node of the inlining is not in the node table, is not the call or
-   *   callback it should be, or uses the view in a way that has no lowering; and whatever
+   * @param views - The view facts of the inlining's callback: one entry per storage an `each`
+   *   iterates, in list order, and one for a `query`.
+   * @throws Error when a node of the inlining is not in the node table, is not the call or callback
+   *   it should be, or uses the view in a way that has no lowering; when the inlining of an `each`
+   *   does not have one pass per storage, or has a pass without the call's filter; and whatever
    *   `beforeCommit` throws, leaving the file as it was.
    */
-  inline(inlining: Inlining, uses: readonly ViewUse[]): void;
+  inline(inlining: Inlining, views: readonly ViewFacts[]): void;
   /** The rules of the rewrite catalog the loops inlined so far applied, in catalog order. */
   applied(): Rule[];
   /**
@@ -118,7 +120,10 @@ class File implements EmitFile {
    * before the module's body runs.
    */
   #namespace: string | undefined;
-  /** The file-level slot of every inlined call site that caches its filter's matcher or its target. */
+  /**
+   * The file-level slots of the inlined call sites: one per pass that caches its filter's matcher,
+   * and one per query that caches its target.
+   */
   readonly #sites: string[] = [];
 
   constructor(parts: FileParts) {
@@ -126,7 +131,7 @@ class File implements EmitFile {
     this.#names = new NameGenerator(parts.source);
   }
 
-  inline(inlining: Inlining, uses: readonly ViewUse[]): void {
+  inline(inlining: Inlining, views: readonly ViewFacts[]): void {
     const { table, debug, options } = this.#parts;
     const call = tableNode(table, inlining.call, "call", isCallExpression);
     const names = new NameGenerator(this.#names);
@@ -134,14 +139,14 @@ class File implements EmitFile {
     const applied = new Set<Rule>();
     const guard = { namespace, debug };
     const loop = new Loop({ table, inlining, names, applied, guard });
-    const block = loop.build(call, uses);
+    const block = loop.build(call, views);
     options.beforeCommit?.(inlining);
 
     const target = isExpressionStatement(call.parent) ? call.parent : call;
     this.#replacements.push({ target, node: block });
     this.#names = names;
     this.#namespace = namespace;
-    if (loop.site !== undefined) this.#sites.push(loop.site);
+    this.#sites.push(...loop.sites);
     for (const rule of applied) this.#applied.add(rule);
   }
 

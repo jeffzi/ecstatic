@@ -14,6 +14,7 @@ import {
   iterates,
   type NamedComponent,
   type NodeID,
+  type NonLiteralFilter,
   type Op,
   optionalComponent,
   type Position,
@@ -85,8 +86,21 @@ export interface RuntimePlannedFilter {
   readonly form: RuntimeFilterForm;
 }
 
-/** The filter of an inlined `each` call: folded at build time, or resolved at runtime. */
+/** The filter of one pass: folded at build time, or resolved at runtime. */
 export type PlannedFilter = FoldedPlannedFilter | RuntimePlannedFilter;
+
+/** The literal filter argument of an inlined `each` call, whatever storages the call iterates. */
+export interface LiteralCallFilter {
+  readonly kind: "literal";
+  /** The filter's elements, in the order of {@link FoldedPlannedFilter.elements}. */
+  readonly elements: readonly NamedComponent[];
+}
+
+/**
+ * The filter argument of an inlined `each` call. The call evaluates it once, ahead of its passes,
+ * even when it lists no storage and so has none.
+ */
+export type CallFilter = LiteralCallFilter | RuntimePlannedFilter;
 
 /** A call on the loop's current entity that an inlined loop makes on its row index instead. */
 export interface PlannedRowCall {
@@ -128,6 +142,8 @@ export interface EachInlining extends LoopInlining {
   readonly op: "each";
   /** Whether the call lists its storages in an array literal, whatever the list's length. */
   readonly arrayLiteral: boolean;
+  /** The filter argument every pass shares; absent on a call without one. */
+  readonly filter?: CallFilter;
   /**
    * One pass per listed storage, in list order, so a storage listed twice has two and an empty list
    * none; exactly one for a call over a single storage.
@@ -307,21 +323,40 @@ function queryInlining(site: Site, callback: Callback): QueryInlining {
 }
 
 /**
+ * @param filter - The non-literal filter of an eligible `each` site.
+ * @returns The filter, carried for the loop to resolve at runtime.
+ * @throws {Error} When the filter's form is unsupported, which keeps an eligible site's runtime
+ *   call.
+ */
+function runtimeFilter({ node, form }: NonLiteralFilter): RuntimePlannedFilter {
+  if (form === "unsupported") {
+    throw new Error("eligible each site has an unsupported filter");
+  }
+  return { kind: "runtime", node, form };
+}
+
+/**
+ * @param filter - The filter of an eligible `each` site.
+ * @returns What the call evaluates for it.
+ * @throws {Error} When the filter's form is unsupported, as {@link runtimeFilter} does.
+ */
+function callFilter(filter: Filter): CallFilter {
+  return filter.kind === "literal"
+    ? { kind: "literal", elements: literalElements(filter) }
+    : runtimeFilter(filter);
+}
+
+/**
  * @param filter - The filter of an eligible `each` site.
  * @param shape - Shape of the storage one pass iterates.
  * @returns A literal filter folded against `shape`, and any other filter carried for the loop to
  *   resolve at runtime.
- * @throws {Error} When the filter's form is unsupported, which keeps an eligible site's runtime
- *   call.
+ * @throws {Error} When the filter's form is unsupported, as {@link runtimeFilter} does.
  */
 function passFilter(filter: Filter, shape: ArchShape): PlannedFilter {
-  if (filter.kind === "literal") {
-    return { kind: "folded", elements: literalElements(filter), fold: foldFilter(filter, shape) };
-  }
-  if (filter.form === "unsupported") {
-    throw new Error("eligible each site has an unsupported filter");
-  }
-  return { kind: "runtime", node: filter.node, form: filter.form };
+  return filter.kind === "literal"
+    ? { kind: "folded", elements: literalElements(filter), fold: foldFilter(filter, shape) }
+    : runtimeFilter(filter);
 }
 
 /**
@@ -343,6 +378,7 @@ function eachInlining(site: Site, callback: Callback): EachInlining {
     op: "each",
     ...loop,
     arrayLiteral,
+    ...(filter === undefined ? {} : { filter: callFilter(filter) }),
     passes: shapes.map((shape) =>
       filter === undefined ? { shape } : { shape, filter: passFilter(filter, shape) },
     ),
@@ -461,10 +497,7 @@ function entityInRow(call: RowCall, callback: Callback): boolean {
 class Planner {
   readonly bails: Bail[] = [];
   readonly rewrites: Inlining[] = [];
-  /**
-   * The call of every `each` and `query` decided so far that the calls around it see as an inlined
-   * loop. An `each` over an array literal is left out, as the rewriter keeps its runtime call.
-   */
+  /** The call of every inlined `each` and `query` decided so far. */
   readonly #inlined = new Set<NodeID>();
 
   /**
@@ -478,7 +511,7 @@ class Planner {
       if ("reason" in outcome) {
         this.bails.push(outcome);
       } else {
-        if (outcome.op === "query" || !outcome.arrayLiteral) this.#inlined.add(outcome.call);
+        this.#inlined.add(outcome.call);
         this.rewrites.push(outcome);
       }
     }

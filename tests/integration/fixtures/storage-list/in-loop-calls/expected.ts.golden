@@ -1,0 +1,282 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: mode-hoisted
+// rewrite-applies: row-has
+// rewrite-applies: row-has-array
+// rewrite-applies: row-has-any
+// rewrite-applies: row-enable
+// rewrite-applies: row-enable-values
+// rewrite-applies: row-disable
+// rewrite-applies: row-get-required
+// rewrite-applies: row-get-optional
+// rewrite-applies: row-set-required
+// rewrite-applies: row-set-optional
+// rewrite-applies: row-set-record
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  enable,
+  get,
+  has,
+  hasAny,
+  register,
+  set,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("MirrorSpot", { x: 0, y: 0 });
+const Halo = component("MirrorHalo", { glow: 0 });
+const Song = component("MirrorSong");
+const Mark = component("MirrorMark");
+
+/**
+ * Two worlds with one storage each. The entities of both have the same ids, so a call on the current entity reaches
+ * one in either world. `Halo` is optional in the near storage and required in the far one, and the bits of the tags
+ * both hold differ.
+ *
+ * @returns The worlds, their storages, and a function reading the rows both hold.
+ */
+function mirrors() {
+  const near = createWorld();
+  const far = createWorld();
+  const here = register(near, archetype([Spot], [Halo, Song, Mark]));
+  const there = register(far, archetype([Spot, Halo], [Mark, Song]));
+  const ids = [1, 2].map((x) => {
+    spawn(there, { MirrorSpot: { x: x * 100 }, MirrorHalo: { glow: x * 10 }, MirrorMark: true });
+    return spawn(here, { MirrorSpot: { x }, ...(x === 1 ? { MirrorSong: true } : {}) });
+  });
+  const rows = (): unknown =>
+    ids.map((id) => [
+      get(here, id, Spot.x),
+      get(here, id, Spot.y),
+      has(here, id, Halo) ? get(here, id, Halo.glow) : "no halo",
+      has(here, id, Song),
+      has(here, id, Mark),
+      get(there, id, Spot.x),
+      get(there, id, Spot.y),
+      get(there, id, Halo.glow),
+      has(there, id, Song),
+      has(there, id, Mark),
+    ]);
+  return { near, far, here, there, rows };
+}
+
+/** Calls every op but despawn through each world, in the pass over its storage and in the other. */
+function throughWorlds(): unknown {
+  const { near, far, here, there, rows } = mirrors();
+  let trace = "";
+
+  {
+      const storage = here, storage_1 = there;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c10:MirrorSpot{1:x=n,1:y=n}|c10:MirrorHalo{4:glow=n}c10:MirrorSong{}c10:MirrorMark{}");
+      const n = storage.n;
+      if (n > 0) {
+          const MirrorSpotRecord = storage.MirrorSpot, MirrorHaloRecord = storage.MirrorHalo;
+          const xColumn = MirrorSpotRecord.x, glowColumn = MirrorHaloRecord.glow, yColumn = MirrorSpotRecord.y, entities = storage.entities, mask = storage.mask;
+          const MirrorHaloComponent = storage.componentByName.get("MirrorHalo"), MirrorMarkComponent = storage.componentByName.get("MirrorMark"), MirrorSongComponent = storage.componentByName.get("MirrorSong");
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world, component_1, world_1, component_2, world_2, component_3, component_4, world_3, component_5, component_6, world_4, component_7, component_8, world_5, component_9, component_10, world_6, component_11, world_7, component_12, world_8, component_13, world_9, component_14, values, world_10, component_15, world_11, component_16, world_12, component_17, world_13, component_18, world_14, component_19, world_15, component_20, value, world_16, component_21, world_17, component_22, value_1, world_18, component_23, value_2, world_19, component_24, value_3, world_20, component_25, world_21, component_26, value_4, world_22, component_27;
+          for (let i = n - 1; i >= 0; i--) {
+              trace += `${(world = near, component_1 = Song, (world !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_1)) ? has(world, entities[i], component_1) : ((mask[i] & 2) !== 0)))},${(world_1 = far, component_2 = Song, (world_1 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_2)) ? has(world_1, entities[i], component_2) : ((mask[i] & 2) !== 0)))},${(world_2 = near, component_3 = Song, component_4 = Mark, (world_2 !== storage.world || (debug && (!ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_3) || !ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_4))) ? has(world_2, entities[i], [component_3, component_4]) : ((~mask[i] & 6) === 0)))},`;
+              trace += `${(world_3 = far, component_5 = Mark, component_6 = Song, (world_3 !== storage.world || (debug && (!ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_5) || !ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_6))) ? has(world_3, entities[i], [component_5, component_6]) : ((~mask[i] & 6) === 0)))},${(world_4 = near, component_7 = Song, component_8 = Mark, (world_4 !== storage.world || (debug && (!ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_7) || !ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_8))) ? hasAny(world_4, entities[i], [component_7, component_8]) : ((mask[i] & 6) !== 0)))},`;
+              trace += `${(world_5 = far, component_9 = Song, component_10 = Mark, (world_5 !== storage.world || (debug && (!ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_9) || !ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_10))) ? hasAny(world_5, entities[i], [component_9, component_10]) : ((mask[i] & 6) !== 0)))},${(world_6 = near, component_11 = Spot, (world_6 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_11)) ? get(world_6, entities[i], component_11.x) : xColumn[i]))},`;
+              trace += `${(world_7 = far, component_12 = Spot, (world_7 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_12)) ? get(world_7, entities[i], component_12.x) : xColumn[i]))},${(world_8 = far, component_13 = Halo, (world_8 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_13)) ? get(world_8, entities[i], component_13.glow) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn[i])))};`;
+              (world_9 = near, component_14 = Halo, values = { glow: xColumn[i] }, (world_9 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_14)) ? enable(world_9, entities[i], component_14, values) : ecstatic_internal.enableOne(storage, i, MirrorHaloComponent, values)));
+              trace += `${(world_10 = near, component_15 = Halo, (world_10 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_15)) ? get(world_10, entities[i], component_15.glow) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn[i])))};`;
+              (world_11 = near, component_16 = Mark, (world_11 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_16)) ? enable(world_11, entities[i], component_16) : ecstatic_internal.enableOne(storage, i, MirrorMarkComponent)));
+              (world_12 = far, component_17 = Song, (world_12 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_17)) ? enable(world_12, entities[i], component_17) : ecstatic_internal.enableOne(storage, i, MirrorSongComponent)));
+              (world_13 = near, component_18 = Song, (world_13 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSong", component_18)) ? disable(world_13, entities[i], component_18) : ecstatic_internal.disableOne(storage, i, MirrorSongComponent)));
+              (world_14 = far, component_19 = Mark, (world_14 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorMark", component_19)) ? disable(world_14, entities[i], component_19) : ecstatic_internal.disableOne(storage, i, MirrorMarkComponent)));
+              (world_15 = near, component_20 = Spot, value = (world_16 = near, component_21 = Spot, (world_16 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_21)) ? get(world_16, entities[i], component_21.x) : xColumn[i])) + 1, (world_15 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_20)) ? set(world_15, entities[i], component_20.x, value) : xColumn[i] = value));
+              (world_17 = far, component_22 = Spot, value_1 = (world_18 = far, component_23 = Spot, (world_18 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_23)) ? get(world_18, entities[i], component_23.x) : xColumn[i])) + 2, value_2 = xColumn[i], (world_17 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorSpot", component_22)) ? set(world_17, entities[i], component_22, { x: value_1, y: value_2 }) : (value_1 !== void 0 && (xColumn[i] = value_1), value_2 !== void 0 && (yColumn[i] = value_2))));
+              (world_19 = near, component_24 = Halo, value_3 = (world_20 = near, component_25 = Halo, (world_20 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_25)) ? get(world_20, entities[i], component_25.glow) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn[i]))) + 3, (world_19 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_24)) ? set(world_19, entities[i], component_24.glow, value_3) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn[i] = value_3)));
+              (world_21 = far, component_26 = Halo, value_4 = (world_22 = far, component_27 = Halo, (world_22 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_27)) ? get(world_22, entities[i], component_27.glow) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn[i]))) + 4, (world_21 !== storage.world || (debug && !ecstatic_internal.isStorageComponent(storage, "MirrorHalo", component_26)) ? set(world_21, entities[i], component_26, { glow: value_4 }) : (debug && ((mask[i] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : value_4 !== void 0 && (glowColumn[i] = value_4))));
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c10:MirrorSpot{1:x=n,1:y=n}c10:MirrorHalo{4:glow=n}|c10:MirrorMark{}c10:MirrorSong{}");
+      const n_1 = storage_1.n;
+      if (n_1 > 0) {
+          const MirrorSpotRecord_1 = storage_1.MirrorSpot, MirrorHaloRecord_1 = storage_1.MirrorHalo;
+          const xColumn_1 = MirrorSpotRecord_1.x, glowColumn_1 = MirrorHaloRecord_1.glow, yColumn_1 = MirrorSpotRecord_1.y, entities_1 = storage_1.entities, mask_1 = storage_1.mask;
+          const MirrorMarkComponent_1 = storage_1.componentByName.get("MirrorMark"), MirrorSongComponent_1 = storage_1.componentByName.get("MirrorSong");
+          const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_23, component_28, world_24, component_29, world_25, component_30, component_31, world_26, component_32, component_33, world_27, component_34, component_35, world_28, component_36, component_37, world_29, component_38, world_30, component_39, world_31, component_40, world_32, component_41, world_33, component_42, world_34, component_43, world_35, component_44, world_36, component_45, world_37, component_46, value_5, world_38, component_47, world_39, component_48, value_6, world_40, component_49, value_7, world_41, component_50, value_8, world_42, component_51, world_43, component_52, value_9, world_44, component_53;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              trace += `${(world_23 = near, component_28 = Song, (world_23 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_28)) ? has(world_23, entities_1[i_1], component_28) : ((mask_1[i_1] & 2) !== 0)))},${(world_24 = far, component_29 = Song, (world_24 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_29)) ? has(world_24, entities_1[i_1], component_29) : ((mask_1[i_1] & 2) !== 0)))},${(world_25 = near, component_30 = Song, component_31 = Mark, (world_25 !== storage_1.world || (debug_1 && (!ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_30) || !ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_31))) ? has(world_25, entities_1[i_1], [component_30, component_31]) : ((~mask_1[i_1] & 3) === 0)))},`;
+              trace += `${(world_26 = far, component_32 = Mark, component_33 = Song, (world_26 !== storage_1.world || (debug_1 && (!ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_32) || !ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_33))) ? has(world_26, entities_1[i_1], [component_32, component_33]) : ((~mask_1[i_1] & 3) === 0)))},${(world_27 = near, component_34 = Song, component_35 = Mark, (world_27 !== storage_1.world || (debug_1 && (!ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_34) || !ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_35))) ? hasAny(world_27, entities_1[i_1], [component_34, component_35]) : ((mask_1[i_1] & 3) !== 0)))},`;
+              trace += `${(world_28 = far, component_36 = Song, component_37 = Mark, (world_28 !== storage_1.world || (debug_1 && (!ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_36) || !ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_37))) ? hasAny(world_28, entities_1[i_1], [component_36, component_37]) : ((mask_1[i_1] & 3) !== 0)))},${(world_29 = near, component_38 = Spot, (world_29 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_38)) ? get(world_29, entities_1[i_1], component_38.x) : xColumn_1[i_1]))},`;
+              trace += `${(world_30 = far, component_39 = Spot, (world_30 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_39)) ? get(world_30, entities_1[i_1], component_39.x) : xColumn_1[i_1]))},${(world_31 = far, component_40 = Halo, (world_31 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_40)) ? get(world_31, entities_1[i_1], component_40.glow) : glowColumn_1[i_1]))};`;
+              enable(near, entities_1[i_1], Halo, { glow: xColumn_1[i_1] });
+              trace += `${(world_32 = near, component_41 = Halo, (world_32 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_41)) ? get(world_32, entities_1[i_1], component_41.glow) : glowColumn_1[i_1]))};`;
+              (world_33 = near, component_42 = Mark, (world_33 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_42)) ? enable(world_33, entities_1[i_1], component_42) : ecstatic_internal.enableOne(storage_1, i_1, MirrorMarkComponent_1)));
+              (world_34 = far, component_43 = Song, (world_34 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_43)) ? enable(world_34, entities_1[i_1], component_43) : ecstatic_internal.enableOne(storage_1, i_1, MirrorSongComponent_1)));
+              (world_35 = near, component_44 = Song, (world_35 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSong", component_44)) ? disable(world_35, entities_1[i_1], component_44) : ecstatic_internal.disableOne(storage_1, i_1, MirrorSongComponent_1)));
+              (world_36 = far, component_45 = Mark, (world_36 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorMark", component_45)) ? disable(world_36, entities_1[i_1], component_45) : ecstatic_internal.disableOne(storage_1, i_1, MirrorMarkComponent_1)));
+              (world_37 = near, component_46 = Spot, value_5 = (world_38 = near, component_47 = Spot, (world_38 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_47)) ? get(world_38, entities_1[i_1], component_47.x) : xColumn_1[i_1])) + 1, (world_37 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_46)) ? set(world_37, entities_1[i_1], component_46.x, value_5) : xColumn_1[i_1] = value_5));
+              (world_39 = far, component_48 = Spot, value_6 = (world_40 = far, component_49 = Spot, (world_40 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_49)) ? get(world_40, entities_1[i_1], component_49.x) : xColumn_1[i_1])) + 2, value_7 = xColumn_1[i_1], (world_39 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorSpot", component_48)) ? set(world_39, entities_1[i_1], component_48, { x: value_6, y: value_7 }) : (value_6 !== void 0 && (xColumn_1[i_1] = value_6), value_7 !== void 0 && (yColumn_1[i_1] = value_7))));
+              (world_41 = near, component_50 = Halo, value_8 = (world_42 = near, component_51 = Halo, (world_42 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_51)) ? get(world_42, entities_1[i_1], component_51.glow) : glowColumn_1[i_1])) + 3, (world_41 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_50)) ? set(world_41, entities_1[i_1], component_50.glow, value_8) : glowColumn_1[i_1] = value_8));
+              (world_43 = far, component_52 = Halo, value_9 = (world_44 = far, component_53 = Halo, (world_44 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_53)) ? get(world_44, entities_1[i_1], component_53.glow) : glowColumn_1[i_1])) + 4, (world_43 !== storage_1.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_1, "MirrorHalo", component_52)) ? set(world_43, entities_1[i_1], component_52, { glow: value_9 }) : value_9 !== void 0 && (glowColumn_1[i_1] = value_9)));
+          }
+      }
+  }
+
+  return [trace, rows()];
+}
+
+/** Calls every op but despawn through each listed storage, in its own pass and in the other. */
+function throughStorages(): unknown {
+  const { here, there, rows } = mirrors();
+  let trace = "";
+
+  {
+      const storage_2 = here, storage_3 = there;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c10:MirrorSpot{1:x=n,1:y=n}|c10:MirrorHalo{4:glow=n}c10:MirrorSong{}c10:MirrorMark{}");
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const MirrorSpotRecord_2 = storage_2.MirrorSpot, MirrorHaloRecord_2 = storage_2.MirrorHalo;
+          const xColumn_2 = MirrorSpotRecord_2.x, glowColumn_2 = MirrorHaloRecord_2.glow, entities_2 = storage_2.entities, mask_2 = storage_2.mask;
+          const MirrorHaloComponent_1 = storage_2.componentByName.get("MirrorHalo"), MirrorSongComponent_2 = storage_2.componentByName.get("MirrorSong");
+          const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_54, component_55, component_56, component_57, values_1, component_58, component_59, value_10, component_60, value_11;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              trace += `${(component_54 = Song, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MirrorSong", component_54) ? has(here, entities_2[i_2], component_54) : ((mask_2[i_2] & 2) !== 0)))},${has(there, entities_2[i_2], Song)},${(component_55 = Song, component_56 = Mark, (debug_2 && (!ecstatic_internal.isStorageComponent(storage_2, "MirrorSong", component_55) || !ecstatic_internal.isStorageComponent(storage_2, "MirrorMark", component_56)) ? has(here, entities_2[i_2], [component_55, component_56]) : ((~mask_2[i_2] & 6) === 0)))},`;
+              trace += `${hasAny(there, entities_2[i_2], [Song, Mark])},${get(here, entities_2[i_2], Spot.x)},`;
+              trace += `${get(there, entities_2[i_2], Halo.glow)};`;
+              (component_57 = Halo, values_1 = { glow: xColumn_2[i_2] }, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MirrorHalo", component_57) ? enable(here, entities_2[i_2], component_57, values_1) : ecstatic_internal.enableOne(storage_2, i_2, MirrorHaloComponent_1, values_1)));
+              enable(there, entities_2[i_2], Song);
+              (component_58 = Song, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MirrorSong", component_58) ? disable(here, entities_2[i_2], component_58) : ecstatic_internal.disableOne(storage_2, i_2, MirrorSongComponent_2)));
+              disable(there, entities_2[i_2], Mark);
+              (component_59 = Spot, value_10 = xColumn_2[i_2] + 1, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MirrorSpot", component_59) ? set(here, entities_2[i_2], component_59.x, value_10) : xColumn_2[i_2] = value_10));
+              set(there, entities_2[i_2], Spot, { x: xColumn_2[i_2] + 2, y: 3 });
+              (component_60 = Halo, value_11 = get(here, entities_2[i_2], Halo.glow) + 4, (debug_2 && !ecstatic_internal.isStorageComponent(storage_2, "MirrorHalo", component_60) ? set(here, entities_2[i_2], component_60.glow, value_11) : (debug_2 && ((mask_2[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("MirrorHalo") : glowColumn_2[i_2] = value_11)));
+              set(there, entities_2[i_2], Halo.glow, get(there, entities_2[i_2], Halo.glow) + 5);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c10:MirrorSpot{1:x=n,1:y=n}c10:MirrorHalo{4:glow=n}|c10:MirrorMark{}c10:MirrorSong{}");
+      const n_3 = storage_3.n;
+      if (n_3 > 0) {
+          const MirrorSpotRecord_3 = storage_3.MirrorSpot, MirrorHaloRecord_3 = storage_3.MirrorHalo;
+          const xColumn_3 = MirrorSpotRecord_3.x, yColumn_2 = MirrorSpotRecord_3.y, glowColumn_3 = MirrorHaloRecord_3.glow, entities_3 = storage_3.entities, mask_3 = storage_3.mask;
+          const MirrorSongComponent_3 = storage_3.componentByName.get("MirrorSong"), MirrorMarkComponent_2 = storage_3.componentByName.get("MirrorMark");
+          const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_61, component_62, component_63, component_64, component_65, component_66, value_12, value_13, component_67, value_14;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              trace += `${has(here, entities_3[i_3], Song)},${(component_61 = Song, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MirrorSong", component_61) ? has(there, entities_3[i_3], component_61) : ((mask_3[i_3] & 2) !== 0)))},${has(here, entities_3[i_3], [Song, Mark])},`;
+              trace += `${(component_62 = Song, component_63 = Mark, (debug_3 && (!ecstatic_internal.isStorageComponent(storage_3, "MirrorSong", component_62) || !ecstatic_internal.isStorageComponent(storage_3, "MirrorMark", component_63)) ? hasAny(there, entities_3[i_3], [component_62, component_63]) : ((mask_3[i_3] & 3) !== 0)))},${get(here, entities_3[i_3], Spot.x)},`;
+              trace += `${get(there, entities_3[i_3], Halo.glow)};`;
+              enable(here, entities_3[i_3], Halo, { glow: xColumn_3[i_3] });
+              (component_64 = Song, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MirrorSong", component_64) ? enable(there, entities_3[i_3], component_64) : ecstatic_internal.enableOne(storage_3, i_3, MirrorSongComponent_3)));
+              disable(here, entities_3[i_3], Song);
+              (component_65 = Mark, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MirrorMark", component_65) ? disable(there, entities_3[i_3], component_65) : ecstatic_internal.disableOne(storage_3, i_3, MirrorMarkComponent_2)));
+              set(here, entities_3[i_3], Spot.x, xColumn_3[i_3] + 1);
+              (component_66 = Spot, value_12 = xColumn_3[i_3] + 2, value_13 = 3, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MirrorSpot", component_66) ? set(there, entities_3[i_3], component_66, { x: value_12, y: value_13 }) : (value_12 !== void 0 && (xColumn_3[i_3] = value_12), yColumn_2[i_3] = value_13)));
+              set(here, entities_3[i_3], Halo.glow, get(here, entities_3[i_3], Halo.glow) + 4);
+              (component_67 = Halo, value_14 = get(there, entities_3[i_3], Halo.glow) + 5, (debug_3 && !ecstatic_internal.isStorageComponent(storage_3, "MirrorHalo", component_67) ? set(there, entities_3[i_3], component_67.glow, value_14) : glowColumn_3[i_3] = value_14));
+          }
+      }
+  }
+
+  return [trace, rows()];
+}
+
+/** Tests a component that only one of the storages holds as optional: the runtime rejects the test of the other. */
+function rejected(): unknown {
+  const { near, far, here, there } = mirrors();
+  let trace = "";
+
+  {
+      const storage_4 = here, storage_5 = there;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c10:MirrorSpot{1:x=n,1:y=n}|c10:MirrorHalo{4:glow=n}c10:MirrorSong{}c10:MirrorMark{}");
+      const n_4 = storage_4.n;
+      if (n_4 > 0) {
+          const entities_4 = storage_4.entities, mask_4 = storage_4.mask;
+          const debug_4 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_45, component_68, world_46, component_69;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              trace += `${(world_45 = near, component_68 = Halo, (world_45 !== storage_4.world || (debug_4 && !ecstatic_internal.isStorageComponent(storage_4, "MirrorHalo", component_68)) ? has(world_45, entities_4[i_4], component_68) : ((mask_4[i_4] & 1) !== 0)))},`;
+              try {
+                  trace += `${(world_46 = far, component_69 = Halo, (world_46 !== storage_4.world || (debug_4 && !ecstatic_internal.isStorageComponent(storage_4, "MirrorHalo", component_69)) ? has(world_46, entities_4[i_4], component_69) : ((mask_4[i_4] & 1) !== 0)))};`;
+              }
+              catch {
+                  trace += "rejected;";
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c10:MirrorSpot{1:x=n,1:y=n}c10:MirrorHalo{4:glow=n}|c10:MirrorMark{}c10:MirrorSong{}");
+      const n_5 = storage_5.n;
+      if (n_5 > 0) {
+          const entities_5 = storage_5.entities;
+          for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+              trace += `${has(near, entities_5[i_5], Halo)},`;
+              try {
+                  trace += `${has(far, entities_5[i_5], Halo)};`;
+              }
+              catch {
+                  trace += "rejected;";
+              }
+          }
+      }
+  }
+
+  return trace;
+}
+
+/** Names a storage the list holds twice, so both passes iterate it. */
+function listedTwice(): unknown {
+  const { here, rows } = mirrors();
+  let trace = "";
+
+  {
+      const storage_6 = here, storage_7 = here;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c10:MirrorSpot{1:x=n,1:y=n}|c10:MirrorHalo{4:glow=n}c10:MirrorSong{}c10:MirrorMark{}");
+      const n_6 = storage_6.n;
+      if (n_6 > 0) {
+          const MirrorSpotRecord_4 = storage_6.MirrorSpot;
+          const yColumn_3 = MirrorSpotRecord_4.y, entities_6 = storage_6.entities, mask_5 = storage_6.mask;
+          const MirrorSongComponent_4 = storage_6.componentByName.get("MirrorSong");
+          const debug_5 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_70, component_71, component_72, component_73, component_74, value_15;
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              trace += `${(component_70 = Song, (debug_5 && !ecstatic_internal.isStorageComponent(storage_6, "MirrorSong", component_70) ? has(here, entities_6[i_6], component_70) : ((mask_5[i_6] & 2) !== 0)))};`;
+              if ((component_71 = Song, (debug_5 && !ecstatic_internal.isStorageComponent(storage_6, "MirrorSong", component_71) ? has(here, entities_6[i_6], component_71) : ((mask_5[i_6] & 2) !== 0))))
+                  (component_72 = Song, (debug_5 && !ecstatic_internal.isStorageComponent(storage_6, "MirrorSong", component_72) ? disable(here, entities_6[i_6], component_72) : ecstatic_internal.disableOne(storage_6, i_6, MirrorSongComponent_4)));
+              else
+                  (component_73 = Song, (debug_5 && !ecstatic_internal.isStorageComponent(storage_6, "MirrorSong", component_73) ? enable(here, entities_6[i_6], component_73) : ecstatic_internal.enableOne(storage_6, i_6, MirrorSongComponent_4)));
+              (component_74 = Spot, value_15 = yColumn_3[i_6] + 1, (debug_5 && !ecstatic_internal.isStorageComponent(storage_6, "MirrorSpot", component_74) ? set(here, entities_6[i_6], component_74.y, value_15) : yColumn_3[i_6] = value_15));
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c10:MirrorSpot{1:x=n,1:y=n}|c10:MirrorHalo{4:glow=n}c10:MirrorSong{}c10:MirrorMark{}");
+      const n_7 = storage_7.n;
+      if (n_7 > 0) {
+          const MirrorSpotRecord_5 = storage_7.MirrorSpot;
+          const yColumn_4 = MirrorSpotRecord_5.y, entities_7 = storage_7.entities, mask_6 = storage_7.mask;
+          const MirrorSongComponent_5 = storage_7.componentByName.get("MirrorSong");
+          const debug_6 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_75, component_76, component_77, component_78, component_79, value_16;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              trace += `${(component_75 = Song, (debug_6 && !ecstatic_internal.isStorageComponent(storage_7, "MirrorSong", component_75) ? has(here, entities_7[i_7], component_75) : ((mask_6[i_7] & 2) !== 0)))};`;
+              if ((component_76 = Song, (debug_6 && !ecstatic_internal.isStorageComponent(storage_7, "MirrorSong", component_76) ? has(here, entities_7[i_7], component_76) : ((mask_6[i_7] & 2) !== 0))))
+                  (component_77 = Song, (debug_6 && !ecstatic_internal.isStorageComponent(storage_7, "MirrorSong", component_77) ? disable(here, entities_7[i_7], component_77) : ecstatic_internal.disableOne(storage_7, i_7, MirrorSongComponent_5)));
+              else
+                  (component_78 = Song, (debug_6 && !ecstatic_internal.isStorageComponent(storage_7, "MirrorSong", component_78) ? enable(here, entities_7[i_7], component_78) : ecstatic_internal.enableOne(storage_7, i_7, MirrorSongComponent_5)));
+              (component_79 = Spot, value_16 = yColumn_4[i_7] + 1, (debug_6 && !ecstatic_internal.isStorageComponent(storage_7, "MirrorSpot", component_79) ? set(here, entities_7[i_7], component_79.y, value_16) : yColumn_4[i_7] = value_16));
+          }
+      }
+  }
+
+  return [trace, rows()];
+}
+
+/**
+ * Calls ops on the current entity in lists of storages, through a world and through a storage, each of which is the
+ * iterated one in some passes only.
+ *
+ * @returns What the calls read, and the rows they left in both worlds.
+ */
+export function scenario(): unknown {
+  return [throughWorlds(), throughStorages(), rejected(), listedTwice()];
+}

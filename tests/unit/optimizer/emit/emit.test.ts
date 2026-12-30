@@ -560,8 +560,8 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
         const planned = await project.planned(PREAMBLE_SOURCE);
         const failingCalls = new Set(failing.map((index) => rewriteAt(planned, index).call));
         const expected = await project.emit(planned, {
-          inline: (file, inlining, uses) => {
-            if (!failingCalls.has(inlining.call)) file.inline(inlining, uses);
+          inline: (file, inlining, views) => {
+            if (!failingCalls.has(inlining.call)) file.inline(inlining, views);
           },
         });
         const thrown: unknown[] = [];
@@ -570,9 +570,9 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
           beforeCommit: (inlining) => {
             if (failingCalls.has(inlining.call)) throw new Error("banana split");
           },
-          inline: (file, inlining, uses) => {
+          inline: (file, inlining, views) => {
             try {
-              file.inline(inlining, uses);
+              file.inline(inlining, views);
             } catch (error) {
               thrown.push(error instanceof Error ? error.message : error);
             }

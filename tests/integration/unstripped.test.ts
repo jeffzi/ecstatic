@@ -45,23 +45,28 @@ const REWRITE_TIMEOUT_MS = 60_000;
  */
 const INTEGRATION_TESTS = "tests/integration/";
 
-/** The directory of the unit suite, whose filtered each calls the kept-calls census reads. */
+/** The directory of the unit suite, whose each calls the kept-calls census reads. */
 const UNIT_TESTS = "tests/unit/";
 
 /** A module whose `each` calls compile to inlined loops, in a project holding a runtime copy. */
 const MAIN_MODULE = "app/main.ts";
 /**
  * A module whose inlined loops guard the iterated storage, in `trail` a spawn into another storage,
- * in `seek` the elements of a literal filter, and in `visit` two components of each matched storage.
+ * in `seek` the elements of a literal filter, in `visit` two components of each matched storage,
+ * in `sweep` each of two listed storages, the component of a call on the current entity, and a
+ * spawn, and in `sift` each of two listed storages and the elements of the literal filter over them.
  */
 const INLINED_SOURCE = `import {
-  archetype, component, type createWorld, each, query, spawn, type Storage,
+  archetype, component, type createWorld, each, has, query, spawn, type Storage,
 } from "../src/ecstatic/index.js";
 
 const Position = component("Position", { x: 0, y: 0 });
 const Mark = component("Mark", { at: 0 });
 const Mover = archetype([Position]);
 const Trail = archetype([Mark]);
+const Pinned = component("Pinned");
+const Rower = archetype([Position], [Pinned]);
+const Sailor = archetype([Position, Mark], [Pinned]);
 
 export function advance(movers: Storage<typeof Mover>): void {
   each(movers, (e) => {
@@ -85,6 +90,23 @@ export function seek(movers: Storage<typeof Mover>): void {
 export function visit(world: ReturnType<typeof createWorld>): void {
   query(world, [Position, Mark], (e) => {
     e.Position.x += e.Mark.at;
+  });
+}
+
+export function sweep(
+  rowers: Storage<typeof Rower>, sailors: Storage<typeof Sailor>, marks: Storage<typeof Trail>,
+): void {
+  const first = rowers;
+  const second = sailors;
+  each([first, second], (e) => {
+    if (has(first, e.id, Pinned) || has(second, e.id, Pinned)) e.Position.x += 1;
+    spawn(marks);
+  });
+}
+
+export function sift(rowers: Storage<typeof Rower>, sailors: Storage<typeof Sailor>): void {
+  each([rowers, sailors], { all: [Pinned], none: [Mark] }, (e) => {
+    e.Position.x += 1;
   });
 }
 `;
@@ -141,7 +163,7 @@ function gatedOtherwise(gate: string, label = "shape guard"): string {
 }
 
 /**
- * A filtered each call that keeps its runtime call: the slash-separated file relative to the
+ * An each call that keeps its runtime call: the slash-separated file relative to the
  * repository, the 1-based line of the call, and the reason the plan gives, `undefined` when the plan
  * neither rewrites nor bails it.
  */
@@ -248,18 +270,23 @@ async function rewrittenText(by: Rewriter, view: ProjectView, file: string): Pro
   return output.text;
 }
 
-/** Whether `site` is an each call over one storage, with a filter and an inline callback. */
-function isFilteredInlineEach(site: Site): boolean {
+/**
+ * Whether `site` is an each call with an inline callback that has a filter or can iterate a list of
+ * storages.
+ *
+ * @param site - The site to check.
+ * @returns `false` only for a call known to iterate one storage unfiltered: a call whose storages
+ *   have no resolved shape, or whose arguments analysis leaves unread, can iterate a list.
+ */
+function isCountedEach(site: Site): boolean {
+  const oneStorage = !site.arrayLiteral && site.shapes.length === 1;
   return (
-    site.op === "each" &&
-    site.filter !== undefined &&
-    !site.arrayLiteral &&
-    site.callback !== undefined
+    site.op === "each" && site.callback !== undefined && (site.filter !== undefined || !oneStorage)
   );
 }
 
 /**
- * Every filtered single-storage each call of the unit suite with an inline callback that keeps its
+ * Every each call of the unit suite that {@link isCountedEach} counts and that keeps its
  * runtime call in the output of `modules`, nested calls included: one its plan bails on, one whose
  * planned rewrite failed to emit, and one the plan neither rewrites nor bails on.
  *
@@ -267,7 +294,7 @@ function isFilteredInlineEach(site: Site): boolean {
  *   {@link analyzed}.
  * @returns Each such call with the reason its module's bail gives, sorted by file then line.
  */
-function keptFilteredCalls(modules: ReadonlyMap<string, RewrittenModule>): KeptCall[] {
+function keptCalls(modules: ReadonlyMap<string, RewrittenModule>): KeptCall[] {
   return [...modules]
     .filter(([file]) => repoName(file).startsWith(UNIT_TESTS))
     .flatMap(([file, { bails }]) => {
@@ -276,7 +303,7 @@ function keptFilteredCalls(modules: ReadonlyMap<string, RewrittenModule>): KeptC
       const bailed = new Map(bails.map((bail) => [bail.call, bail]));
       const keepsCall = (call: Site["call"]): boolean => bailed.has(call) || !rewritten.has(call);
       return flattenSites(record?.sites ?? [])
-        .filter((site) => isFilteredInlineEach(site) && keepsCall(site.call))
+        .filter((site) => isCountedEach(site) && keepsCall(site.call))
         .map((site) => ({
           file: repoName(file),
           line: site.pos.line,
@@ -324,14 +351,19 @@ describe("createRewriter", () => {
     }, REWRITE_TIMEOUT_MS);
 
     // The kept calls, sorted by file then line, each located by the source snippet that opens it:
-    // one callback assigns a view's slot, a number as the filter matches no filter form, and the
-    // outer call holds an inlined each.
-    it("rewrites every filtered single-storage each with an inline callback but the kept ones", () => {
+    // one callback assigns a view's slot, a number as the filter matches no filter form, and an
+    // outer call, over a list of storages or filtered, holds an inlined each.
+    it("rewrites every each with an inline callback that is filtered or lists storages but the kept ones", () => {
       const expected = [
         keptCall(
           "tests/unit/entity/each.test.ts",
           "each(storage, filter, (view) =>",
           "VIEW_ESCAPES",
+        ),
+        keptCall(
+          "tests/unit/entity/each.test.ts",
+          "each([posOnly, posVel], (outer) =>",
+          "OP_NOT_REWRITTEN",
         ),
         keptCall("tests/unit/entity/each.test.ts", "each(storage, 42,", "OP_NOT_REWRITTEN"),
         keptCall(
@@ -341,7 +373,7 @@ describe("createRewriter", () => {
         ),
       ];
 
-      const kept = keptFilteredCalls(modules);
+      const kept = keptCalls(modules);
 
       expect(kept).toStrictEqual(expected);
     });
@@ -380,6 +412,37 @@ describe("createRewriter", () => {
       const problems = unstrippedProblems(files, runtime);
 
       expect(problems).toStrictEqual([]);
+    });
+
+    it("guards each listed storage, the component of its call on the current entity, and its spawn", () => {
+      const sweep = emitted.slice(
+        emitted.indexOf("function sweep"),
+        emitted.indexOf("function sift"),
+      );
+
+      const shapes = [...sweep.matchAll(/\.assertShape\([\w$]+, "([^"{]*)\{/gu)];
+      expect(shapes.map(([, name]) => name)).toStrictEqual([
+        "c8:Position",
+        "c4:Mark",
+        "c8:Position",
+        "c4:Mark",
+      ]);
+      expect(sweep.split(".isStorageComponent(")).toHaveLength(3);
+    });
+
+    it("guards each listed storage, then each element of the literal filter over them", () => {
+      const sift = emitted.slice(emitted.indexOf("function sift"));
+
+      const guards = sift.matchAll(/\.assert(Shape|FilterMember)\([^,]+, [^)]*?(true|false)?\)/gu);
+
+      expect([...guards].map(([, kind, present]) => [kind, present])).toStrictEqual([
+        ["Shape", undefined],
+        ["FilterMember", "true"],
+        ["FilterMember", "false"],
+        ["Shape", undefined],
+        ["FilterMember", "true"],
+        ["FilterMember", "true"],
+      ]);
     });
 
     it("guards the storage a body spawns into", () => {

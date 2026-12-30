@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { ViewFacts, ViewUse } from "../../../../src/plugin/optimizer/facts.js";
 import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
 import {
   CASE_PRELUDE,
@@ -563,6 +564,11 @@ const GROWTH_CASES: readonly RunCase[] = [
   },
 ];
 
+/** `views` with every use replaced by what `change` makes of it. */
+function withUses(views: readonly ViewFacts[], change: (use: ViewUse) => ViewUse): ViewFacts[] {
+  return views.map((view) => ({ ...view, uses: view.uses.map(change) }));
+}
+
 describe("EmitFile", () => {
   describe("inline", () => {
     it.each(VIEW_CASES)(
@@ -586,10 +592,10 @@ describe("EmitFile", () => {
 `);
 
       const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
+        inline: (file, inlining, views) => {
           file.inline(
             inlining,
-            uses.map(({ slotOperand: _, ...use }) => use),
+            withUses(views, ({ slotOperand: _, ...use }) => use),
           );
         },
       });
@@ -607,10 +613,10 @@ describe("EmitFile", () => {
 `);
 
       const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
+        inline: (file, inlining, views) => {
           file.inline(
             inlining,
-            uses.map((use) => ({ ...use, comp: "Flags", field: "on" })),
+            withUses(views, (use) => ({ ...use, comp: "Flags", field: "on" })),
           );
         },
       });
@@ -632,10 +638,10 @@ describe("EmitFile", () => {
 `);
 
       const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
+        inline: (file, inlining, views) => {
           file.inline(
             inlining,
-            uses.map((use) => ({ ...use, comp, field })),
+            withUses(views, (use) => ({ ...use, comp, field })),
           );
         },
       });

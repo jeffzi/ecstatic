@@ -1,0 +1,767 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3, site_4, site_5, site_6, site_7, site_8, site_9, site_10, site_11, site_12, site_13;
+// rewrite-applies: storage-list
+// rewrite-applies: mode-hoisted
+// rewrite-applies: mode-realloc-safe
+// rewrite-applies: filter-masked
+// rewrite-applies: filter-runtime
+// rewrite-applies: return-labeled
+// rewrite-applies: throw
+import {
+  archetype,
+  component,
+  createWorld,
+  despawn,
+  each,
+  type EachFilter,
+  register,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("HiveSpot", { x: 0 });
+const Wax = component("HiveWax");
+const Comb = component("HiveComb", { cells: 0 });
+const Near = archetype([Spot], [Wax]);
+const Far = archetype([Spot, Comb], [Wax]);
+
+/** Two storages of one world, `near` with rows whose x is 1 to 4 and `far` with 11 to 14; the odd ones hold wax. */
+function hives() {
+  const world = createWorld();
+  const near = register(world, Near);
+  const far = register(world, Far);
+  const waxed = (x: number) => ({ HiveSpot: { x }, ...(x % 2 === 1 ? { HiveWax: true } : {}) });
+  for (const x of [1, 2, 3, 4]) spawn(near, waxed(x));
+  const farIds = [11, 12, 13, 14].map((x) => spawn(far, waxed(x)));
+  return { near, far, victim: farIds[0] };
+}
+
+/** The x of every row of both storages, in visit order. */
+function left({ near, far }: ReturnType<typeof hives>): string {
+  let xs = "";
+  {
+      const storage_1 = near, storage_2 = far;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+      const n = storage_1.n;
+      if (n > 0) {
+          const HiveSpotRecord = storage_1.HiveSpot;
+          const xColumn = HiveSpotRecord.x;
+          for (let i = n - 1; i >= 0; i--) {
+              xs += `${xColumn[i]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          const HiveSpotRecord_1 = storage_2.HiveSpot;
+          const xColumn_1 = HiveSpotRecord_1.x;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              xs += `${xColumn_1[i_1]};`;
+          }
+      }
+  }
+  return xs;
+}
+
+/** Spawns past the capacity of the later storage from the earlier one's rows, then of the current one. */
+function spawning(): unknown {
+  const literal = hives();
+  const held = hives();
+  const filter: EachFilter = { all: [Wax] };
+  let visited = "";
+  const fill = (storage: typeof literal.far, x: number): void => {
+    for (let k = 0; k < 40; k++) {
+      spawn(storage, { HiveSpot: { x: x + k }, ...(k < 2 ? { HiveWax: true } : {}) });
+    }
+  };
+
+  {
+      const storage_3 = literal.near, storage_4 = literal.far;
+      const element = Wax;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, true);
+      site ??= { s: void 0, m: void 0 };
+      let matcher = site.m;
+      if (site.s !== storage_3) {
+          matcher = ecstatic_internal.matcherFor(storage_3, 1, 0, 0);
+          site.s = storage_3;
+          site.m = matcher;
+      }
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const HiveSpotRecord_2 = storage_3.HiveSpot;
+          let value;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              if (matcher.matched[i_2] !== 0) {
+                  visited += `${HiveSpotRecord_2.x[i_2]};`;
+                  if (HiveSpotRecord_2.x[i_2] === 3 || HiveSpotRecord_2.x[i_2] === 13)
+                      fill(literal.far, 100 * HiveSpotRecord_2.x[i_2]);
+                  (value = HiveSpotRecord_2.x[i_2], value = value + (10000), HiveSpotRecord_2.x[i_2] = value);
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_4, element, true);
+      site_1 ??= { s: void 0, m: void 0 };
+      let matcher_1 = site_1.m;
+      if (site_1.s !== storage_4) {
+          matcher_1 = ecstatic_internal.matcherFor(storage_4, 1, 0, 0);
+          site_1.s = storage_4;
+          site_1.m = matcher_1;
+      }
+      const n_3 = storage_4.n;
+      if (n_3 > 0) {
+          const HiveSpotRecord_3 = storage_4.HiveSpot;
+          let value_1;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              if (matcher_1.matched[i_3] !== 0) {
+                  visited += `${HiveSpotRecord_3.x[i_3]};`;
+                  if (HiveSpotRecord_3.x[i_3] === 3 || HiveSpotRecord_3.x[i_3] === 13)
+                      fill(literal.far, 100 * HiveSpotRecord_3.x[i_3]);
+                  (value_1 = HiveSpotRecord_3.x[i_3], value_1 = value_1 + (10000), HiveSpotRecord_3.x[i_3] = value_1);
+              }
+          }
+      }
+  }
+  visited += "|";
+  {
+      const storage_5 = held.near, storage_6 = held.far;
+      const filter_1 = filter;
+      if (typeof filter_1 !== "object" || filter_1 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+      const all_1 = filter_1.all, any = filter_1.any, none_1 = filter_1.none;
+      site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit = site_2.s === storage_5 && site_2.f === filter_1 && site_2.all === all_1 && site_2.any === any && site_2.none === none_1;
+      if (hit && all_1 != null) {
+          const ids = site_2.allIds;
+          hit = all_1.length === ids.length;
+          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
+              hit = all_1[k_1] === ids[k_1];
+      }
+      if (hit && any != null) {
+          const ids = site_2.anyIds;
+          hit = any.length === ids.length;
+          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
+              hit = any[k_1] === ids[k_1];
+      }
+      if (hit && none_1 != null) {
+          const ids = site_2.noneIds;
+          hit = none_1.length === ids.length;
+          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
+              hit = none_1[k_1] === ids[k_1];
+      }
+      let matcher_2 = site_2.m;
+      if (!hit) {
+          const allIds = all_1 ?? [], anyIds = any ?? [], noneIds = none_1 ?? [];
+          matcher_2 = ecstatic_internal.resolveFilterMasks(storage_5, allIds, anyIds, noneIds);
+          site_2.s = storage_5;
+          site_2.f = filter_1;
+          site_2.all = all_1;
+          site_2.any = any;
+          site_2.none = none_1;
+          site_2.allIds = [...allIds];
+          site_2.anyIds = [...anyIds];
+          site_2.noneIds = [...noneIds];
+          site_2.m = matcher_2;
+      }
+      if (matcher_2 !== false) {
+          const n_4 = storage_5.n;
+          if (n_4 > 0) {
+              const HiveSpotRecord_4 = storage_5.HiveSpot;
+              let value_2, value_3;
+              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      visited += `${HiveSpotRecord_4.x[i_4]};`;
+                      if (HiveSpotRecord_4.x[i_4] === 3 || HiveSpotRecord_4.x[i_4] === 13)
+                          fill(held.far, 100 * HiveSpotRecord_4.x[i_4]);
+                      (value_2 = HiveSpotRecord_4.x[i_4], value_2 = value_2 + (10000), HiveSpotRecord_4.x[i_4] = value_2);
+                  }
+              }
+              else {
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      if (matcher_2.matched[i_4] !== 0) {
+                          visited += `${HiveSpotRecord_4.x[i_4]};`;
+                          if (HiveSpotRecord_4.x[i_4] === 3 || HiveSpotRecord_4.x[i_4] === 13)
+                              fill(held.far, 100 * HiveSpotRecord_4.x[i_4]);
+                          (value_3 = HiveSpotRecord_4.x[i_4], value_3 = value_3 + (10000), HiveSpotRecord_4.x[i_4] = value_3);
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+      const all_2 = filter_1.all, any_1 = filter_1.any, none_2 = filter_1.none;
+      site_3 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_1 = site_3.s === storage_6 && site_3.f === filter_1 && site_3.all === all_2 && site_3.any === any_1 && site_3.none === none_2;
+      if (hit_1 && all_2 != null) {
+          const ids_1 = site_3.allIds;
+          hit_1 = all_2.length === ids_1.length;
+          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
+              hit_1 = all_2[k_2] === ids_1[k_2];
+      }
+      if (hit_1 && any_1 != null) {
+          const ids_1 = site_3.anyIds;
+          hit_1 = any_1.length === ids_1.length;
+          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
+              hit_1 = any_1[k_2] === ids_1[k_2];
+      }
+      if (hit_1 && none_2 != null) {
+          const ids_1 = site_3.noneIds;
+          hit_1 = none_2.length === ids_1.length;
+          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
+              hit_1 = none_2[k_2] === ids_1[k_2];
+      }
+      let matcher_3 = site_3.m;
+      if (!hit_1) {
+          const allIds_1 = all_2 ?? [], anyIds_1 = any_1 ?? [], noneIds_1 = none_2 ?? [];
+          matcher_3 = ecstatic_internal.resolveFilterMasks(storage_6, allIds_1, anyIds_1, noneIds_1);
+          site_3.s = storage_6;
+          site_3.f = filter_1;
+          site_3.all = all_2;
+          site_3.any = any_1;
+          site_3.none = none_2;
+          site_3.allIds = [...allIds_1];
+          site_3.anyIds = [...anyIds_1];
+          site_3.noneIds = [...noneIds_1];
+          site_3.m = matcher_3;
+      }
+      if (matcher_3 !== false) {
+          const n_5 = storage_6.n;
+          if (n_5 > 0) {
+              const HiveSpotRecord_5 = storage_6.HiveSpot;
+              let value_4, value_5;
+              if (matcher_3.allMask === 0 && matcher_3.anyMask === 0 && matcher_3.noneMask === 0) {
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      visited += `${HiveSpotRecord_5.x[i_5]};`;
+                      if (HiveSpotRecord_5.x[i_5] === 3 || HiveSpotRecord_5.x[i_5] === 13)
+                          fill(held.far, 100 * HiveSpotRecord_5.x[i_5]);
+                      (value_4 = HiveSpotRecord_5.x[i_5], value_4 = value_4 + (10000), HiveSpotRecord_5.x[i_5] = value_4);
+                  }
+              }
+              else {
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      if (matcher_3.matched[i_5] !== 0) {
+                          visited += `${HiveSpotRecord_5.x[i_5]};`;
+                          if (HiveSpotRecord_5.x[i_5] === 3 || HiveSpotRecord_5.x[i_5] === 13)
+                              fill(held.far, 100 * HiveSpotRecord_5.x[i_5]);
+                          (value_5 = HiveSpotRecord_5.x[i_5], value_5 = value_5 + (10000), HiveSpotRecord_5.x[i_5] = value_5);
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [visited, left(literal), left(held)];
+}
+
+/** Despawns a row of the later storage from the earlier one's rows, then the current entity. */
+function despawning(): unknown {
+  const literal = hives();
+  const held = hives();
+  const filter: EachFilter = { none: [Wax] };
+  let visited = "";
+
+  {
+      const storage_7 = literal.near, storage_8 = literal.far;
+      const element_1 = Wax;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_7, element_1, true);
+      site_4 ??= { s: void 0, m: void 0 };
+      let matcher_4 = site_4.m;
+      if (site_4.s !== storage_7) {
+          matcher_4 = ecstatic_internal.matcherFor(storage_7, 1, 0, 0);
+          site_4.s = storage_7;
+          site_4.m = matcher_4;
+      }
+      const n_6 = storage_7.n;
+      if (n_6 > 0) {
+          const HiveSpotRecord_6 = storage_7.HiveSpot;
+          const xColumn_2 = HiveSpotRecord_6.x, entities = storage_7.entities;
+          const matched = matcher_4.matched;
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              if (matched[i_6] !== 0) {
+                  visited += `${xColumn_2[i_6]};`;
+                  if (xColumn_2[i_6] === 3 && literal.victim !== undefined)
+                      despawn(literal.far, literal.victim);
+                  if (xColumn_2[i_6] === 13)
+                      despawn(literal.far, entities[i_6]);
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_8, element_1, true);
+      site_5 ??= { s: void 0, m: void 0 };
+      let matcher_5 = site_5.m;
+      if (site_5.s !== storage_8) {
+          matcher_5 = ecstatic_internal.matcherFor(storage_8, 1, 0, 0);
+          site_5.s = storage_8;
+          site_5.m = matcher_5;
+      }
+      const n_7 = storage_8.n;
+      if (n_7 > 0) {
+          const HiveSpotRecord_7 = storage_8.HiveSpot;
+          const xColumn_3 = HiveSpotRecord_7.x, entities_1 = storage_8.entities;
+          const matched_1 = matcher_5.matched;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              if (matched_1[i_7] !== 0) {
+                  visited += `${xColumn_3[i_7]};`;
+                  if (xColumn_3[i_7] === 3 && literal.victim !== undefined)
+                      despawn(literal.far, literal.victim);
+                  if (xColumn_3[i_7] === 13)
+                      despawn(literal.far, entities_1[i_7]);
+              }
+          }
+      }
+  }
+  visited += "|";
+  {
+      const storage_9 = held.near, storage_10 = held.far;
+      const filter_2 = filter;
+      if (typeof filter_2 !== "object" || filter_2 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+      const all_3 = filter_2.all, any_2 = filter_2.any, none_3 = filter_2.none;
+      site_6 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_2 = site_6.s === storage_9 && site_6.f === filter_2 && site_6.all === all_3 && site_6.any === any_2 && site_6.none === none_3;
+      if (hit_2 && all_3 != null) {
+          const ids_2 = site_6.allIds;
+          hit_2 = all_3.length === ids_2.length;
+          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
+              hit_2 = all_3[k_3] === ids_2[k_3];
+      }
+      if (hit_2 && any_2 != null) {
+          const ids_2 = site_6.anyIds;
+          hit_2 = any_2.length === ids_2.length;
+          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
+              hit_2 = any_2[k_3] === ids_2[k_3];
+      }
+      if (hit_2 && none_3 != null) {
+          const ids_2 = site_6.noneIds;
+          hit_2 = none_3.length === ids_2.length;
+          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
+              hit_2 = none_3[k_3] === ids_2[k_3];
+      }
+      let matcher_6 = site_6.m;
+      if (!hit_2) {
+          const allIds_2 = all_3 ?? [], anyIds_2 = any_2 ?? [], noneIds_2 = none_3 ?? [];
+          matcher_6 = ecstatic_internal.resolveFilterMasks(storage_9, allIds_2, anyIds_2, noneIds_2);
+          site_6.s = storage_9;
+          site_6.f = filter_2;
+          site_6.all = all_3;
+          site_6.any = any_2;
+          site_6.none = none_3;
+          site_6.allIds = [...allIds_2];
+          site_6.anyIds = [...anyIds_2];
+          site_6.noneIds = [...noneIds_2];
+          site_6.m = matcher_6;
+      }
+      if (matcher_6 !== false) {
+          const n_8 = storage_9.n;
+          if (n_8 > 0) {
+              const HiveSpotRecord_8 = storage_9.HiveSpot;
+              const xColumn_4 = HiveSpotRecord_8.x, entities_2 = storage_9.entities;
+              if (matcher_6.allMask === 0 && matcher_6.anyMask === 0 && matcher_6.noneMask === 0) {
+                  for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+                      visited += `${xColumn_4[i_8]};`;
+                      if (xColumn_4[i_8] === 2 && held.victim !== undefined)
+                          despawn(held.far, held.victim);
+                      if (xColumn_4[i_8] === 4)
+                          despawn(held.near, entities_2[i_8]);
+                  }
+              }
+              else {
+                  const matched_2 = matcher_6.matched;
+                  for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+                      if (matched_2[i_8] !== 0) {
+                          visited += `${xColumn_4[i_8]};`;
+                          if (xColumn_4[i_8] === 2 && held.victim !== undefined)
+                              despawn(held.far, held.victim);
+                          if (xColumn_4[i_8] === 4)
+                              despawn(held.near, entities_2[i_8]);
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+      const all_4 = filter_2.all, any_3 = filter_2.any, none_4 = filter_2.none;
+      site_7 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_3 = site_7.s === storage_10 && site_7.f === filter_2 && site_7.all === all_4 && site_7.any === any_3 && site_7.none === none_4;
+      if (hit_3 && all_4 != null) {
+          const ids_3 = site_7.allIds;
+          hit_3 = all_4.length === ids_3.length;
+          for (let k_4 = 0; hit_3 && k_4 < ids_3.length; k_4++)
+              hit_3 = all_4[k_4] === ids_3[k_4];
+      }
+      if (hit_3 && any_3 != null) {
+          const ids_3 = site_7.anyIds;
+          hit_3 = any_3.length === ids_3.length;
+          for (let k_4 = 0; hit_3 && k_4 < ids_3.length; k_4++)
+              hit_3 = any_3[k_4] === ids_3[k_4];
+      }
+      if (hit_3 && none_4 != null) {
+          const ids_3 = site_7.noneIds;
+          hit_3 = none_4.length === ids_3.length;
+          for (let k_4 = 0; hit_3 && k_4 < ids_3.length; k_4++)
+              hit_3 = none_4[k_4] === ids_3[k_4];
+      }
+      let matcher_7 = site_7.m;
+      if (!hit_3) {
+          const allIds_3 = all_4 ?? [], anyIds_3 = any_3 ?? [], noneIds_3 = none_4 ?? [];
+          matcher_7 = ecstatic_internal.resolveFilterMasks(storage_10, allIds_3, anyIds_3, noneIds_3);
+          site_7.s = storage_10;
+          site_7.f = filter_2;
+          site_7.all = all_4;
+          site_7.any = any_3;
+          site_7.none = none_4;
+          site_7.allIds = [...allIds_3];
+          site_7.anyIds = [...anyIds_3];
+          site_7.noneIds = [...noneIds_3];
+          site_7.m = matcher_7;
+      }
+      if (matcher_7 !== false) {
+          const n_9 = storage_10.n;
+          if (n_9 > 0) {
+              const HiveSpotRecord_9 = storage_10.HiveSpot;
+              const xColumn_5 = HiveSpotRecord_9.x, entities_3 = storage_10.entities;
+              if (matcher_7.allMask === 0 && matcher_7.anyMask === 0 && matcher_7.noneMask === 0) {
+                  for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+                      visited += `${xColumn_5[i_9]};`;
+                      if (xColumn_5[i_9] === 2 && held.victim !== undefined)
+                          despawn(held.far, held.victim);
+                      if (xColumn_5[i_9] === 4)
+                          despawn(held.near, entities_3[i_9]);
+                  }
+              }
+              else {
+                  const matched_3 = matcher_7.matched;
+                  for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+                      if (matched_3[i_9] !== 0) {
+                          visited += `${xColumn_5[i_9]};`;
+                          if (xColumn_5[i_9] === 2 && held.victim !== undefined)
+                              despawn(held.far, held.victim);
+                          if (xColumn_5[i_9] === 4)
+                              despawn(held.near, entities_3[i_9]);
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [visited, left(literal), left(held)];
+}
+
+/** Leaves rows with a `return` from inside a loop, and the call with a `throw` in the second of three passes. */
+function leaving(): unknown {
+  const { near, far } = hives();
+  const filter: EachFilter = { all: [Wax] };
+  const seen: string[] = [];
+
+  const literalPass = (): void => {
+    // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+    {
+        const storage_11 = near, storage_12 = far, storage_13 = near;
+        const element_2 = Wax;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_11, element_2, true);
+        site_8 ??= { s: void 0, m: void 0 };
+        let matcher_8 = site_8.m;
+        if (site_8.s !== storage_11) {
+            matcher_8 = ecstatic_internal.matcherFor(storage_11, 1, 0, 0);
+            site_8.s = storage_11;
+            site_8.m = matcher_8;
+        }
+        const n_10 = storage_11.n;
+        if (n_10 > 0) {
+            const HiveSpotRecord_10 = storage_11.HiveSpot;
+            row: for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+                if (matcher_8.matched[i_10] !== 0) {
+                    for (let turn = 0; turn < 3; turn++) {
+                        if (turn === 1 && HiveSpotRecord_10.x[i_10] === 3)
+                            continue row;
+                        seen.push(`${HiveSpotRecord_10.x[i_10]}:${turn}`);
+                    }
+                    if (HiveSpotRecord_10.x[i_10] === 13)
+                        throw new RangeError("full");
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_12, element_2, true);
+        site_9 ??= { s: void 0, m: void 0 };
+        let matcher_9 = site_9.m;
+        if (site_9.s !== storage_12) {
+            matcher_9 = ecstatic_internal.matcherFor(storage_12, 1, 0, 0);
+            site_9.s = storage_12;
+            site_9.m = matcher_9;
+        }
+        const n_11 = storage_12.n;
+        if (n_11 > 0) {
+            const HiveSpotRecord_11 = storage_12.HiveSpot;
+            row_1: for (let i_11 = n_11 - 1; i_11 >= 0; i_11--) {
+                if (matcher_9.matched[i_11] !== 0) {
+                    for (let turn = 0; turn < 3; turn++) {
+                        if (turn === 1 && HiveSpotRecord_11.x[i_11] === 3)
+                            continue row_1;
+                        seen.push(`${HiveSpotRecord_11.x[i_11]}:${turn}`);
+                    }
+                    if (HiveSpotRecord_11.x[i_11] === 13)
+                        throw new RangeError("full");
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_13, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_13, element_2, true);
+        site_10 ??= { s: void 0, m: void 0 };
+        let matcher_10 = site_10.m;
+        if (site_10.s !== storage_13) {
+            matcher_10 = ecstatic_internal.matcherFor(storage_13, 1, 0, 0);
+            site_10.s = storage_13;
+            site_10.m = matcher_10;
+        }
+        const n_12 = storage_13.n;
+        if (n_12 > 0) {
+            const HiveSpotRecord_12 = storage_13.HiveSpot;
+            row_2: for (let i_12 = n_12 - 1; i_12 >= 0; i_12--) {
+                if (matcher_10.matched[i_12] !== 0) {
+                    for (let turn = 0; turn < 3; turn++) {
+                        if (turn === 1 && HiveSpotRecord_12.x[i_12] === 3)
+                            continue row_2;
+                        seen.push(`${HiveSpotRecord_12.x[i_12]}:${turn}`);
+                    }
+                    if (HiveSpotRecord_12.x[i_12] === 13)
+                        throw new RangeError("full");
+                }
+            }
+        }
+    }
+  };
+  const boundPass = (): void => {
+    // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+    {
+        const storage_14 = near, storage_15 = far, storage_16 = near;
+        const filter_3 = filter;
+        if (typeof filter_3 !== "object" || filter_3 === null)
+            ecstatic_internal.throwInvalidEachArguments();
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_14, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+        const all_5 = filter_3.all, any_4 = filter_3.any, none_5 = filter_3.none;
+        site_11 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_4 = site_11.s === storage_14 && site_11.f === filter_3 && site_11.all === all_5 && site_11.any === any_4 && site_11.none === none_5;
+        if (hit_4 && all_5 != null) {
+            const ids_4 = site_11.allIds;
+            hit_4 = all_5.length === ids_4.length;
+            for (let k_5 = 0; hit_4 && k_5 < ids_4.length; k_5++)
+                hit_4 = all_5[k_5] === ids_4[k_5];
+        }
+        if (hit_4 && any_4 != null) {
+            const ids_4 = site_11.anyIds;
+            hit_4 = any_4.length === ids_4.length;
+            for (let k_5 = 0; hit_4 && k_5 < ids_4.length; k_5++)
+                hit_4 = any_4[k_5] === ids_4[k_5];
+        }
+        if (hit_4 && none_5 != null) {
+            const ids_4 = site_11.noneIds;
+            hit_4 = none_5.length === ids_4.length;
+            for (let k_5 = 0; hit_4 && k_5 < ids_4.length; k_5++)
+                hit_4 = none_5[k_5] === ids_4[k_5];
+        }
+        let matcher_11 = site_11.m;
+        if (!hit_4) {
+            const allIds_4 = all_5 ?? [], anyIds_4 = any_4 ?? [], noneIds_4 = none_5 ?? [];
+            matcher_11 = ecstatic_internal.resolveFilterMasks(storage_14, allIds_4, anyIds_4, noneIds_4);
+            site_11.s = storage_14;
+            site_11.f = filter_3;
+            site_11.all = all_5;
+            site_11.any = any_4;
+            site_11.none = none_5;
+            site_11.allIds = [...allIds_4];
+            site_11.anyIds = [...anyIds_4];
+            site_11.noneIds = [...noneIds_4];
+            site_11.m = matcher_11;
+        }
+        if (matcher_11 !== false) {
+            const n_13 = storage_14.n;
+            if (n_13 > 0) {
+                const HiveSpotRecord_13 = storage_14.HiveSpot;
+                if (matcher_11.allMask === 0 && matcher_11.anyMask === 0 && matcher_11.noneMask === 0) {
+                    row_3: for (let i_13 = n_13 - 1; i_13 >= 0; i_13--) {
+                        for (let turn = 0; turn < 3; turn++) {
+                            if (turn === 1 && HiveSpotRecord_13.x[i_13] === 3)
+                                continue row_3;
+                            seen.push(`${HiveSpotRecord_13.x[i_13]}:${turn}`);
+                        }
+                        if (HiveSpotRecord_13.x[i_13] === 13)
+                            throw new RangeError("full");
+                    }
+                }
+                else {
+                    row_3: for (let i_13 = n_13 - 1; i_13 >= 0; i_13--) {
+                        if (matcher_11.matched[i_13] !== 0) {
+                            for (let turn = 0; turn < 3; turn++) {
+                                if (turn === 1 && HiveSpotRecord_13.x[i_13] === 3)
+                                    continue row_3;
+                                seen.push(`${HiveSpotRecord_13.x[i_13]}:${turn}`);
+                            }
+                            if (HiveSpotRecord_13.x[i_13] === 13)
+                                throw new RangeError("full");
+                        }
+                    }
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_15, "c8:HiveSpot{1:x=n}c8:HiveComb{5:cells=n}|c7:HiveWax{}");
+        const all_6 = filter_3.all, any_5 = filter_3.any, none_6 = filter_3.none;
+        site_12 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_5 = site_12.s === storage_15 && site_12.f === filter_3 && site_12.all === all_6 && site_12.any === any_5 && site_12.none === none_6;
+        if (hit_5 && all_6 != null) {
+            const ids_5 = site_12.allIds;
+            hit_5 = all_6.length === ids_5.length;
+            for (let k_6 = 0; hit_5 && k_6 < ids_5.length; k_6++)
+                hit_5 = all_6[k_6] === ids_5[k_6];
+        }
+        if (hit_5 && any_5 != null) {
+            const ids_5 = site_12.anyIds;
+            hit_5 = any_5.length === ids_5.length;
+            for (let k_6 = 0; hit_5 && k_6 < ids_5.length; k_6++)
+                hit_5 = any_5[k_6] === ids_5[k_6];
+        }
+        if (hit_5 && none_6 != null) {
+            const ids_5 = site_12.noneIds;
+            hit_5 = none_6.length === ids_5.length;
+            for (let k_6 = 0; hit_5 && k_6 < ids_5.length; k_6++)
+                hit_5 = none_6[k_6] === ids_5[k_6];
+        }
+        let matcher_12 = site_12.m;
+        if (!hit_5) {
+            const allIds_5 = all_6 ?? [], anyIds_5 = any_5 ?? [], noneIds_5 = none_6 ?? [];
+            matcher_12 = ecstatic_internal.resolveFilterMasks(storage_15, allIds_5, anyIds_5, noneIds_5);
+            site_12.s = storage_15;
+            site_12.f = filter_3;
+            site_12.all = all_6;
+            site_12.any = any_5;
+            site_12.none = none_6;
+            site_12.allIds = [...allIds_5];
+            site_12.anyIds = [...anyIds_5];
+            site_12.noneIds = [...noneIds_5];
+            site_12.m = matcher_12;
+        }
+        if (matcher_12 !== false) {
+            const n_14 = storage_15.n;
+            if (n_14 > 0) {
+                const HiveSpotRecord_14 = storage_15.HiveSpot;
+                if (matcher_12.allMask === 0 && matcher_12.anyMask === 0 && matcher_12.noneMask === 0) {
+                    row_4: for (let i_14 = n_14 - 1; i_14 >= 0; i_14--) {
+                        for (let turn = 0; turn < 3; turn++) {
+                            if (turn === 1 && HiveSpotRecord_14.x[i_14] === 3)
+                                continue row_4;
+                            seen.push(`${HiveSpotRecord_14.x[i_14]}:${turn}`);
+                        }
+                        if (HiveSpotRecord_14.x[i_14] === 13)
+                            throw new RangeError("full");
+                    }
+                }
+                else {
+                    row_4: for (let i_14 = n_14 - 1; i_14 >= 0; i_14--) {
+                        if (matcher_12.matched[i_14] !== 0) {
+                            for (let turn = 0; turn < 3; turn++) {
+                                if (turn === 1 && HiveSpotRecord_14.x[i_14] === 3)
+                                    continue row_4;
+                                seen.push(`${HiveSpotRecord_14.x[i_14]}:${turn}`);
+                            }
+                            if (HiveSpotRecord_14.x[i_14] === 13)
+                                throw new RangeError("full");
+                        }
+                    }
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_16, "c8:HiveSpot{1:x=n}|c7:HiveWax{}");
+        const all_7 = filter_3.all, any_6 = filter_3.any, none_7 = filter_3.none;
+        site_13 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_6 = site_13.s === storage_16 && site_13.f === filter_3 && site_13.all === all_7 && site_13.any === any_6 && site_13.none === none_7;
+        if (hit_6 && all_7 != null) {
+            const ids_6 = site_13.allIds;
+            hit_6 = all_7.length === ids_6.length;
+            for (let k_7 = 0; hit_6 && k_7 < ids_6.length; k_7++)
+                hit_6 = all_7[k_7] === ids_6[k_7];
+        }
+        if (hit_6 && any_6 != null) {
+            const ids_6 = site_13.anyIds;
+            hit_6 = any_6.length === ids_6.length;
+            for (let k_7 = 0; hit_6 && k_7 < ids_6.length; k_7++)
+                hit_6 = any_6[k_7] === ids_6[k_7];
+        }
+        if (hit_6 && none_7 != null) {
+            const ids_6 = site_13.noneIds;
+            hit_6 = none_7.length === ids_6.length;
+            for (let k_7 = 0; hit_6 && k_7 < ids_6.length; k_7++)
+                hit_6 = none_7[k_7] === ids_6[k_7];
+        }
+        let matcher_13 = site_13.m;
+        if (!hit_6) {
+            const allIds_6 = all_7 ?? [], anyIds_6 = any_6 ?? [], noneIds_6 = none_7 ?? [];
+            matcher_13 = ecstatic_internal.resolveFilterMasks(storage_16, allIds_6, anyIds_6, noneIds_6);
+            site_13.s = storage_16;
+            site_13.f = filter_3;
+            site_13.all = all_7;
+            site_13.any = any_6;
+            site_13.none = none_7;
+            site_13.allIds = [...allIds_6];
+            site_13.anyIds = [...anyIds_6];
+            site_13.noneIds = [...noneIds_6];
+            site_13.m = matcher_13;
+        }
+        if (matcher_13 !== false) {
+            const n_15 = storage_16.n;
+            if (n_15 > 0) {
+                const HiveSpotRecord_15 = storage_16.HiveSpot;
+                if (matcher_13.allMask === 0 && matcher_13.anyMask === 0 && matcher_13.noneMask === 0) {
+                    row_5: for (let i_15 = n_15 - 1; i_15 >= 0; i_15--) {
+                        for (let turn = 0; turn < 3; turn++) {
+                            if (turn === 1 && HiveSpotRecord_15.x[i_15] === 3)
+                                continue row_5;
+                            seen.push(`${HiveSpotRecord_15.x[i_15]}:${turn}`);
+                        }
+                        if (HiveSpotRecord_15.x[i_15] === 13)
+                            throw new RangeError("full");
+                    }
+                }
+                else {
+                    row_5: for (let i_15 = n_15 - 1; i_15 >= 0; i_15--) {
+                        if (matcher_13.matched[i_15] !== 0) {
+                            for (let turn = 0; turn < 3; turn++) {
+                                if (turn === 1 && HiveSpotRecord_15.x[i_15] === 3)
+                                    continue row_5;
+                                seen.push(`${HiveSpotRecord_15.x[i_15]}:${turn}`);
+                            }
+                            if (HiveSpotRecord_15.x[i_15] === 13)
+                                throw new RangeError("full");
+                        }
+                    }
+                }
+            }
+        }
+    }
+  };
+  for (const run of [literalPass, boundPass]) {
+    try {
+      run();
+    } catch (error) {
+      seen.push(error instanceof RangeError ? error.message : "other");
+    }
+  }
+
+  return seen;
+}
+
+/**
+ * Changes filtered lists of storages from the callback, and leaves their rows early, each under a literal filter and
+ * under one held in a binding.
+ *
+ * @returns What every call visited, in visit order, and the x of the rows it left.
+ */
+export function scenario(): unknown {
+  return [spawning(), despawning(), leaving()];
+}

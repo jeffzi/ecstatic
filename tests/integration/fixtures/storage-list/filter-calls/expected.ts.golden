@@ -1,0 +1,322 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3;
+// rewrite-applies: storage-list
+// rewrite-applies: filter-masked
+// rewrite-applies: filter-runtime
+// rewrite-applies: row-has
+// rewrite-applies: row-has-any
+// rewrite-applies: row-enable
+// rewrite-applies: row-enable-values
+// rewrite-applies: row-disable
+// rewrite-applies: row-get-required
+// rewrite-applies: row-get-optional
+// rewrite-applies: row-set-required
+// rewrite-applies: row-set-optional
+// rewrite-applies: row-world-form
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  type EachFilter,
+  enable,
+  get,
+  has,
+  hasAny,
+  register,
+  set,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("ChoirSpot", { x: 0, y: 0 });
+const Robe = component("ChoirRobe", { size: 0 });
+const Solo = component("ChoirSolo");
+const Rest = component("ChoirRest");
+
+/** One world whose storages hold a robe as optional and as required, and the tags at different bits. */
+function choirs() {
+  const world = createWorld();
+  const front = register(world, archetype([Spot], [Robe, Solo, Rest]));
+  const back = register(world, archetype([Spot, Robe], [Rest, Solo]));
+  spawn(front, { ChoirSpot: { x: 1 }, ChoirRobe: { size: 1 }, ChoirSolo: true });
+  spawn(front, { ChoirSpot: { x: 2 } });
+  spawn(front, { ChoirSpot: { x: 3 }, ChoirSolo: true, ChoirRest: true });
+  spawn(back, { ChoirSpot: { x: 10 }, ChoirRobe: { size: 10 }, ChoirSolo: true });
+  spawn(back, { ChoirSpot: { x: 20 }, ChoirRobe: { size: 20 } });
+  spawn(back, { ChoirSpot: { x: 30 }, ChoirRobe: { size: 30 }, ChoirSolo: true, ChoirRest: true });
+  const rows = (): string => {
+    let trace = "";
+    {
+        const storage = front, storage_1 = back;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c9:ChoirSpot{1:x=n,1:y=n}|c9:ChoirRobe{4:size=n}c9:ChoirSolo{}c9:ChoirRest{}");
+        const n = storage.n;
+        if (n > 0) {
+            const ChoirSpotRecord = storage.ChoirSpot, ChoirRobeRecord = storage.ChoirRobe;
+            const xColumn = ChoirSpotRecord.x, yColumn = ChoirSpotRecord.y, sizeColumn = ChoirRobeRecord.size, entities = storage.entities, mask = storage.mask;
+            for (let i = n - 1; i >= 0; i--) {
+                const id = entities[i];
+                trace += `${xColumn[i]},${yColumn[i]},${(((mask[i] & 1) !== 0) ? sizeColumn[i] : void 0)}`;
+                trace += `,${hasAny(world, id, [Solo])},${hasAny(world, id, [Rest])};`;
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:ChoirSpot{1:x=n,1:y=n}c9:ChoirRobe{4:size=n}|c9:ChoirRest{}c9:ChoirSolo{}");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const ChoirSpotRecord_1 = storage_1.ChoirSpot, ChoirRobeRecord_1 = storage_1.ChoirRobe;
+            const xColumn_1 = ChoirSpotRecord_1.x, yColumn_1 = ChoirSpotRecord_1.y, sizeColumn_1 = ChoirRobeRecord_1.size, entities_1 = storage_1.entities;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                const id = entities_1[i_1];
+                trace += `${xColumn_1[i_1]},${yColumn_1[i_1]},${sizeColumn_1[i_1]}`;
+                trace += `,${hasAny(world, id, [Solo])},${hasAny(world, id, [Rest])};`;
+            }
+        }
+    }
+    return trace;
+  };
+  return { world, front, back, rows };
+}
+
+/** Calls ops on the current entity in the rows a literal filter leaves; an op's change is what the next one reads. */
+function literal(): unknown {
+  const { world, front, back, rows } = choirs();
+  let trace = "";
+
+  {
+      const storage_2 = front, storage_3 = back;
+      const element = Solo;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:ChoirSpot{1:x=n,1:y=n}|c9:ChoirRobe{4:size=n}c9:ChoirSolo{}c9:ChoirRest{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_2, element, true);
+      site ??= { s: void 0, m: void 0 };
+      let matcher = site.m;
+      if (site.s !== storage_2) {
+          matcher = ecstatic_internal.matcherFor(storage_2, 2, 0, 0);
+          site.s = storage_2;
+          site.m = matcher;
+      }
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const ChoirSpotRecord_2 = storage_2.ChoirSpot, ChoirRobeRecord_2 = storage_2.ChoirRobe;
+          const xColumn_2 = ChoirSpotRecord_2.x, sizeColumn_2 = ChoirRobeRecord_2.size, yColumn_2 = ChoirSpotRecord_2.y, entities_2 = storage_2.entities, mask_1 = storage_2.mask;
+          const ChoirRestComponent = storage_2.componentByName.get("ChoirRest"), ChoirSoloComponent = storage_2.componentByName.get("ChoirSolo");
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_1, component_1, world_2, component_2, component_3, world_3, component_4, world_4, component_5, value, world_5, component_6, world_6, component_7, world_7, component_8, world_8, component_9, value_1, world_9, component_10, world_10, component_11;
+          const matched = matcher.matched;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              if (matched[i_2] !== 0) {
+                  trace += `${(world_1 = world, component_1 = Rest, (world_1 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirRest", component_1)) ? has(world_1, entities_2[i_2], component_1) : ((mask_1[i_2] & 4) !== 0)))},${(world_2 = world, component_2 = Solo, component_3 = Rest, (world_2 !== storage_2.world || (debug && (!ecstatic_internal.isStorageComponent(storage_2, "ChoirSolo", component_2) || !ecstatic_internal.isStorageComponent(storage_2, "ChoirRest", component_3))) ? hasAny(world_2, entities_2[i_2], [component_2, component_3]) : ((mask_1[i_2] & 6) !== 0)))}`;
+                  trace += `,${(world_3 = world, component_4 = Spot, (world_3 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirSpot", component_4)) ? get(world_3, entities_2[i_2], component_4.x) : xColumn_2[i_2]))}`;
+                  if (((mask_1[i_2] & 1) !== 0))
+                      (world_4 = world, component_5 = Robe, value = (world_5 = world, component_6 = Robe, (world_5 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirRobe", component_6)) ? get(world_5, entities_2[i_2], component_6.size) : (debug && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("ChoirRobe") : sizeColumn_2[i_2]))) + 1, (world_4 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirRobe", component_5)) ? set(world_4, entities_2[i_2], component_5.size, value) : (debug && ((mask_1[i_2] & 1) === 0) ? ecstatic_internal.throwNotEnabled("ChoirRobe") : sizeColumn_2[i_2] = value)));
+                  (world_6 = world, component_7 = Rest, (world_6 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirRest", component_7)) ? enable(world_6, entities_2[i_2], component_7) : ecstatic_internal.enableOne(storage_2, i_2, ChoirRestComponent)));
+                  (world_7 = world, component_8 = Solo, (world_7 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirSolo", component_8)) ? disable(world_7, entities_2[i_2], component_8) : ecstatic_internal.disableOne(storage_2, i_2, ChoirSoloComponent)));
+                  (world_8 = world, component_9 = Spot, value_1 = xColumn_2[i_2] + 1, (world_8 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirSpot", component_9)) ? set(world_8, entities_2[i_2], component_9.y, value_1) : yColumn_2[i_2] = value_1));
+                  trace += `,${(world_9 = world, component_10 = Rest, (world_9 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirRest", component_10)) ? has(world_9, entities_2[i_2], component_10) : ((mask_1[i_2] & 4) !== 0)))},${(world_10 = world, component_11 = Solo, (world_10 !== storage_2.world || (debug && !ecstatic_internal.isStorageComponent(storage_2, "ChoirSolo", component_11)) ? has(world_10, entities_2[i_2], component_11) : ((mask_1[i_2] & 2) !== 0)))};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:ChoirSpot{1:x=n,1:y=n}c9:ChoirRobe{4:size=n}|c9:ChoirRest{}c9:ChoirSolo{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, true);
+      site_1 ??= { s: void 0, m: void 0 };
+      let matcher_1 = site_1.m;
+      if (site_1.s !== storage_3) {
+          matcher_1 = ecstatic_internal.matcherFor(storage_3, 2, 0, 0);
+          site_1.s = storage_3;
+          site_1.m = matcher_1;
+      }
+      const n_3 = storage_3.n;
+      if (n_3 > 0) {
+          const ChoirSpotRecord_3 = storage_3.ChoirSpot, ChoirRobeRecord_3 = storage_3.ChoirRobe;
+          const xColumn_3 = ChoirSpotRecord_3.x, sizeColumn_3 = ChoirRobeRecord_3.size, yColumn_3 = ChoirSpotRecord_3.y, entities_3 = storage_3.entities, mask_2 = storage_3.mask;
+          const ChoirRestComponent_1 = storage_3.componentByName.get("ChoirRest"), ChoirSoloComponent_1 = storage_3.componentByName.get("ChoirSolo");
+          const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let world_11, component_12, world_12, component_13, component_14, world_13, component_15, world_14, component_16, value_2, world_15, component_17, world_16, component_18, world_17, component_19, world_18, component_20, value_3, world_19, component_21, world_20, component_22;
+          const matched_1 = matcher_1.matched;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              if (matched_1[i_3] !== 0) {
+                  trace += `${(world_11 = world, component_12 = Rest, (world_11 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirRest", component_12)) ? has(world_11, entities_3[i_3], component_12) : ((mask_2[i_3] & 1) !== 0)))},${(world_12 = world, component_13 = Solo, component_14 = Rest, (world_12 !== storage_3.world || (debug_1 && (!ecstatic_internal.isStorageComponent(storage_3, "ChoirSolo", component_13) || !ecstatic_internal.isStorageComponent(storage_3, "ChoirRest", component_14))) ? hasAny(world_12, entities_3[i_3], [component_13, component_14]) : ((mask_2[i_3] & 3) !== 0)))}`;
+                  trace += `,${(world_13 = world, component_15 = Spot, (world_13 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirSpot", component_15)) ? get(world_13, entities_3[i_3], component_15.x) : xColumn_3[i_3]))}`;
+                  if (true)
+                      (world_14 = world, component_16 = Robe, value_2 = (world_15 = world, component_17 = Robe, (world_15 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirRobe", component_17)) ? get(world_15, entities_3[i_3], component_17.size) : sizeColumn_3[i_3])) + 1, (world_14 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirRobe", component_16)) ? set(world_14, entities_3[i_3], component_16.size, value_2) : sizeColumn_3[i_3] = value_2));
+                  (world_16 = world, component_18 = Rest, (world_16 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirRest", component_18)) ? enable(world_16, entities_3[i_3], component_18) : ecstatic_internal.enableOne(storage_3, i_3, ChoirRestComponent_1)));
+                  (world_17 = world, component_19 = Solo, (world_17 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirSolo", component_19)) ? disable(world_17, entities_3[i_3], component_19) : ecstatic_internal.disableOne(storage_3, i_3, ChoirSoloComponent_1)));
+                  (world_18 = world, component_20 = Spot, value_3 = xColumn_3[i_3] + 1, (world_18 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirSpot", component_20)) ? set(world_18, entities_3[i_3], component_20.y, value_3) : yColumn_3[i_3] = value_3));
+                  trace += `,${(world_19 = world, component_21 = Rest, (world_19 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirRest", component_21)) ? has(world_19, entities_3[i_3], component_21) : ((mask_2[i_3] & 1) !== 0)))},${(world_20 = world, component_22 = Solo, (world_20 !== storage_3.world || (debug_1 && !ecstatic_internal.isStorageComponent(storage_3, "ChoirSolo", component_22)) ? has(world_20, entities_3[i_3], component_22) : ((mask_2[i_3] & 2) !== 0)))};`;
+              }
+          }
+      }
+  }
+
+  return [trace, rows()];
+}
+
+/** Calls ops on the current entity in the rows a filter held in a binding leaves. */
+function bound(): unknown {
+  const { world, front, back, rows } = choirs();
+  const filter: EachFilter = { none: [Rest] };
+  let trace = "";
+
+  {
+      const storage_4 = front, storage_5 = back;
+      const filter_1 = filter;
+      if (typeof filter_1 !== "object" || filter_1 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c9:ChoirSpot{1:x=n,1:y=n}|c9:ChoirRobe{4:size=n}c9:ChoirSolo{}c9:ChoirRest{}");
+      const all_1 = filter_1.all, any = filter_1.any, none_1 = filter_1.none;
+      site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit = site_2.s === storage_4 && site_2.f === filter_1 && site_2.all === all_1 && site_2.any === any && site_2.none === none_1;
+      if (hit && all_1 != null) {
+          const ids = site_2.allIds;
+          hit = all_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = all_1[k] === ids[k];
+      }
+      if (hit && any != null) {
+          const ids = site_2.anyIds;
+          hit = any.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = any[k] === ids[k];
+      }
+      if (hit && none_1 != null) {
+          const ids = site_2.noneIds;
+          hit = none_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = none_1[k] === ids[k];
+      }
+      let matcher_2 = site_2.m;
+      if (!hit) {
+          const allIds = all_1 ?? [], anyIds = any ?? [], noneIds = none_1 ?? [];
+          matcher_2 = ecstatic_internal.resolveFilterMasks(storage_4, allIds, anyIds, noneIds);
+          site_2.s = storage_4;
+          site_2.f = filter_1;
+          site_2.all = all_1;
+          site_2.any = any;
+          site_2.none = none_1;
+          site_2.allIds = [...allIds];
+          site_2.anyIds = [...anyIds];
+          site_2.noneIds = [...noneIds];
+          site_2.m = matcher_2;
+      }
+      if (matcher_2 !== false) {
+          const n_4 = storage_4.n;
+          if (n_4 > 0) {
+              const ChoirSpotRecord_4 = storage_4.ChoirSpot, ChoirRobeRecord_4 = storage_4.ChoirRobe;
+              const xColumn_4 = ChoirSpotRecord_4.x, sizeColumn_4 = ChoirRobeRecord_4.size, yColumn_4 = ChoirSpotRecord_4.y, entities_4 = storage_4.entities, mask_3 = storage_4.mask;
+              const ChoirRobeComponent = storage_4.componentByName.get("ChoirRobe"), ChoirRestComponent_2 = storage_4.componentByName.get("ChoirRest"), ChoirSoloComponent_2 = storage_4.componentByName.get("ChoirSolo");
+              const debug_2 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let world_21, component_23, world_22, component_24, component_25, component_26, values, world_23, component_27, world_24, component_28, world_25, component_29, world_26, component_30, value_4, world_27, component_31, world_28, component_32, world_29, component_33, component_34, component_35, values_1, world_30, component_36, world_31, component_37, world_32, component_38, world_33, component_39, value_5, world_34, component_40;
+              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      trace += `${(world_21 = world, component_23 = Solo, (world_21 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_23)) ? has(world_21, entities_4[i_4], component_23) : ((mask_3[i_4] & 2) !== 0)))},${(world_22 = world, component_24 = Solo, component_25 = Rest, (world_22 !== storage_4.world || (debug_2 && (!ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_24) || !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_25))) ? hasAny(world_22, entities_4[i_4], [component_24, component_25]) : ((mask_3[i_4] & 6) !== 0)))}`;
+                      if (xColumn_4[i_4] < 10)
+                          (component_26 = Robe, values = { size: xColumn_4[i_4] + 5 }, (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRobe", component_26) ? enable(front, entities_4[i_4], component_26, values) : ecstatic_internal.enableOne(storage_4, i_4, ChoirRobeComponent, values)));
+                      trace += `,${(world_23 = world, component_27 = Robe, (world_23 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRobe", component_27)) ? get(world_23, entities_4[i_4], component_27.size) : (debug_2 && ((mask_3[i_4] & 1) === 0) ? ecstatic_internal.throwNotEnabled("ChoirRobe") : sizeColumn_4[i_4])))}`;
+                      (world_24 = world, component_28 = Rest, (world_24 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_28)) ? enable(world_24, entities_4[i_4], component_28) : ecstatic_internal.enableOne(storage_4, i_4, ChoirRestComponent_2)));
+                      (world_25 = world, component_29 = Solo, (world_25 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_29)) ? disable(world_25, entities_4[i_4], component_29) : ecstatic_internal.disableOne(storage_4, i_4, ChoirSoloComponent_2)));
+                      (world_26 = world, component_30 = Spot, value_4 = xColumn_4[i_4] + 2, (world_26 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSpot", component_30)) ? set(world_26, entities_4[i_4], component_30.y, value_4) : yColumn_4[i_4] = value_4));
+                      trace += `,${(world_27 = world, component_31 = Rest, (world_27 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_31)) ? has(world_27, entities_4[i_4], component_31) : ((mask_3[i_4] & 4) !== 0)))};`;
+                  }
+              }
+              else {
+                  const matched_2 = matcher_2.matched;
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      if (matched_2[i_4] !== 0) {
+                          trace += `${(world_28 = world, component_32 = Solo, (world_28 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_32)) ? has(world_28, entities_4[i_4], component_32) : ((mask_3[i_4] & 2) !== 0)))},${(world_29 = world, component_33 = Solo, component_34 = Rest, (world_29 !== storage_4.world || (debug_2 && (!ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_33) || !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_34))) ? hasAny(world_29, entities_4[i_4], [component_33, component_34]) : ((mask_3[i_4] & 6) !== 0)))}`;
+                          if (xColumn_4[i_4] < 10)
+                              (component_35 = Robe, values_1 = { size: xColumn_4[i_4] + 5 }, (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRobe", component_35) ? enable(front, entities_4[i_4], component_35, values_1) : ecstatic_internal.enableOne(storage_4, i_4, ChoirRobeComponent, values_1)));
+                          trace += `,${(world_30 = world, component_36 = Robe, (world_30 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRobe", component_36)) ? get(world_30, entities_4[i_4], component_36.size) : (debug_2 && ((mask_3[i_4] & 1) === 0) ? ecstatic_internal.throwNotEnabled("ChoirRobe") : sizeColumn_4[i_4])))}`;
+                          (world_31 = world, component_37 = Rest, (world_31 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_37)) ? enable(world_31, entities_4[i_4], component_37) : ecstatic_internal.enableOne(storage_4, i_4, ChoirRestComponent_2)));
+                          (world_32 = world, component_38 = Solo, (world_32 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSolo", component_38)) ? disable(world_32, entities_4[i_4], component_38) : ecstatic_internal.disableOne(storage_4, i_4, ChoirSoloComponent_2)));
+                          (world_33 = world, component_39 = Spot, value_5 = xColumn_4[i_4] + 2, (world_33 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirSpot", component_39)) ? set(world_33, entities_4[i_4], component_39.y, value_5) : yColumn_4[i_4] = value_5));
+                          trace += `,${(world_34 = world, component_40 = Rest, (world_34 !== storage_4.world || (debug_2 && !ecstatic_internal.isStorageComponent(storage_4, "ChoirRest", component_40)) ? has(world_34, entities_4[i_4], component_40) : ((mask_3[i_4] & 4) !== 0)))};`;
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c9:ChoirSpot{1:x=n,1:y=n}c9:ChoirRobe{4:size=n}|c9:ChoirRest{}c9:ChoirSolo{}");
+      const all_2 = filter_1.all, any_1 = filter_1.any, none_2 = filter_1.none;
+      site_3 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_1 = site_3.s === storage_5 && site_3.f === filter_1 && site_3.all === all_2 && site_3.any === any_1 && site_3.none === none_2;
+      if (hit_1 && all_2 != null) {
+          const ids_1 = site_3.allIds;
+          hit_1 = all_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = all_2[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && any_1 != null) {
+          const ids_1 = site_3.anyIds;
+          hit_1 = any_1.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = any_1[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && none_2 != null) {
+          const ids_1 = site_3.noneIds;
+          hit_1 = none_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = none_2[k_1] === ids_1[k_1];
+      }
+      let matcher_3 = site_3.m;
+      if (!hit_1) {
+          const allIds_1 = all_2 ?? [], anyIds_1 = any_1 ?? [], noneIds_1 = none_2 ?? [];
+          matcher_3 = ecstatic_internal.resolveFilterMasks(storage_5, allIds_1, anyIds_1, noneIds_1);
+          site_3.s = storage_5;
+          site_3.f = filter_1;
+          site_3.all = all_2;
+          site_3.any = any_1;
+          site_3.none = none_2;
+          site_3.allIds = [...allIds_1];
+          site_3.anyIds = [...anyIds_1];
+          site_3.noneIds = [...noneIds_1];
+          site_3.m = matcher_3;
+      }
+      if (matcher_3 !== false) {
+          const n_5 = storage_5.n;
+          if (n_5 > 0) {
+              const ChoirSpotRecord_5 = storage_5.ChoirSpot, ChoirRobeRecord_5 = storage_5.ChoirRobe;
+              const xColumn_5 = ChoirSpotRecord_5.x, sizeColumn_5 = ChoirRobeRecord_5.size, yColumn_5 = ChoirSpotRecord_5.y, entities_5 = storage_5.entities, mask_4 = storage_5.mask;
+              const ChoirRestComponent_3 = storage_5.componentByName.get("ChoirRest"), ChoirSoloComponent_3 = storage_5.componentByName.get("ChoirSolo");
+              const debug_3 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let world_35, component_41, world_36, component_42, component_43, world_37, component_44, world_38, component_45, world_39, component_46, world_40, component_47, value_6, world_41, component_48, world_42, component_49, world_43, component_50, component_51, world_44, component_52, world_45, component_53, world_46, component_54, world_47, component_55, value_7, world_48, component_56;
+              if (matcher_3.allMask === 0 && matcher_3.anyMask === 0 && matcher_3.noneMask === 0) {
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      trace += `${(world_35 = world, component_41 = Solo, (world_35 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_41)) ? has(world_35, entities_5[i_5], component_41) : ((mask_4[i_5] & 2) !== 0)))},${(world_36 = world, component_42 = Solo, component_43 = Rest, (world_36 !== storage_5.world || (debug_3 && (!ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_42) || !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_43))) ? hasAny(world_36, entities_5[i_5], [component_42, component_43]) : ((mask_4[i_5] & 3) !== 0)))}`;
+                      if (xColumn_5[i_5] < 10)
+                          enable(front, entities_5[i_5], Robe, { size: xColumn_5[i_5] + 5 });
+                      trace += `,${(world_37 = world, component_44 = Robe, (world_37 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRobe", component_44)) ? get(world_37, entities_5[i_5], component_44.size) : sizeColumn_5[i_5]))}`;
+                      (world_38 = world, component_45 = Rest, (world_38 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_45)) ? enable(world_38, entities_5[i_5], component_45) : ecstatic_internal.enableOne(storage_5, i_5, ChoirRestComponent_3)));
+                      (world_39 = world, component_46 = Solo, (world_39 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_46)) ? disable(world_39, entities_5[i_5], component_46) : ecstatic_internal.disableOne(storage_5, i_5, ChoirSoloComponent_3)));
+                      (world_40 = world, component_47 = Spot, value_6 = xColumn_5[i_5] + 2, (world_40 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSpot", component_47)) ? set(world_40, entities_5[i_5], component_47.y, value_6) : yColumn_5[i_5] = value_6));
+                      trace += `,${(world_41 = world, component_48 = Rest, (world_41 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_48)) ? has(world_41, entities_5[i_5], component_48) : ((mask_4[i_5] & 1) !== 0)))};`;
+                  }
+              }
+              else {
+                  const matched_3 = matcher_3.matched;
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      if (matched_3[i_5] !== 0) {
+                          trace += `${(world_42 = world, component_49 = Solo, (world_42 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_49)) ? has(world_42, entities_5[i_5], component_49) : ((mask_4[i_5] & 2) !== 0)))},${(world_43 = world, component_50 = Solo, component_51 = Rest, (world_43 !== storage_5.world || (debug_3 && (!ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_50) || !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_51))) ? hasAny(world_43, entities_5[i_5], [component_50, component_51]) : ((mask_4[i_5] & 3) !== 0)))}`;
+                          if (xColumn_5[i_5] < 10)
+                              enable(front, entities_5[i_5], Robe, { size: xColumn_5[i_5] + 5 });
+                          trace += `,${(world_44 = world, component_52 = Robe, (world_44 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRobe", component_52)) ? get(world_44, entities_5[i_5], component_52.size) : sizeColumn_5[i_5]))}`;
+                          (world_45 = world, component_53 = Rest, (world_45 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_53)) ? enable(world_45, entities_5[i_5], component_53) : ecstatic_internal.enableOne(storage_5, i_5, ChoirRestComponent_3)));
+                          (world_46 = world, component_54 = Solo, (world_46 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSolo", component_54)) ? disable(world_46, entities_5[i_5], component_54) : ecstatic_internal.disableOne(storage_5, i_5, ChoirSoloComponent_3)));
+                          (world_47 = world, component_55 = Spot, value_7 = xColumn_5[i_5] + 2, (world_47 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirSpot", component_55)) ? set(world_47, entities_5[i_5], component_55.y, value_7) : yColumn_5[i_5] = value_7));
+                          trace += `,${(world_48 = world, component_56 = Rest, (world_48 !== storage_5.world || (debug_3 && !ecstatic_internal.isStorageComponent(storage_5, "ChoirRest", component_56)) ? has(world_48, entities_5[i_5], component_56) : ((mask_4[i_5] & 1) !== 0)))};`;
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [trace, rows()];
+}
+
+/**
+ * Calls ops on the current entity in filtered lists of storages, through the world and through a listed storage.
+ *
+ * @returns What the calls read, and the rows they left.
+ */
+export function scenario(): unknown {
+  return [literal(), bound()];
+}

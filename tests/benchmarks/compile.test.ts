@@ -42,15 +42,9 @@ describe("compileBenchmarks", () => {
     },
     {
       mode: "optimized",
-      outcome: "keeps an each call over an array literal of one storage",
-      storages: "[movers]",
-      loops: { eachCalls: 1, rowLoops: 0 },
-    },
-    {
-      mode: "optimized",
-      outcome: "keeps an each call over an array literal of two storages",
+      outcome: "turns an each call over an array literal of two storages into a row loop for each",
       storages: "[movers, drifters]",
-      loops: { eachCalls: 1, rowLoops: 0 },
+      loops: { eachCalls: 0, rowLoops: 2 },
     },
   ] as const)("in $mode mode, which $outcome", ({ mode, storages, loops }) => {
     let session: Session;

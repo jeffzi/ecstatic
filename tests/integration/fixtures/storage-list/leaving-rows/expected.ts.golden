@@ -1,0 +1,138 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: return-labeled
+// rewrite-applies: user-label-renamed
+// rewrite-applies: var-to-let
+// rewrite-applies: closure
+// rewrite-applies: throw
+import { archetype, component, createWorld, each, register, spawn } from "ecstatic";
+
+const Spot = component("FernSpot", { x: 0 });
+const Leaf = component("FernLeaf", { y: 0 });
+
+/** Two storages of two rows each, of different shapes. */
+function ferns() {
+  const world = createWorld();
+  const bare = register(world, archetype([Spot]));
+  const leafy = register(world, archetype([Spot, Leaf]));
+  for (const x of [1, 2]) spawn(bare, { FernSpot: { x } });
+  for (const x of [3, 4]) spawn(leafy, { FernSpot: { x } });
+  return { bare, leafy };
+}
+
+/** Leaves rows with a `return` from inside a loop, beside labels, a `var` binding and a closure of each row. */
+function returned(): unknown {
+  const { bare, leafy } = ferns();
+  const seen: string[] = [];
+  const kept: (() => number | undefined)[] = [];
+
+  outer: for (let pass = 0; pass < 2; pass++) {
+    // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+    {
+        const storage = bare, storage_1 = leafy;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c8:FernSpot{1:x=n}|");
+        const n = storage.n;
+        if (n > 0) {
+            const FernSpotRecord = storage.FernSpot;
+            row: for (let i = n - 1; i >= 0; i--) {
+                let held;
+                seen.push(typeof held);
+                held = FernSpotRecord.x[i];
+                outer_1: for (let a = 0; a < 3; a++) {
+                    for (let b = 0; b < 3; b++) {
+                        if (b === 1)
+                            continue outer_1;
+                        if (a === 2)
+                            break outer_1;
+                        if (held % 2 === 0 && a === 1)
+                            continue row;
+                        seen.push(`${pass}:${held}:${a}${b}`);
+                    }
+                }
+                kept.push(() => held);
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:FernSpot{1:x=n}c8:FernLeaf{1:y=n}|");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const FernSpotRecord_1 = storage_1.FernSpot;
+            row_1: for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                let held;
+                seen.push(typeof held);
+                held = FernSpotRecord_1.x[i_1];
+                outer_2: for (let a = 0; a < 3; a++) {
+                    for (let b = 0; b < 3; b++) {
+                        if (b === 1)
+                            continue outer_2;
+                        if (a === 2)
+                            break outer_2;
+                        if (held % 2 === 0 && a === 1)
+                            continue row_1;
+                        seen.push(`${pass}:${held}:${a}${b}`);
+                    }
+                }
+                kept.push(() => held);
+            }
+        }
+    }
+    if (pass === 0) continue outer;
+    break outer;
+  }
+
+  return [seen, kept.map((read) => read())];
+}
+
+/** Leaves the call with a `throw` in the second of three passes. */
+function thrown(): unknown {
+  const { bare, leafy } = ferns();
+  const visited: number[] = [];
+
+  try {
+    {
+        const storage_2 = bare, storage_3 = leafy, storage_4 = bare;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:FernSpot{1:x=n}|");
+        const n_2 = storage_2.n;
+        if (n_2 > 0) {
+            const FernSpotRecord_2 = storage_2.FernSpot;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                visited.push(FernSpotRecord_2.x[i_2]);
+                if (FernSpotRecord_2.x[i_2] === 4)
+                    throw new RangeError("stop");
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:FernSpot{1:x=n}c8:FernLeaf{1:y=n}|");
+        const n_3 = storage_3.n;
+        if (n_3 > 0) {
+            const FernSpotRecord_3 = storage_3.FernSpot;
+            for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                visited.push(FernSpotRecord_3.x[i_3]);
+                if (FernSpotRecord_3.x[i_3] === 4)
+                    throw new RangeError("stop");
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:FernSpot{1:x=n}|");
+        const n_4 = storage_4.n;
+        if (n_4 > 0) {
+            const FernSpotRecord_4 = storage_4.FernSpot;
+            for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                visited.push(FernSpotRecord_4.x[i_4]);
+                if (FernSpotRecord_4.x[i_4] === 4)
+                    throw new RangeError("stop");
+            }
+        }
+    }
+  } catch (error) {
+    return [visited, error instanceof RangeError ? error.message : "other"];
+  }
+
+  return [visited, "none"];
+}
+
+/**
+ * Leaves rows, and then a whole call, early in lists of storages.
+ *
+ * @returns What each row recorded, in visit order, what the closures read after the loop, and what left the last call.
+ */
+export function scenario(): unknown {
+  return [returned(), thrown()];
+}

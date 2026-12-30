@@ -20,6 +20,7 @@ import type {
 import { foldFilter } from "../../../src/plugin/optimizer/fold.js";
 import {
   type Bail,
+  type CallFilter,
   type EachInlining,
   type Mode,
   plan,
@@ -108,9 +109,9 @@ function inlinedAt(call: NodeID, offset: number): EachInlining {
   return inliningOver(MOVER_SHAPE, call, offset);
 }
 
-/** The hoisted inlining of each call 3 at offset 40 over the ship shape, with `filter`. */
-function shipInlined(filter: PlannedFilter): EachInlining {
-  return { ...inlinedAt(3, 40), passes: [{ shape: SHIP_SHAPE, filter }] };
+/** The hoisted inlining of each call 3 at offset 40 over the ship shape, which `argument` filters by `filter`. */
+function shipInlined(argument: CallFilter, filter: PlannedFilter): EachInlining {
+  return { ...inlinedAt(3, 40), filter: argument, passes: [{ shape: SHIP_SHAPE, filter }] };
 }
 
 /** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
@@ -401,16 +402,17 @@ describe("plan", () => {
         cb: viewCallback({ taggedTemplate: true }),
       },
     ])("carries the filter's elements and their fold into the loop for $name", ({ cb }) => {
+      const elements = [SHIELD_ELEMENT, BOOST_ELEMENT];
+
       const result = plan([filteredBy(shipEachAt(3, 40, cb), SHIELDED_FILTER)]);
 
       expect(result).toStrictEqual({
         bails: [],
         rewrites: [
-          shipInlined({
-            kind: "folded",
-            elements: [SHIELD_ELEMENT, BOOST_ELEMENT],
-            fold: foldFilter(SHIELDED_FILTER, SHIP_SHAPE),
-          }),
+          shipInlined(
+            { kind: "literal", elements },
+            { kind: "folded", elements, fold: foldFilter(SHIELDED_FILTER, SHIP_SHAPE) },
+          ),
         ],
       });
     });
@@ -421,11 +423,13 @@ describe("plan", () => {
       filteredBy(shipEachAt(3, 40, cb, ...nested), nonLiteral(form));
 
     it("plans the filter as resolved at runtime, carrying its node and form", () => {
+      const filter = { kind: "runtime", node: FILTER_NODE, form: "mixed" } as const;
+
       const result = plan([runtimeEach("mixed", viewCallback())]);
 
       expect(result).toStrictEqual({
         bails: [],
-        rewrites: [shipInlined({ kind: "runtime", node: FILTER_NODE, form: "mixed" })],
+        rewrites: [shipInlined(filter, filter)],
       });
     });
     it.each<{ name: string; site: Site; want: PlanResult }>([

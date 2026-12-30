@@ -9,6 +9,7 @@ import type {
   LiteralFilter,
   NodeID,
   NonLiteralFilter,
+  QueryTarget,
   Return,
   Site,
   SpawnTarget,
@@ -18,10 +19,12 @@ import type {
 import { foldFilter } from "../../../src/plugin/optimizer/fold.js";
 import {
   type Bail,
+  type CallFilter,
   type EachInlining,
   type EachPass,
   type Mode,
   plan,
+  type RuntimePlannedFilter,
 } from "../../../src/plugin/optimizer/plan.js";
 import { CASE_PRELUDE, eachRewrites, EmitProject } from "./emit/emit-project.js";
 import {
@@ -31,6 +34,7 @@ import {
   inliningOver,
   listInliningOver,
   placed,
+  queryOver,
   viewCallback,
 } from "./plan-sites.js";
 import { closeProject, SPAWN_TIMEOUT_MS } from "./project.js";
@@ -67,6 +71,15 @@ const SHIELDED: LiteralFilter = {
 /** A filter held in a binding of a form an inlined loop can dispatch on. */
 const BOUND: NonLiteralFilter = { kind: "non-literal", node: 50, form: "object" };
 
+/** What an inlining evaluates for {@link SHIELDED}, whatever storages the call lists. */
+const SHIELDED_CALL: CallFilter = { kind: "literal", elements: SHIELDED.all };
+
+/** What an inlining evaluates for {@link BOUND}, and each of its passes resolves at runtime. */
+const BOUND_CALL: RuntimePlannedFilter = { kind: "runtime", node: BOUND.node, form: "object" };
+
+/** The target `[Position]` over module-level constants. */
+const POSITIONS: QueryTarget = { hoistable: true, components: [{ ...POSITION, axis: "all" }] };
+
 /** The pass over a storage of `shape` whose filter is {@link SHIELDED}. */
 function shieldedPass(shape: ArchShape): EachPass {
   return {
@@ -77,7 +90,7 @@ function shieldedPass(shape: ArchShape): EachPass {
 
 /** The pass over a storage of `shape` whose filter is {@link BOUND}. */
 function boundPass(shape: ArchShape): EachPass {
-  return { shape, filter: { kind: "runtime", node: BOUND.node, form: "object" } };
+  return { shape, filter: BOUND_CALL };
 }
 
 /** What an each call over a list of storages is given. */
@@ -97,6 +110,11 @@ function listEach({ shapes, filter, cb, views }: ListCall, ...nested: Site[]): S
 /** The hoisted inlining of {@link listEach}'s call with `passes`. */
 function listInlining(...passes: readonly EachPass[]): EachInlining {
   return listInliningOver(passes, 1, 10);
+}
+
+/** {@link listInlining} for a call that filters its storages by `filter`. */
+function filteredListInlining(filter: CallFilter, ...passes: readonly EachPass[]): EachInlining {
+  return { ...listInlining(...passes), filter };
 }
 
 /** An escape of `kind` at `line`, column 7, of main.ts. */
@@ -129,7 +147,8 @@ describe("plan", () => {
       {
         name: "a literal filter folded against the shape of each pass",
         call: { shapes: [MOVER_SHAPE, SHIP_SHAPE, TOWER_SHAPE], filter: SHIELDED },
-        want: listInlining(
+        want: filteredListInlining(
+          SHIELDED_CALL,
           shieldedPass(MOVER_SHAPE),
           shieldedPass(SHIP_SHAPE),
           shieldedPass(TOWER_SHAPE),
@@ -138,7 +157,17 @@ describe("plan", () => {
       {
         name: "any other filter resolved at runtime in each pass",
         call: { shapes: [MOVER_SHAPE, SHIP_SHAPE], filter: BOUND },
-        want: listInlining(boundPass(MOVER_SHAPE), boundPass(SHIP_SHAPE)),
+        want: filteredListInlining(BOUND_CALL, boundPass(MOVER_SHAPE), boundPass(SHIP_SHAPE)),
+      },
+      {
+        name: "the elements of a literal filter to evaluate for an empty list",
+        call: { shapes: [], filter: SHIELDED },
+        want: filteredListInlining(SHIELDED_CALL),
+      },
+      {
+        name: "any other filter to evaluate for an empty list",
+        call: { shapes: [], filter: BOUND },
+        want: filteredListInlining(BOUND_CALL),
       },
       {
         name: "one pass for a list of one storage",
@@ -241,7 +270,13 @@ describe("plan", () => {
 
         expect(result).toStrictEqual({
           bails: [],
-          rewrites: [listInlining(shieldedPass(MOVER_SHAPE), shieldedPass(SHIP_SHAPE))],
+          rewrites: [
+            filteredListInlining(
+              SHIELDED_CALL,
+              shieldedPass(MOVER_SHAPE),
+              shieldedPass(SHIP_SHAPE),
+            ),
+          ],
         });
       });
     });
@@ -267,34 +302,56 @@ describe("plan", () => {
     });
 
     describe("when loops nest", () => {
-      const list = listEach({ shapes: [MOVER_SHAPE, SHIP_SHAPE] });
-      const inlinedList = listInlining({ shape: MOVER_SHAPE }, { shape: SHIP_SHAPE });
-      const outerEach = (...escapes: ViewEscape[]): Site =>
-        placed(eachOver(MOVER_SHAPE, viewCallback({ views: [escaping(...escapes)] })), 0, 5, list);
-
-      it("rewrites the single-storage each around a planned list", () => {
-        const result = plan([outerEach()]);
-
-        expect(result).toStrictEqual({
-          bails: [],
-          rewrites: [inlinedList, inliningOver(MOVER_SHAPE, 0, 5)],
-        });
+      const shapes = [MOVER_SHAPE, SHIP_SHAPE];
+      const unfiltered = {
+        list: listEach({ shapes }),
+        inlined: listInlining({ shape: MOVER_SHAPE }, { shape: SHIP_SHAPE }),
+      };
+      const literal = {
+        list: listEach({ shapes, filter: SHIELDED }),
+        inlined: filteredListInlining(
+          SHIELDED_CALL,
+          shieldedPass(MOVER_SHAPE),
+          shieldedPass(SHIP_SHAPE),
+        ),
+      };
+      const bound = {
+        list: listEach({ shapes, filter: BOUND }),
+        inlined: filteredListInlining(BOUND_CALL, boundPass(MOVER_SHAPE), boundPass(SHIP_SHAPE)),
+      };
+      const { node, pos } = escapeAt("view", 3);
+      const alone = eachOver(MOVER_SHAPE, viewCallback());
+      const reading = viewCallback({
+        views: [escaping({ kind: "nested-loop", loop: 1, node, pos })],
       });
 
-      it("reports an outer view the callback of a planned list reads", () => {
-        const { node, pos } = escapeAt("view", 3);
-
-        const result = plan([outerEach({ kind: "nested-loop", loop: 1, node, pos })]);
+      it.each([
+        { op: "each", outer: alone, inner: unfiltered, name: "an unfiltered list" },
+        { op: "each", outer: alone, inner: literal, name: "a list with a literal filter" },
+        {
+          op: "each",
+          outer: eachOver(MOVER_SHAPE, reading),
+          inner: unfiltered,
+          name: "an unfiltered list whose callback reads the outer view",
+        },
+        {
+          op: "each",
+          outer: eachOver(MOVER_SHAPE, reading),
+          inner: bound,
+          name: "a list with any other filter whose callback reads the outer view",
+        },
+        {
+          op: "query",
+          outer: queryOver(POSITIONS, reading),
+          inner: literal,
+          name: "a list with a literal filter whose callback reads the outer view",
+        },
+      ] as const)("keeps the runtime call of the $op around $name", ({ op, outer, inner }) => {
+        const result = plan([placed(outer, 0, 5, inner.list)]);
 
         expect(result).toStrictEqual({
-          bails: [
-            viewEscapes(
-              0,
-              5,
-              "line 3, column 7: a reference from a nested callback that keeps its runtime call",
-            ),
-          ],
-          rewrites: [inlinedList],
+          bails: [bailAt(0, 5, "OP_NOT_REWRITTEN", op)],
+          rewrites: [inner.inlined],
         });
       });
 
@@ -320,7 +377,7 @@ describe("plan", () => {
 
     afterAll(() => closeProject(project.session));
 
-    /** The each rewrites planned for a call listing a Mover, then a Guarded storage, that runs `body`. */
+    /** The each rewrites planned for a call listing a Mover, then a Guarded storage, running `body`. */
     async function listed(body: string): Promise<EachInlining[]> {
       const planned = await project.planned(`${CASE_PRELUDE}
 const { world, storage } = guarded();

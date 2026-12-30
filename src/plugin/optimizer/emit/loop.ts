@@ -25,6 +25,7 @@ import {
   createVariableDeclarationList,
 } from "typescript/ast/factory";
 import {
+  isArrayLiteralExpression,
   isArrowFunction,
   isBlock,
   isExpression,
@@ -32,7 +33,7 @@ import {
 } from "typescript/ast/is";
 import { visitNode } from "typescript/ast/visitor";
 
-import { shapeKey, type SpawnTarget, type ViewUse } from "../facts.js";
+import { shapeKey, type SpawnTarget, type ViewFacts, type ViewUse } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { EachInlining, EachPass, Inlining, QueryInlining } from "../plan.js";
 import { callbackParameters, type InlineCallback, isInlineCallback } from "../syntax.js";
@@ -52,13 +53,19 @@ import {
   string,
   type Visit,
 } from "./expressions.js";
-import { FilterPass, NO_FILTER, type RowFilter, type RowSelection } from "./filter.js";
+import {
+  evaluateElements,
+  FilterPass,
+  NO_FILTER,
+  type RowFilter,
+  type RowSelection,
+} from "./filter.js";
 import { Lowering } from "./lowering.js";
 import type { NameGenerator } from "./names.js";
 import { type Presence, ShapePresence, StoragePresence } from "./presence.js";
 import { QueryPass } from "./query.js";
 import { RowCalls } from "./row-calls.js";
-import { RuntimeFilterPass } from "./runtime-filter.js";
+import { evaluateFilter, RuntimeFilterPass } from "./runtime-filter.js";
 import { expressionStatement, Transplant } from "./transplant.js";
 import { visitChildren } from "./visit.js";
 
@@ -92,40 +99,68 @@ interface RowRewrites {
   readonly spawnTargets: ReadonlyMap<Node, string>;
 }
 
-/** The call a loop replaces, its callback, and the callback's view uses. */
+/** The call a loop replaces, and its callback. */
 interface LoopCall {
   readonly call: CallExpression;
   readonly callback: InlineCallback;
+}
+
+/** What the loops of one storage take from the call, whatever selects their rows. */
+interface StorageLoop extends LoopCall {
+  /** The view uses of the callback, classified against the storage. */
   readonly uses: readonly ViewUse[];
+  /** The name of the storage's local. */
+  readonly storage: string;
+  /** The spawn targets the loop guards; none in a query. */
+  readonly spawnTargets: readonly SpawnTarget[];
 }
 
 /** What the row part of a loop is built from. */
-interface RowPass extends LoopCall {
-  /** The name of the loop's storage local. */
-  readonly storage: string;
+interface RowPass extends StorageLoop {
   /** How the loop reads the components of its storage. */
   readonly presence: Presence;
   /** The parts deciding which rows are visited. */
   readonly selection: RowSelection;
   /** The pass of an `each`, whose row calls are rewritten; `undefined` in a query. */
   readonly each: EachPass | undefined;
-  /** The spawn targets the loop guards; none in a query. */
-  readonly spawnTargets: readonly SpawnTarget[];
+}
+
+/** The filter argument of an `each`, as the passes over its storages share it. */
+interface SharedFilter {
+  /** The statements evaluating the filter once, after the storages and ahead of every pass. */
+  readonly temps: Statement[];
+  /**
+   * The parts the filter adds to one pass.
+   *
+   * @param pass - The planned pass.
+   * @returns The parts, or {@link NO_FILTER} for a call without a filter argument.
+   * @throws Error when the pass does not carry the call's filter.
+   */
+  readonly passOf: (pass: EachPass) => RowFilter;
 }
 
 /**
- * The one pass of an `each` over a single storage.
+ * Each storage an `each` iterates, with the pass planned for it.
  *
+ * @param argument - The first argument of the call.
  * @param inlining - The planned inlining.
- * @returns Its pass.
- * @throws Error when the inlining lists its storages in an array literal, or has no pass.
+ * @returns The storages, in the order the call evaluates and iterates them.
+ * @throws Error when the plan does not have one pass per storage.
  */
-function solePass({ arrayLiteral, passes }: EachInlining): EachPass {
-  const [pass] = passes;
-  if (arrayLiteral || pass === undefined) {
-    throw new Error("emit: the call does not iterate a single storage");
+function storagePasses(
+  argument: Expression,
+  { arrayLiteral, passes }: EachInlining,
+): { value: Expression; pass: EachPass }[] {
+  const values =
+    arrayLiteral && isArrayLiteralExpression(argument) ? argument.elements : [argument];
+  const paired = values.flatMap((value, index) => {
+    const pass = passes[index];
+    return pass === undefined ? [] : [{ value, pass }];
+  });
+  if (paired.length !== values.length || paired.length !== passes.length) {
+    throw new Error("emit: the plan does not have one pass per storage of the call");
   }
-  return pass;
+  return paired;
 }
 
 /**
@@ -164,7 +199,7 @@ export class Loop {
   readonly #names: NameGenerator;
   readonly #applied: Set<Rule>;
   readonly #guard: GuardParts;
-  #site: string | undefined;
+  readonly #sites: string[] = [];
 
   constructor({ table, inlining, names, applied, guard }: LoopParts) {
     this.#table = table;
@@ -175,115 +210,133 @@ export class Loop {
   }
 
   /**
-   * The file-level slot of the loop, once {@link Loop.build} has built a loop with one: it caches
-   * the matcher a literal `each` filter folds to, the resolution of a filter at runtime, or the
-   * hoistable target of a `query`.
+   * The file-level slots of the call site, once {@link Loop.build} has run: one per pass of an
+   * `each` that caches the matcher its literal filter folds to or its filter's resolution at
+   * runtime, and one for a `query`, which caches its hoistable target.
    */
-  get site(): string | undefined {
-    return this.#site;
+  get sites(): readonly string[] {
+    return this.#sites;
   }
 
   /**
    * Builds the block replacing `call`.
    *
    * @param call - The inlined call.
-   * @param uses - The view uses of its callback.
+   * @param views - The view facts of its callback: one entry per storage an `each` iterates, and
+   *   one for a `query`.
    * @returns The block.
    * @throws Error when the call lacks an argument or an inline callback, or a use, return, row call,
    *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
    *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
    *   plan names no column for a planned call's field, or a planned call has no storage, world, or
-   *   entity argument, or a query's callback uses a component its target does not name, or an `each`
-   *   lists its storages in an array literal.
+   *   entity argument, or a query's callback uses a component its target does not name, or the plan
+   *   of an `each` does not have one pass per storage or has a pass without the call's filter.
    */
-  build(call: CallExpression, uses: readonly ViewUse[]): Block {
+  build(call: CallExpression, views: readonly ViewFacts[]): Block {
     const callback = call.arguments.at(-1);
     if (callback === undefined || !isInlineCallback(callback)) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
-    const parts = { call, callback, uses };
+    const parts = { call, callback };
     return this.#inlining.op === "query"
-      ? this.#queryBlock(this.#inlining, parts)
-      : this.#eachBlock(this.#inlining, parts);
+      ? this.#queryBlock(this.#inlining, parts, views[0]?.uses ?? [])
+      : this.#eachBlock(this.#inlining, parts, views);
   }
 
   /**
-   * Builds the block replacing an `each`, mirroring `eachStorage` and `eachStorageMatched`
+   * Builds the block replacing an `each`, mirroring `each`, `eachStorage`, and `eachStorageMatched`
    * (`src/ecstatic/entity/each.ts`).
    *
-   * The storage is evaluated once, then a literal filter's elements in source order, before the
-   * guards. A filter resolved at runtime is evaluated once into a temp and checked as the runtime
-   * checks its arguments, then resolved through the slot on every call.
+   * Every storage is evaluated once, in list order, then the filter once: a literal filter's
+   * elements in source order, and any other filter into a temp, checked as the runtime checks its
+   * arguments. The passes follow in list order, each guarding its storage and resolving the filter
+   * against it only once the rows of the earlier ones have run.
    *
    * @param inlining - The planned inlining.
-   * @param parts - The call, its callback, and the callback's view uses.
-   * @returns The block. A filter that folds to a matcher reads it before the row count is read once,
-   *   and rows run from the last to the first, each visited when the matcher flags it when the loop
-   *   reaches it. A filter that folds to a skip leaves no loop. A filter resolved at runtime runs
-   *   the row count and the loops only when it resolves to a matcher: the unfiltered row loop for a
-   *   matcher whose masks are 0, else the filtered one.
+   * @param parts - The call and its callback.
+   * @param views - The callback's view facts, one entry per storage.
+   * @returns The block, which for an empty list holds the evaluation of the filter alone.
    * @throws Error as {@link Loop.build} does.
    */
-  #eachBlock(inlining: EachInlining, parts: LoopCall): Block {
-    const [storageArgument] = parts.call.arguments;
-    if (storageArgument === undefined || storageArgument === parts.callback) {
+  #eachBlock(inlining: EachInlining, parts: LoopCall, views: readonly ViewFacts[]): Block {
+    const [argument] = parts.call.arguments;
+    if (argument === undefined || argument === parts.callback) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
-    const pass = solePass(inlining);
-    const storage = this.#names.local(LOOP_LOCALS.storage);
-    const filter = this.#filterPass(pass);
-    const key = shapeKey(pass.shape);
-    const prologue = [
-      constStatement([declaration(storage, storageArgument)]),
-      ...filter.temps(),
-      createExpressionStatement(this.#shapeGuard(createIdentifier(storage), key)),
+    if (inlining.arrayLiteral) this.#applied.add("storage-list");
+    const { spawnTargets } = inlining;
+    const listed = storagePasses(argument, inlining).map(({ value, pass }, index) => {
+      const storage = this.#names.local(LOOP_LOCALS.storage);
+      const loop = { ...parts, uses: views[index]?.uses ?? [], storage, spawnTargets };
+      return { value, pass, loop };
+    });
+    const storages = listed.map(({ value, loop }) => declaration(loop.storage, value));
+    const { temps, passOf } = this.#sharedFilter(inlining);
+    const loops = listed.flatMap(({ pass, loop }) => this.#storageLoops(pass, passOf(pass), loop));
+    return createBlock(
+      [...(storages.length === 0 ? [] : [constStatement(storages)]), ...temps, ...loops],
+      true,
+    );
+  }
+
+  /**
+   * Builds the guards and the row loops of one storage of an `each`.
+   *
+   * @param pass - The planned pass over the storage.
+   * @param filter - The parts the call's filter adds.
+   * @param loop - The call, its callback and view uses, the storage local, and the spawn targets.
+   * @returns The statements. A filter that folds to a matcher reads it before the row count is read
+   *   once, and rows run from the last to the first, each visited when the matcher flags it when
+   *   the loop reaches it. A filter that folds to a skip leaves no loop. A filter resolved at
+   *   runtime runs the row count and the loops only when it resolves to a matcher: the unfiltered
+   *   row loop for a matcher whose masks are 0, else the filtered one.
+   * @throws Error as {@link Loop.build} does.
+   */
+  #storageLoops(pass: EachPass, filter: RowFilter, loop: StorageLoop): Statement[] {
+    const { storage } = loop;
+    const guards = [
+      createExpressionStatement(this.#shapeGuard(createIdentifier(storage), shapeKey(pass.shape))),
       ...filter.guard(storage),
     ];
-    if (filter.skips) return createBlock(prologue, true);
+    if (filter.skips) return guards;
     const matcher = filter.matcher(storage);
-    this.#site = filter.site;
+    if (filter.site !== undefined) this.#sites.push(filter.site);
     const presence = new ShapePresence(pass.shape, storage);
-    const counted = this.#rowPass({
-      ...parts,
-      storage,
-      presence,
-      selection: filter,
-      each: pass,
-      spawnTargets: inlining.spawnTargets,
-    });
-    return createBlock([...prologue, ...matcher, ...filter.gated(counted)], true);
+    const counted = this.#rowPass({ ...loop, presence, selection: filter, each: pass });
+    return [...guards, ...matcher, ...filter.gated(counted)];
   }
 
   /**
    * Builds the block replacing a `query`, mirroring `query` (`src/ecstatic/query.ts`).
    *
    * @param inlining - The planned inlining.
-   * @param parts - The call, its callback, and the callback's view uses.
+   * @param parts - The call and its callback.
+   * @param uses - The view uses of the callback.
    * @returns The block, which resolves the target once and runs the row loops of each storage in
    *   the order the resolution lists them.
    * @throws Error as {@link Loop.build} does.
    */
-  #queryBlock(inlining: QueryInlining, parts: LoopCall): Block {
+  #queryBlock(inlining: QueryInlining, parts: LoopCall, uses: readonly ViewUse[]): Block {
     const [world, target] = parts.call.arguments;
     if (world === undefined || target === undefined || target === parts.callback) {
       throw new Error("emit: the call has no world or no target");
     }
-    const { uses } = parts;
     const names = this.#names;
     const applied = this.#applied;
     const storage = names.local(LOOP_LOCALS.storage);
     const pass = new QueryPass({ ...this.#guard, inlining, uses, storage, names, applied });
-    this.#site = pass.site;
+    this.#sites.push(pass.site);
     const { components } = inlining;
     const presence = new StoragePresence({ components, storage, names, applied });
     const opening = pass.resolve(world, target);
     const rows = this.#rowPass({
       ...parts,
+      uses,
       storage,
+      spawnTargets: [],
       presence,
       selection: pass,
       each: undefined,
-      spawnTargets: [],
     });
     return createBlock([...opening, pass.storageLoop(rows)], true);
   }
@@ -355,32 +408,36 @@ export class Loop {
   }
 
   /**
-   * The parts the filter argument of an `each` adds.
+   * Evaluates the filter argument of an `each`, for the passes over its storages to share.
    *
-   * @param pass - The planned pass.
-   * @returns The pass of a literal filter or of one resolved at runtime, or {@link NO_FILTER} for a
-   *   call without a filter argument.
+   * @param inlining - The planned inlining.
+   * @returns The statements evaluating the filter, and what it adds to each pass.
    * @throws Error when an element of a literal filter, or a filter resolved at runtime, is not in
    *   the node table or is no expression.
    */
-  #filterPass({ filter }: EachPass): RowFilter {
-    if (filter === undefined) return NO_FILTER;
+  #sharedFilter({ filter: argument, mode }: EachInlining): SharedFilter {
+    if (argument === undefined) return { temps: [], passOf: () => NO_FILTER };
     const { namespace, debug } = this.#guard;
-    const parts = {
-      table: this.#table,
-      mode: this.#inlining.mode,
-      names: this.#names,
-      applied: this.#applied,
-      namespace,
+    const names = this.#names;
+    const parts = { mode, names, applied: this.#applied, namespace };
+    const evaluation = { table: this.#table, names, namespace };
+    if (argument.kind === "runtime") {
+      const { temps, local } = evaluateFilter(argument, evaluation);
+      return { temps, passOf: () => new RuntimeFilterPass({ ...parts, filter: argument, local }) };
+    }
+    const { temps, locals } = evaluateElements(argument.elements, evaluation);
+    const passOf = ({ filter }: EachPass): RowFilter => {
+      if (filter?.kind !== "folded") throw new Error("emit: a pass lacks the call's filter");
+      return new FilterPass({ ...parts, filter, locals, debug });
     };
-    if (filter.kind === "runtime") return new RuntimeFilterPass({ ...parts, filter });
-    return new FilterPass({ ...parts, filter, debug });
+    return { temps, passOf };
   }
 
   /**
-   * A shape guard: the loop's runs once per call, before any row, and a spawn target's each time
-   * the spawn is reached. Its gate is a parenthesized copy of the runtime's `DEBUG` initializer,
-   * which reads no binding of the file, so the guard runs even before the module's body has.
+   * A shape guard: a pass's runs once per call, before any of its rows, and a spawn target's each
+   * time the spawn is reached. Its gate is a parenthesized copy of the runtime's `DEBUG`
+   * initializer, which reads no binding of the file, so the guard runs even before the module's
+   * body has.
    *
    * @param storage - The storage checked, an expression without side effects.
    * @param key - The shape key the storage must match.
