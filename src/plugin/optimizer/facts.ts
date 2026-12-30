@@ -412,9 +412,9 @@ export interface ViewUse {
    * Set when the storage lacks the component `comp` and another listed storage holds it: the slot
    * reads as `undefined` on every row.
    */
-  readonly absent?: true;
-  /** The operand of a `compare` use's comparison that is the slot; absent for every other kind. */
-  readonly slotOperand?: Operand;
+  readonly absent?: true | undefined;
+  /** The operand of a `compare` use's comparison that is the slot; undefined for every other kind. */
+  readonly slotOperand?: Operand | undefined;
 }
 
 /**

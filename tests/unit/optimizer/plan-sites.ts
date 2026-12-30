@@ -69,6 +69,7 @@ function listInliningOver(passes: readonly EachPass[], call: NodeID, offset: num
     call,
     pos: at(offset),
     arrayLiteral: true,
+    filter: undefined,
     passes,
     mode: "hoisted",
     continues: [],

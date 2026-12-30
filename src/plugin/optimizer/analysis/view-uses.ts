@@ -187,8 +187,8 @@ export class ViewClassifier {
       comp: slot?.comp ?? "",
       field,
       alias,
-      ...(slot?.info.absent === true ? { absent: true } : {}),
-      ...(slotOperand === undefined ? {} : { slotOperand }),
+      absent: slot?.info.absent === true ? true : undefined,
+      slotOperand,
     });
   }
 

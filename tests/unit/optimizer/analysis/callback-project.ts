@@ -403,8 +403,8 @@ export function wantedUse(located: Located, { mark, ...want }: WantUse): Located
     comp: want.comp ?? "",
     field: want.field ?? "",
     alias: want.alias ?? false,
-    ...(want.absent === undefined ? {} : { absent: want.absent }),
-    ...(want.slotOperand === undefined ? {} : { slotOperand: want.slotOperand }),
+    absent: want.absent,
+    slotOperand: want.slotOperand,
     offset: markOffset(located, mark),
   };
 }

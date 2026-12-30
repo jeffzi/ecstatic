@@ -143,8 +143,8 @@ export interface EachInlining extends LoopInlining {
   readonly op: "each";
   /** Whether the call lists its storages in an array literal, whatever the list's length. */
   readonly arrayLiteral: boolean;
-  /** The filter argument every pass shares; absent on a call without one. */
-  readonly filter?: CallFilter;
+  /** The filter argument every pass shares; undefined on a call without one. */
+  readonly filter?: CallFilter | undefined;
   /**
    * One pass per listed storage, in list order, so a storage listed twice has two and an empty list
    * none; exactly one for a call over a single storage.
@@ -345,7 +345,7 @@ function eachInlining(site: Site, callback: Callback): EachInlining {
     op: "each",
     ...loop,
     arrayLiteral,
-    ...(filter === undefined ? {} : { filter: callFilter(filter) }),
+    filter: filter === undefined ? undefined : callFilter(filter),
     passes: shapes.map((shape) =>
       filter?.kind === "literal" ? { shape, filter: passFilter(filter, shape) } : { shape },
     ),
