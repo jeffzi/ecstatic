@@ -42,6 +42,7 @@ await import("../../benchmarks/iteration.bench.js");
 await import("../../benchmarks/many.bench.js");
 await import("../../benchmarks/query.bench.js");
 await import("../../benchmarks/reference.bench.js");
+await import("../../benchmarks/storage-list.bench.js");
 
 /** Every registered benchmark name, in registration order. */
 const REGISTERED_NAMES = registeredNames();
@@ -52,12 +53,23 @@ const REGISTERED_NAMES = registeredNames();
  */
 const COLD_BENCH = "query/cache_cold";
 
+/** The storage-list benchmarks that only read, so no effect below shows the world they build. */
+const STORAGE_LIST_READS = [
+  "storage-list/across_2arch",
+  "storage-list/across_2arch_separate",
+  "storage-list/across_4arch",
+  "storage-list/across_4arch_separate",
+  "storage-list/helper_call",
+  "storage-list/helper_call_separate",
+];
+
 /** One benchmark per helper that builds a world the effects below do not already show. */
 const BUILT_NAMES = [
   "access/get_1field",
   "entity/alive_check",
   "many/despawn_world",
   "query/across_5arch",
+  ...STORAGE_LIST_READS,
 ];
 
 /** A benchmark timed warmed and one timed with a fresh world per call. */
@@ -65,7 +77,7 @@ const TEARDOWN_NAMES = ["access/get_1field", "entity/despawn"];
 
 /** The benchmarks whose timed call reads values, or copies equal ones, so the world shows no effect. */
 const NO_EFFECT =
-  /^(?:query\/|access\/get_|entity\/alive_check$|in-loop\/(?:get|has)|iteration\/(?:each_chained$|soa_))/u;
+  /^(?:query\/|access\/get_|entity\/alive_check$|in-loop\/(?:get|has)|iteration\/(?:each_chained$|soa_)|storage-list\/(?:across|helper))/u;
 
 /** The benchmarks whose effect is recorded. */
 const EFFECT_NAMES = REGISTERED_NAMES.filter((name) => !NO_EFFECT.test(name));
@@ -206,6 +218,70 @@ describe("a benchmark with an inlined twin", () => {
 
       expect(targets).toHaveLength(expected.length);
       expect(new Set(targets)).toStrictEqual(new Set(expected));
+    },
+  );
+});
+
+/** The storage-list benchmarks timed as one call, each with a `_separate` counterpart. */
+const LIST_NAMES = REGISTERED_NAMES.filter(
+  (name) => name.startsWith("storage-list/") && !name.endsWith("_separate"),
+);
+
+/**
+ * Stands in for a view or one of its records, logging every access before making it.
+ *
+ * @param target - The view, or one of its records.
+ * @param log - Gains one entry per access: whether it reads or writes, and the property.
+ * @returns The stand-in. It proxies an empty object, not `target`: a view's required slots are
+ *   read-only properties, and a proxy may not answer another value for one of its own target's.
+ */
+function logged(target: object, log: unknown[]): object {
+  return new Proxy(
+    {},
+    {
+      get(_, key) {
+        log.push(`get ${String(key)}`);
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "object" && value !== null ? logged(value, log) : value;
+      },
+      set(_, key, value) {
+        log.push(`set ${String(key)}`);
+        return Reflect.set(target, key, value);
+      },
+    },
+  );
+}
+
+/** What one timed call of `name` does through each(): every row it visits, by id, and every access. */
+async function visits(name: string): Promise<unknown[]> {
+  const actual = await vi.importActual<typeof import("ecstatic")>("ecstatic");
+  const log: unknown[] = [];
+  const { setup, fn } = registeredDescription(name);
+  const ctx = setup();
+  eachMock.mockImplementation((...args: unknown[]) => {
+    const callback = args.at(-1);
+    if (typeof callback !== "function") throw new Error(`${name} passes each() no callback`);
+    const visit = (view: { id: number }): void => {
+      log.push(view.id);
+      Reflect.apply(callback, undefined, [logged(view, log)]);
+    };
+    Reflect.apply(actual.each, undefined, [...args.slice(0, -1), visit]);
+  });
+  fn(ctx);
+  eachMock.mockReset();
+  return log;
+}
+
+describe("a storage-list benchmark", () => {
+  it.each(LIST_NAMES)(
+    "%s visits the rows its _separate counterpart visits, in order, and reads and writes the same fields",
+    async (name) => {
+      const listed = await visits(name);
+
+      const separate = await visits(`${name}_separate`);
+
+      expect(listed).not.toHaveLength(0);
+      expect(listed).toStrictEqual(separate);
     },
   );
 });

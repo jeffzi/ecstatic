@@ -50,13 +50,13 @@ until the session ends: a rebuild changes the harness under both sides.
 
 ## Benchmark suite
 
-67 benchmarks in 7 groups: `access` (5), `entity` (6), `in-loop` (24), `iteration` (11), `many` (7),
-`query` (12), `reference` (2), each one a `bench()` call in `benchmarks/<group>.bench.ts`. gymrat's
-bench command passes `--runtime node`, so the session records 67 gating `#time` metrics, named
-`node/<group>/<name>#time` (`node/access/get_1field`). Memory is the allocation gate's job. No
-`filter` is configured: gymrat names metrics with their runtime, and repset's `--filter` takes one
-regular expression over case ids, so all 67 gate a `keep`. The primary metric is the geomean of all
-of them (gymrat's default).
+77 benchmarks in 8 groups: `access` (5), `entity` (6), `in-loop` (24), `iteration` (11), `many` (7),
+`query` (12), `reference` (2), `storage-list` (10), each one a `bench()` call in
+`benchmarks/<group>.bench.ts`. gymrat's bench command passes `--runtime node`, so the session
+records 77 gating `#time` metrics, named `node/<group>/<name>#time` (`node/access/get_1field`).
+Memory is the allocation gate's job. No `filter` is configured: gymrat names metrics with their
+runtime, and repset's `--filter` takes one regular expression over case ids, so all 77 gate a
+`keep`. The primary metric is the geomean of all of them (gymrat's default).
 
 `task bench` compiles the suite to JavaScript under `.bench/plain/`, then runs repset on it;
 `task bench-optimized` does the same under `.bench/optimized/`, with every `each()` and `query()`

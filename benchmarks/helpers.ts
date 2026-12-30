@@ -236,18 +236,38 @@ export function makeBareWorld<A extends AnyArchetype>(
  *
  * @param archCount - Number of storages the query visits, at most 20; it must divide `DEFAULT_N`.
  * @returns The world; the caller owns it and nothing here releases it.
- * @throws RangeError when `archCount` does not divide `DEFAULT_N`.
+ * @throws Error when `archCount` does not divide `DEFAULT_N`.
  */
 export function makeQueryWorld(archCount: number): { world: World } {
+  const { world } = makeStorageListWorld(queryArchetypes.slice(0, archCount));
+  return { world };
+}
+
+/**
+ * Build a world whose only storages are those of `archetypes`, sharing `DEFAULT_N` default-valued
+ * entities evenly, every one at `GENERATION`.
+ *
+ * @param archetypes - The archetypes to register, in order; their number must divide `DEFAULT_N`,
+ * and none may declare a required relation, since every entity is spawned with no overrides.
+ * @returns The world, and the id of every entity, storage by storage in the order of `archetypes`,
+ * each storage's in row order; the caller owns the world and nothing here releases it.
+ * @throws Error when the number of archetypes does not divide `DEFAULT_N`, and in checked mode when
+ * an archetype declares a required relation.
+ */
+export function makeStorageListWorld(archetypes: readonly AnyArchetype[]): {
+  world: World;
+  ids: EntityId[];
+} {
   const world = createWorld();
-  for (const [index, arch] of queryArchetypes.slice(0, archCount).entries()) {
+  const ids: EntityId[] = [];
+  for (const [index, arch] of archetypes.entries()) {
     const storage = register(world, arch);
     if (index === 0) {
       ageSlots(storage, DEFAULT_N);
     }
-    spawnMany(storage, DEFAULT_N / archCount);
+    ids.push(...spawnMany(storage, DEFAULT_N / archetypes.length));
   }
-  return { world };
+  return { world, ids };
 }
 
 const FRAME_STORAGES = 9;

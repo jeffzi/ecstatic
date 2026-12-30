@@ -114,19 +114,31 @@ export function loopCounts(text: string): { eachCalls: number; rowLoops: number 
   };
 }
 
-/** A module whose `run()` calls `each()` over one mover with the `callback` expression. */
-export function moverSource(callback: string): string {
+/**
+ * A module whose `run()` calls `each()` once. Both expressions can name `movers` and `drifters`,
+ * two storages that hold one row each.
+ *
+ * @param callback - The callback expression of the call.
+ * @param storages - The storages expression of the call; `movers` alone by default.
+ * @returns The module's source.
+ */
+export function moverSource(callback: string, storages = "movers"): string {
   return `
 import { archetype, component, createWorld, each, register, spawn } from "ecstatic";
 
 const Position = component("Position", { x: 0, y: 0 });
+const Drift = component("Drift", { dx: 0 });
 const Mover = archetype([Position]);
+const Drifter = archetype([Position, Drift]);
 
 export function run(): void {
-  const movers = register(createWorld(), Mover);
+  const world = createWorld();
+  const movers = register(world, Mover);
+  const drifters = register(world, Drifter);
   spawn(movers, { Position: { x: 1, y: 0 } });
+  spawn(drifters, { Position: { x: 2, y: 0 }, Drift: { dx: 1 } });
 
-  each(movers, ${callback});
+  each(${storages}, ${callback});
 }
 `;
 }
@@ -142,7 +154,25 @@ export interface CompileFailure {
 /** A callback the optimized compile rewrites into a row loop. */
 export const MOVE = "(e) => { e.Position.x += 1; }";
 
-/** One source per way a compile fails: a TypeScript error, a diagnostic the optimized compile's strict mode makes an error, and an each call the optimizer never reports. */
+/** A callback the optimizer reports, in place of rewriting its call. */
+const GENERATOR = `function* (e) {
+    e.Position.x += 1;
+  }`;
+
+/**
+ * A callback holding an `each` that becomes a row loop, for which the optimizer keeps the outer
+ * call without reporting it, and an `each` over an array literal, which the compile accepts.
+ */
+const HOLDS_COMPILED_EACH = `() => {
+    each(drifters, ${MOVE});
+    each([drifters], ${MOVE});
+  }`;
+
+/**
+ * The sources a compile refuses: a TypeScript error; a diagnostic the optimized compile's strict
+ * mode makes an error, on an each call over one storage and on one over an array literal; and an
+ * each call over one storage that the optimizer keeps without reporting it.
+ */
 export const COMPILE_FAILURES: readonly CompileFailure[] = [
   {
     label: "a TypeScript error",
@@ -152,17 +182,21 @@ export const COMPILE_FAILURES: readonly CompileFailure[] = [
   },
   {
     label: "a strict optimizer diagnostic",
-    source: moverSource(`function* (e) {
-    e.Position.x += 1;
-  }`),
+    source: moverSource(GENERATOR),
     mode: "optimized",
     diagnostic: "the callback is a generator function",
   },
   {
-    label: "an each call the optimizer leaves alone by design",
-    source: moverSource(MOVE).replace("each(movers,", "each([movers],"),
+    label: "a strict optimizer diagnostic on an each call over an array literal",
+    source: moverSource(GENERATOR, "[movers]"),
     mode: "optimized",
-    diagnostic: "main.ts:11:3: ",
+    diagnostic: "the callback is a generator function",
+  },
+  {
+    label: "an each call over one storage that holds a compiled each call",
+    source: moverSource(HOLDS_COMPILED_EACH),
+    mode: "optimized",
+    diagnostic: "main.ts:16:3: ",
   },
 ];
 

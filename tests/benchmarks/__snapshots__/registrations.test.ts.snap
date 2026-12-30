@@ -654,3 +654,173 @@ exports[`every registered benchmark > reference/inlined_throughput has the recor
   ],
 ]
 `;
+
+exports[`every registered benchmark > storage-list/across_2arch builds the recorded world > built world 1`] = `
+[
+  [
+    500,
+    0,
+    0,
+  ],
+  [
+    500,
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/across_2arch_separate builds the recorded world > built world 1`] = `
+[
+  [
+    500,
+    0,
+    0,
+  ],
+  [
+    500,
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/across_4arch builds the recorded world > built world 1`] = `
+[
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/across_4arch_separate builds the recorded world > built world 1`] = `
+[
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+  [
+    250,
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/filtered has the recorded effect in one timed call > effect 1`] = `
+[
+  [
+    500,
+    6212250,
+    125500,
+  ],
+  [
+    500,
+    6212250,
+    251000,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/filtered_const has the recorded effect in one timed call > effect 1`] = `
+[
+  [
+    500,
+    6212250,
+    125500,
+  ],
+  [
+    500,
+    6212250,
+    251000,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/filtered_const_separate has the recorded effect in one timed call > effect 1`] = `
+[
+  [
+    500,
+    6212250,
+    125500,
+  ],
+  [
+    500,
+    6212250,
+    251000,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/filtered_separate has the recorded effect in one timed call > effect 1`] = `
+[
+  [
+    500,
+    6212250,
+    125500,
+  ],
+  [
+    500,
+    6212250,
+    251000,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/helper_call builds the recorded world > built world 1`] = `
+[
+  [
+    500,
+    0,
+    0,
+  ],
+  [
+    500,
+    0,
+    0,
+  ],
+]
+`;
+
+exports[`every registered benchmark > storage-list/helper_call_separate builds the recorded world > built world 1`] = `
+[
+  [
+    500,
+    0,
+    0,
+  ],
+  [
+    500,
+    0,
+    0,
+  ],
+]
+`;
