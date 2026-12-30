@@ -95,7 +95,8 @@ export interface Recognized {
  * @param call - The call to recognize.
  * @returns The op and the root whose runtime declares the callee, or undefined when the callee does
  *   not resolve to a function an ecstatic runtime declares.
- * @throws When a declaration's source file is no longer available.
+ * @throws When a declaration's source file is no longer available, or the compiler process has
+ *   exited.
  */
 export async function recognize(
   checker: Checker,

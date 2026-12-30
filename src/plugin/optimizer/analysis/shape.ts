@@ -74,7 +74,8 @@ export interface ShapeResolution {
  * @param storages - The call's storages argument.
  * @param roots - The package roots, whose runtime files resolution consults but does not follow.
  * @returns The shapes or the reason they did not resolve, with the declaration files consulted.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 export async function resolveShapes(
   checker: Checker,
@@ -141,7 +142,8 @@ export interface StorageShape {
  * @param roots - The package roots, whose runtime files resolution consults but does not follow.
  * @returns The shape, or undefined in its place when the type does not pin one, with the
  *   declaration files consulted.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 export async function resolveStorageShape(
   checker: Checker,
@@ -249,7 +251,8 @@ class ShapeResolver {
    *
    * @param arg - The storages argument: a storage or an array literal of storages.
    * @returns One shape per storage, or the reason they are not known statically.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async argumentShapes(arg: Expression): Promise<readonly ArchShape[] | Reason> {
     if (isArrayLiteralExpression(arg)) return await this.#elementShapes(arg.elements);
@@ -268,7 +271,8 @@ class ShapeResolver {
    *
    * @param storage - A storage expression.
    * @returns The shape, or undefined when its type does not pin one.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async storageShape(storage: Expression): Promise<ArchShape | undefined> {
     return await this.#storageShape(
@@ -312,7 +316,8 @@ class ShapeResolver {
    *
    * @param elements - The array literal's elements.
    * @returns One shape per element, or `STORAGES_DYNAMIC`.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #elementShapes(elements: NodeArray<Expression>): Promise<readonly ArchShape[] | Reason> {
     if (elements.some((element) => isSpreadElement(element))) return "STORAGES_DYNAMIC";
@@ -329,7 +334,8 @@ class ShapeResolver {
    *
    * @param storageType - A storage's static type.
    * @returns The shape, or undefined when the type does not pin one.
-   * @throws When a consulted declaration's source file is no longer available.
+   * @throws When a consulted declaration's source file is no longer available, or the compiler
+   *   process has exited.
    */
   async #storageShape(storageType: Type): Promise<ArchShape | undefined> {
     const type = await apparentType(this.#checker, storageType);
@@ -513,7 +519,8 @@ class ShapeResolver {
    * @param type - Type holding the property.
    * @param name - Property name.
    * @returns The property's type, or undefined when `type` has no such property.
-   * @throws When a declaration's source file is no longer available.
+   * @throws When a declaration's source file is no longer available, or the compiler process has
+   *   exited.
    */
   async #property(type: Type, name: string): Promise<Type | undefined> {
     return await consultedProperty(this.#checker, type, name, this.files);

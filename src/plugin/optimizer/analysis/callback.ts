@@ -421,6 +421,7 @@ class ReferenceScan {
    *
    * @param names - The names of the view and of the declarations that can alias a slot.
    * @returns Each such identifier's symbol.
+   * @throws When the compiler process has exited.
    */
   async symbols(names: ReadonlySet<string>): Promise<Map<Node, CheckerSymbol | undefined>> {
     const ids = [...this.evaluated, ...this.deferred.map(({ id }) => id)].filter(({ text }) =>
@@ -436,6 +437,7 @@ class ReferenceScan {
    * The evaluated identifiers that read the global `undefined`.
    *
    * @returns The identifiers.
+   * @throws When the compiler process has exited.
    */
   async globalUndefined(): Promise<Set<Node>> {
     const ids = this.evaluated.filter(({ text }) => text === "undefined");
@@ -476,7 +478,8 @@ class ReferenceScan {
    *
    * @param fn - The function.
    * @returns The call, or undefined when `fn` is any other function.
-   * @throws When a declaration's source file is no longer available.
+   * @throws When a declaration's source file is no longer available, or the compiler process has
+   *   exited.
    */
   async #nestedLoop(fn: Node): Promise<CallExpression | undefined> {
     const call = fn.parent;

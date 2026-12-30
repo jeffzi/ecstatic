@@ -51,7 +51,8 @@ export interface FileAnalysis {
  * @param file - The file to analyze.
  * @param roots - The package root cache, shared across the files of a run.
  * @returns The sites, the table their node IDs index, and the files that can add a site.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 export async function analyze(
   checker: Checker,
@@ -160,7 +161,8 @@ function collect(
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft to prepare.
  * @returns The prepared site and its prepared nested sites.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 async function prepareTree(scope: CallbackScope, draft: Draft): Promise<PreparedSite> {
   const [own, nested] = await Promise.all([

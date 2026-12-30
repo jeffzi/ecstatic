@@ -46,6 +46,7 @@ import {
  *
  * @param type - The type to split.
  * @returns The members, or undefined when `type` is neither.
+ * @throws When the compiler process has exited.
  */
 async function constituents(type: Type): Promise<readonly Type[] | undefined> {
   return (await unionMembers(type)) ?? (await intersectionMembers(type));
@@ -57,6 +58,7 @@ async function constituents(type: Type): Promise<readonly Type[] | undefined> {
  * @param members - The members to test.
  * @param test - The test.
  * @returns Whether any member passes.
+ * @throws Whatever `test` throws, the compiler process having exited included.
  */
 async function someMember(
   members: readonly Type[],
@@ -71,6 +73,7 @@ async function someMember(
  * @param members - The members to test.
  * @param test - The test.
  * @returns Whether every member passes.
+ * @throws Whatever `test` throws, the compiler process having exited included.
  */
 async function everyMember(
   members: readonly Type[],
@@ -85,6 +88,7 @@ async function everyMember(
  *
  * @param type - The type to test.
  * @returns Whether the type holds only primitives.
+ * @throws When the compiler process has exited.
  */
 export async function isPrimitiveType(type: Type): Promise<boolean> {
   const union = await unionMembers(type);
@@ -100,6 +104,7 @@ export async function isPrimitiveType(type: Type): Promise<boolean> {
  *
  * @param type - The type to test.
  * @returns Whether some value of the type can be numeric.
+ * @throws When the compiler process has exited.
  */
 export async function admitsNumeric(type: Type): Promise<boolean> {
   const members = await constituents(type);
@@ -112,6 +117,7 @@ export async function admitsNumeric(type: Type): Promise<boolean> {
  *
  * @param type - The type to test.
  * @returns Whether every value of the type is nullish.
+ * @throws When the compiler process has exited.
  */
 export async function isNullishType(type: Type): Promise<boolean> {
   const union = await unionMembers(type);
