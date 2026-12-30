@@ -167,6 +167,23 @@ function storagePasses(
 }
 
 /**
+ * The view uses a pass lowers. A pass built without them would leave the callback's parameter in
+ * the loop's body, where nothing declares it.
+ *
+ * @param views - The callback's view facts, one entry per pass.
+ * @param index - The position of the pass.
+ * @returns The uses in the entry of that pass.
+ * @throws Error when the pass has no entry.
+ */
+function viewUses(views: readonly ViewFacts[], index: number): readonly ViewUse[] {
+  const view = views[index];
+  if (view === undefined) {
+    throw new Error(`emit: the callback has no view facts for pass ${index} of the call`);
+  }
+  return view.uses;
+}
+
+/**
  * The row loop, from the last row to the first.
  *
  * @param n - The name of the row count local.
@@ -233,11 +250,14 @@ export class Loop {
    *   one for a `query`.
    * @returns The block.
    * @throws Error when the call lacks an argument or an inline callback, or a use, return, row call,
-   *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
-   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
+   *   spawn target, `var` declaration, filter element, or filter resolved at runtime is not in the
+   *   node table or has no lowering, or an alias binds no name or has no slot expression, or the
+   *   storage's shape lacks a field a use names, or a `var` pattern or loop head cannot become an
+   *   assignment, or a filter resolved at runtime has its matcher read before it is resolved, or the
    *   plan names no column for a planned call's field, or a planned call has no storage, world, or
    *   entity argument, or a query's callback uses a component its target does not name, or the plan
-   *   of an `each` does not have one pass per storage or has a pass without the call's filter.
+   *   of an `each` does not have one pass per storage or has a pass without the call's filter, or
+   *   `views` lacks the entry of a storage an `each` iterates or the one of a `query`.
    */
   build(call: CallExpression, views: readonly ViewFacts[]): Block {
     const callback = call.arguments.at(-1);
@@ -246,7 +266,7 @@ export class Loop {
     }
     const parts = { call, callback };
     return this.#inlining.op === "query"
-      ? this.#queryBlock(this.#inlining, parts, views[0]?.uses ?? [])
+      ? this.#queryBlock(this.#inlining, parts, viewUses(views, 0))
       : this.#eachBlock(this.#inlining, parts, views);
   }
 
@@ -263,7 +283,8 @@ export class Loop {
    * @param parts - The call and its callback.
    * @param views - The callback's view facts, one entry per storage.
    * @returns The block, which for an empty list holds the evaluation of the filter alone.
-   * @throws Error as {@link Loop.build} does.
+   * @throws Error when `views` has fewer entries than the inlining has passes, and otherwise as
+   *   {@link Loop.build} does.
    */
   #eachBlock(inlining: EachInlining, parts: LoopCall, views: readonly ViewFacts[]): Block {
     const [argument] = parts.call.arguments;
@@ -274,7 +295,7 @@ export class Loop {
     const { spawnTargets } = inlining;
     const listed = storagePasses(argument, inlining).map(({ value, pass }, index) => {
       const storage = this.#names.local(LOOP_LOCALS.storage);
-      const loop = { ...parts, uses: views[index]?.uses ?? [], storage, spawnTargets };
+      const loop = { ...parts, uses: viewUses(views, index), storage, spawnTargets };
       return { value, pass, loop };
     });
     const storages = listed.map(({ value, loop }) => declaration(loop.storage, value));

@@ -549,6 +549,38 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
       });
     });
 
+    it.each([
+      {
+        name: "an each over one storage with none",
+        call: "each(movers, (e) => { sum += e.Position.x; });",
+      },
+      {
+        name: "an each over two storages with one",
+        call: "each([movers, statues], (e) => { sum += e.Position.x; });",
+      },
+      {
+        name: "a query with none",
+        call: "query(world, [Position], (e) => { sum += e.Position.x; });",
+      },
+    ])("throws when the callback's view entries are one short, for $name", async ({ call }) => {
+      const planned = await project.planned(`${CASE_PRELUDE}
+import { query } from "../src/ecstatic/index.js";
+const world = createWorld();
+const movers = register(world, Mover);
+const statues = register(world, Statue);
+export let sum = 0;
+${call}
+`);
+
+      const emitting = project.emit(planned, {
+        inline: (file, inlining, views) => {
+          file.inline(inlining, views.slice(0, -1));
+        },
+      });
+
+      await expect(emitting).rejects.toThrow(Error);
+    });
+
     describe("when inlining a site throws once its loop is built", () => {
       it.each([
         {

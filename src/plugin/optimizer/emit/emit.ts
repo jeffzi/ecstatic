@@ -62,8 +62,9 @@ export interface EmitFile {
    *   iterates, in list order, and one for a `query`.
    * @throws Error when a node of the inlining is not in the node table, is not the call or callback
    *   it should be, or uses the view in a way that has no lowering; when the inlining of an `each`
-   *   does not have one pass per storage, or has a pass without the call's filter; and whatever
-   *   `beforeCommit` throws, leaving the file as it was.
+   *   does not have one pass per storage, or has a pass without the call's filter; when `views`
+   *   lacks the entry of a storage an `each` iterates or the one of a `query`; and otherwise as
+   *   {@link Loop.build} does. Also whatever `beforeCommit` throws, leaving the file as it was.
    */
   inline(inlining: Inlining, views: readonly ViewFacts[]): void;
   /** The rules of the rewrite catalog the loops inlined so far applied, in catalog order. */
