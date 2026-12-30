@@ -376,6 +376,14 @@ function hoistableQueryLines(text: string): number[] {
   return [...calls].map(({ index }) => lineOf(text, index));
 }
 
+/**
+ * The 1-based line of every each call written in `text` over an array literal, read without the
+ * analysis under test.
+ */
+function storageListLines(text: string): number[] {
+  return [...text.matchAll(/(?<![\w.])each\(\[/gu)].map(({ index }) => lineOf(text, index));
+}
+
 describe("fixture corpus", () => {
   let session: Session;
   let run: CorpusRun;
@@ -466,12 +474,19 @@ describe("benchmarks", () => {
   const iterationFile = join(BENCHMARK_ROOT, "iteration.bench.ts");
   const inLoopFile = join(BENCHMARK_ROOT, "in-loop.bench.ts");
   const queryFile = join(BENCHMARK_ROOT, "query.bench.ts");
+  const storageListFile = join(BENCHMARK_ROOT, "storage-list.bench.ts");
   let session: Session;
   let run: CorpusRun;
 
   beforeAll(async () => {
     session = await openSession(join(BENCHMARK_ROOT, "tsconfig.json"));
-    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile, queryFile]);
+    run = await rewriteAll(session, [
+      systemsFile,
+      iterationFile,
+      inLoopFile,
+      queryFile,
+      storageListFile,
+    ]);
   }, CORPUS_TIMEOUT_MS);
 
   afterAll(() => session.close());
@@ -530,6 +545,21 @@ describe("benchmarks", () => {
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);
     expect(output?.text.split("resolveQueryTarget(")).toHaveLength(written.length + 1);
+  });
+
+  it("compile every each call over a storage list of the storage-list suite into loops", () => {
+    const written = storageListLines(readFileSync(storageListFile, "utf8"));
+
+    const kept = moduleOf(run, storageListFile).bails.filter(({ op }) => op === "each");
+    const planned = run.planned
+      .get(storageListFile)
+      ?.rewrites.filter((inlining) => inlining.op === "each" && inlining.arrayLiteral)
+      .map(({ pos }) => pos.line)
+      .toSorted((a, b) => a - b);
+
+    expect(written).not.toHaveLength(0);
+    expect(planned).toStrictEqual(written);
+    expect(kept).toStrictEqual([]);
   });
 
   it("rewrite the op call of every in-loop benchmark whose op and form have a rewrite", () => {

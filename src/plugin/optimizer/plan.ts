@@ -198,20 +198,6 @@ const ESCAPE_USES: { readonly [K in Exclude<EscapeKind, "target">]: string } = {
 /** The column holding the target of a relation, which `Component.fields` leaves out. */
 const TARGET_FIELD: Field = { name: "target", kind: "number" };
 
-/**
- * Whether each form of an `each` over an array literal of storages is inlined: one entry per filter
- * the call can pass, and one for the `realloc-safe` mode, which applies whatever the filter. A form
- * that is off keeps its runtime call silently.
- */
-const INLINED_LIST_FORMS: Readonly<
-  Record<"unfiltered" | Filter["kind"] | Exclude<Mode, "hoisted">, boolean>
-> = {
-  unfiltered: true,
-  literal: true,
-  "non-literal": true,
-  "realloc-safe": true,
-};
-
 /** The outcome of a site that keeps its runtime call, before its call and position are attached. */
 interface Verdict {
   readonly reason: Reason;
@@ -256,27 +242,11 @@ function targetKeepsCall({ target }: Site): boolean {
 }
 
 /**
- * Whether a site lists its storages in a form {@link INLINED_LIST_FORMS} turns off.
- *
- * @param site - Site to check.
- * @param callback - The site's callback.
- * @returns `true` for an `each` over an array literal whose filter or mode is off.
- */
-function listKeepsCall({ arrayLiteral, filter }: Site, callback: Callback): boolean {
-  if (!arrayLiteral) return false;
-  const mode = loopMode(callback);
-  return (
-    !INLINED_LIST_FORMS[filter?.kind ?? "unfiltered"] ||
-    (mode !== "hoisted" && !INLINED_LIST_FORMS[mode])
-  );
-}
-
-/**
  * The first reason that applies to a site, in this order: argument count, a call form analysis
  * recorded as having no rewrite, which leaves nothing to report on the call, statement context, the
  * callback of an iteration op, the first reason analysis recorded on the site, and the call form
- * having no rewrite: every op that does not iterate, an `each` over an array literal in a form that
- * is off, and a `query` whose target is no hoistable literal.
+ * having no rewrite: every op that does not iterate, and a `query` whose target is no hoistable
+ * literal.
  *
  * @param site - Site to decide.
  * @returns The reason, or the callback of an `each` or `query` whose view escapes, filter form, and
@@ -291,7 +261,7 @@ function siteReason(site: Site): Reason | Callback {
   const callback = callbackVerdict(site.callback);
   if (typeof callback === "string") return callback;
   if (recorded !== undefined) return recorded;
-  if (listKeepsCall(site, callback) || targetKeepsCall(site)) return "OP_NOT_REWRITTEN";
+  if (targetKeepsCall(site)) return "OP_NOT_REWRITTEN";
   return callback;
 }
 

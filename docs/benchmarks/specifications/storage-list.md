@@ -18,9 +18,9 @@ things:
   and filter.
 
 The rationales below describe the plain suite, where every call is a runtime `each()`. In the
-optimized suite, every `_separate` call is compiled to a loop that reads columns without a view. A
-call that takes a list may stay a runtime call there, so a gap between a benchmark and its
-counterpart can compare the runtime with compiled code.
+optimized suite, every call is compiled into loops that read columns without a view, and one loop
+runs per storage, whether the call takes a list or a single storage. A gap between a benchmark and
+its counterpart there compares the two ways of compiling the same pass.
 
 Every storage-list benchmark runs against a bare world. Its only storages are the ones the benchmark
 lists, each of another archetype that holds `Position`, and they share N entities evenly. The

@@ -66,11 +66,10 @@ writes the JavaScript into `.bench/optimized/`. repset then runs those files wit
 `repset.optimized.config.ts`. The ids are the plain run's ids, so keep plain and optimized reports
 apart by file name.
 
-An `each()` call over one storage that the optimizer does not rewrite fails the compile, so an
-optimized run never times the runtime `each()` by accident. An `each()` over a list of storages,
-`each([a, b], …)`, may stay a runtime call without failing it. A TypeScript error, any optimizer
-diagnostic, or an output file that cannot be written also fails the compile. The compile then exits
-1 with the cause on stderr, and no repset run starts.
+An `each()` call the optimizer does not rewrite fails the compile, so an optimized run never times
+the runtime `each()` by accident. A TypeScript error, any other optimizer diagnostic, or an output
+file that cannot be written also fails it. The compile then exits 1 with the cause on stderr, and no
+repset run starts.
 
 Other calls can stay runtime calls without an error. A `query()` is compiled only when its target is
 a literal over module-level components, so the `query/*_const` and `query/*_local` benchmarks time

@@ -161,17 +161,16 @@ const GENERATOR = `function* (e) {
 
 /**
  * A callback holding an `each` that becomes a row loop, for which the optimizer keeps the outer
- * call without reporting it, and an `each` over an array literal, which the compile accepts.
+ * call without reporting it.
  */
 const HOLDS_COMPILED_EACH = `() => {
     each(drifters, ${MOVE});
-    each([drifters], ${MOVE});
   }`;
 
 /**
  * The sources a compile refuses: a TypeScript error; a diagnostic the optimized compile's strict
- * mode makes an error, on an each call over one storage and on one over an array literal; and an
- * each call over one storage that the optimizer keeps without reporting it.
+ * mode makes an error; and an each call that the optimizer keeps without reporting it, over one
+ * storage and over a list of storages.
  */
 export const COMPILE_FAILURES: readonly CompileFailure[] = [
   {
@@ -187,14 +186,14 @@ export const COMPILE_FAILURES: readonly CompileFailure[] = [
     diagnostic: "the callback is a generator function",
   },
   {
-    label: "a strict optimizer diagnostic on an each call over an array literal",
-    source: moverSource(GENERATOR, "[movers]"),
-    mode: "optimized",
-    diagnostic: "the callback is a generator function",
-  },
-  {
     label: "an each call over one storage that holds a compiled each call",
     source: moverSource(HOLDS_COMPILED_EACH),
+    mode: "optimized",
+    diagnostic: "main.ts:16:3: ",
+  },
+  {
+    label: "an each call over a list of storages that holds a compiled each call",
+    source: moverSource(HOLDS_COMPILED_EACH, "[movers, drifters]"),
     mode: "optimized",
     diagnostic: "main.ts:16:3: ",
   },

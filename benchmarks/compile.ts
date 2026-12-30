@@ -7,9 +7,6 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { CallExpression, Node, SourceFile } from "typescript/ast";
-import { isArrayLiteralExpression, isCallExpression } from "typescript/ast/is";
-
 import { errorMessage } from "../scripts/caught.js";
 import {
   bailDiagnostics,
@@ -18,10 +15,8 @@ import {
   reasonInfo,
 } from "../src/plugin/optimizer/diagnostics.js";
 import type { Bail } from "../src/plugin/optimizer/plan.js";
-import { firstTokenOffset } from "../src/plugin/optimizer/position.js";
 import { createRewriter } from "../src/plugin/optimizer/rewrite.js";
 import { openSession, type ProjectView, type Session } from "../src/plugin/optimizer/session.js";
-import { skipErased } from "../src/plugin/optimizer/syntax.js";
 import { parseGeneration } from "./helpers.js";
 
 /** Thrown when a compile fails; the message carries the cause. */
@@ -94,10 +89,9 @@ export async function prepareBench(mode: CompileMode): Promise<string> {
  * @throws GenerationError (as a rejection) when `BENCH_GENERATION` is set to anything but an
  * integer from 1 to 1023; `outDir` is left untouched.
  * @throws CompileError (as a rejection) when the program has a TypeScript error, the optimizer
- * reports a diagnostic or leaves an `each` call at runtime in `optimized` mode (one over an array
- * literal of storages may stay when the optimizer does not report it), a source lies outside the
- * repository, or the output directory cannot be emptied or an output written; the message carries
- * the errors, or the path and the cause.
+ * reports a diagnostic or leaves an `each` call at runtime in `optimized` mode, a source lies
+ * outside the repository, or the output directory cannot be emptied or an output written; the
+ * message carries the errors, or the path and the cause.
  * @throws Error (as a rejection) when the session is closed or its compiler process exited.
  */
 export async function compileBenchmarks(
@@ -136,8 +130,8 @@ export async function compileBenchmarks(
  * @param sources - The program's sources, declaration files excluded.
  * @param failed - The prefix of a failure's message.
  * @returns The session's view of the rewritten program.
- * @throws CompileError (as a rejection) when the optimizer reports a diagnostic, or leaves an
- * `each` call at runtime whose storages argument is no array literal.
+ * @throws CompileError (as a rejection) when the optimizer reports a diagnostic or leaves an `each`
+ * call at runtime.
  * @throws Error (as a rejection) when the session is closed or its compiler process exited.
  */
 async function optimizedView(
@@ -150,11 +144,9 @@ async function optimizedView(
   const rewriter = createRewriter(session);
   const rewritten: Record<string, string> = {};
   const bails: (Bail | FileBail)[] = [];
-  const silent: Bail[] = [];
   for (const file of sources.filter((source) => isInside(projectDir, source))) {
     const module = await rewriter.rewrite(view, file);
     bails.push(...module.bails);
-    silent.push(...(await refusedSilentBails(view, file, module.bails)));
     if (module.fileBail !== undefined) bails.push(module.fileBail);
     if (module.output !== undefined) rewritten[file] = module.output.text;
   }
@@ -162,7 +154,7 @@ async function optimizedView(
     ...bailDiagnostics(bails, STRICT).map(({ file, line, column, message }) =>
       locatedMessage(file, line, column, message),
     ),
-    ...silent.map(silentEachMessage),
+    ...bails.filter(isSilentEach).map(silentEachMessage),
   ];
   if (failures.length > 0) throw new CompileError(`${failed}:\n${failures.join("\n")}`);
   return session.update(rewritten);
@@ -195,57 +187,15 @@ function isInside(dir: string, file: string): boolean {
 }
 
 /**
- * Pick the bails that keep an `each` call at runtime for a reason the optimizer never reports. The
- * optimized benchmark would then time the runtime call unnoticed. An `each` over an array literal
- * of storages is left out, as the optimizer has no loop for that form. So are the other ops, as
+ * Tell whether a bail keeps an `each` call at runtime for a reason the optimizer never reports. The
+ * optimized benchmark would then time the runtime call unnoticed. The other ops are left out, as
  * many benchmarks time their runtime calls on purpose.
  *
- * @param view - The view the bails were found in.
- * @param file - Absolute path of the source the bails are in.
- * @param bails - The bails of the source's calls.
- * @returns The bails the compile fails on, in their given order.
- * @throws Error (as a rejection) when the session is closed or its compiler process exited.
+ * @param bail - The bail to check.
+ * @returns Whether `bail` is a silent bail of an `each` call.
  */
-async function refusedSilentBails(
-  view: ProjectView,
-  file: string,
-  bails: readonly Bail[],
-): Promise<Bail[]> {
-  const silent = bails.filter(
-    ({ op, reason }) => op === "each" && reasonInfo(reason).category === "silent",
-  );
-  if (silent.length === 0) return [];
-  const source = await view.sourceFile(file);
-  return silent.filter(({ pos }) => !iteratesArrayLiteral(source, pos.offset));
-}
-
-/**
- * Tell whether an `each` call's storages argument is an array literal, whatever parentheses and
- * type assertions wrap it.
- *
- * @param source - The file the call is in.
- * @param offset - Offset of the call's first token.
- * @returns Whether the argument is an array literal; false when no call starts at `offset`.
- */
-function iteratesArrayLiteral(source: SourceFile, offset: number): boolean {
-  const storages = callAt(source, source, offset)?.arguments[0];
-  return storages !== undefined && isArrayLiteralExpression(skipErased(storages));
-}
-
-/**
- * Find the innermost call that starts at an offset. The calls of a chain such as `f()()` all start
- * at one offset, and the innermost is the one whose callee is a plain name.
- *
- * @param source - The file `node` belongs to.
- * @param node - The node to search, itself included.
- * @param offset - Offset of the call's first token.
- * @returns The call, or `undefined` when none under `node` starts at `offset`.
- */
-function callAt(source: SourceFile, node: Node, offset: number): CallExpression | undefined {
-  if (offset < node.pos || offset >= node.end) return undefined;
-  const inner = node.forEachChild((child) => callAt(source, child, offset));
-  if (inner !== undefined) return inner;
-  return isCallExpression(node) && firstTokenOffset(source, node) === offset ? node : undefined;
+function isSilentEach(bail: Bail | FileBail): boolean {
+  return "op" in bail && bail.op === "each" && reasonInfo(bail.reason).category === "silent";
 }
 
 /**
@@ -254,7 +204,7 @@ function callAt(source: SourceFile, node: Node, offset: number): CallExpression 
  * @param bail - The bail to word.
  * @returns The message, prefixed with the call's `file:line:column`.
  */
-function silentEachMessage({ pos, reason }: Bail): string {
+function silentEachMessage({ pos, reason }: Bail | FileBail): string {
   const message = `the each() call stays a runtime call (${reasonInfo(reason).text})`;
   return locatedMessage(pos.file, pos.line, pos.column, message);
 }
