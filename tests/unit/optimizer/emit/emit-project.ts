@@ -226,9 +226,8 @@ export function solePass({ passes }: EachInlining): EachPass {
 export function filterOutcome(
   inlining: EachInlining,
 ): FoldedFilter["kind"] | "runtime" | undefined {
-  const { filter } = solePass(inlining);
-  if (filter === undefined) return undefined;
-  return filter.kind === "folded" ? filter.fold.kind : "runtime";
+  const pass = solePass(inlining);
+  return inlining.filter?.kind === "runtime" ? "runtime" : pass.filter?.fold.kind;
 }
 
 /** The module the entry imports, which calls the entry's `total` as it loads. */

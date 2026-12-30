@@ -139,7 +139,7 @@ interface SharedFilter {
    *
    * @param pass - The planned pass.
    * @returns The parts, or {@link NO_FILTER} for a call without a filter argument.
-   * @throws Error when the pass does not carry the call's filter.
+   * @throws Error when the call's filter is literal and the pass carries no fold of it.
    */
   readonly passOf: (pass: EachPass) => RowFilter;
 }
@@ -256,8 +256,9 @@ export class Loop {
    *   assignment, or a filter resolved at runtime has its matcher read before it is resolved, or the
    *   plan names no column for a planned call's field, or a planned call has no storage, world, or
    *   entity argument, or a query's callback uses a component its target does not name, or the plan
-   *   of an `each` does not have one pass per storage or has a pass without the call's filter, or
-   *   `views` lacks the entry of a storage an `each` iterates or the one of a `query`.
+   *   of an `each` does not have one pass per storage or has a pass that carries no fold of the
+   *   call's literal filter, or `views` lacks the entry of a storage an `each` iterates or the one
+   *   of a `query`.
    */
   build(call: CallExpression, views: readonly ViewFacts[]): Block {
     const callback = call.arguments.at(-1);
@@ -455,7 +456,7 @@ export class Loop {
     }
     const { statements, locals } = evaluateElements(argument.elements, evaluation);
     const passOf = ({ filter }: EachPass): RowFilter => {
-      if (filter?.kind !== "folded") throw new Error("emit: a pass lacks the call's filter");
+      if (filter === undefined) throw new Error("emit: a pass lacks the call's filter");
       return new FilterPass({ ...parts, filter, locals, debug });
     };
     return { statements, passOf };

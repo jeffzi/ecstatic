@@ -19,9 +19,9 @@ import { foldFilter } from "../../../src/plugin/optimizer/fold.js";
 import {
   type CallFilter,
   type EachInlining,
+  type FoldedPlannedFilter,
   type Mode,
   plan,
-  type PlannedFilter,
   type PlanResult,
 } from "../../../src/plugin/optimizer/plan.js";
 import {
@@ -109,9 +109,11 @@ function inlinedAt(call: NodeID, offset: number): EachInlining {
   return inliningOver(MOVER_SHAPE, call, offset);
 }
 
-/** The hoisted inlining of each call 3 at offset 40 over the ship shape: the call evaluates `callFilter`, its one pass applies `passFilter`. */
-function shipInlined(callFilter: CallFilter, passFilter: PlannedFilter): EachInlining {
-  const passes = [{ shape: SHIP_SHAPE, filter: passFilter }];
+/** The hoisted inlining of each call 3 at offset 40 over the ship shape: the call evaluates `callFilter`, its one pass applies `passFilter`, or holds no filter key without one. */
+function shipInlined(callFilter: CallFilter, passFilter?: FoldedPlannedFilter): EachInlining {
+  const passes = [
+    { shape: SHIP_SHAPE, ...(passFilter === undefined ? {} : { filter: passFilter }) },
+  ];
   return { ...inlinedAt(3, 40), filter: callFilter, passes };
 }
 
@@ -398,14 +400,12 @@ describe("plan", () => {
     const runtimeEach = (form: FilterForm, cb: Callback, ...nested: Site[]): Site =>
       filteredBy(shipEachAt(3, 40, cb, ...nested), nonLiteral(form));
 
-    it("plans the filter as resolved at runtime, carrying its node and form", () => {
-      const filter = { kind: "runtime", node: FILTER_NODE, form: "mixed" } as const;
-
+    it("carries the node and form of the filter to resolve at runtime on the call alone", () => {
       const result = plan([runtimeEach("mixed", viewCallback())]);
 
       expect(result).toStrictEqual({
         bails: [],
-        rewrites: [shipInlined(filter, filter)],
+        rewrites: [shipInlined({ kind: "runtime", node: FILTER_NODE, form: "mixed" })],
       });
     });
     it.each<{ name: string; site: Site; want: PlanResult }>([

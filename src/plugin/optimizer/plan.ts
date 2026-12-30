@@ -12,6 +12,7 @@ import {
   type Filter,
   type FilterForm,
   iterates,
+  type LiteralFilter,
   type NamedComponent,
   type NodeID,
   type NonLiteralFilter,
@@ -86,9 +87,6 @@ export interface RuntimePlannedFilter {
   readonly form: RuntimeFilterForm;
 }
 
-/** The filter of one pass: folded at build time, or resolved at runtime. */
-export type PlannedFilter = FoldedPlannedFilter | RuntimePlannedFilter;
-
 /** The literal filter argument of an inlined `each` call, whatever storages the call iterates. */
 export interface LiteralCallFilter {
   readonly kind: "literal";
@@ -131,8 +129,11 @@ interface LoopInlining {
 export interface EachPass {
   /** The storage's archetype shape, which the pass is compiled against. */
   readonly shape: ArchShape;
-  /** The call's filter, as it applies to the storage; absent on a call without a filter argument. */
-  readonly filter?: PlannedFilter;
+  /**
+   * The call's literal filter, folded against the storage's shape; absent on a call without a filter
+   * argument and on a call whose filter is resolved at runtime.
+   */
+  readonly filter?: FoldedPlannedFilter;
   /** The in-loop calls to rewrite in this pass, in source order; absent when there is none. */
   readonly rowCalls?: readonly PlannedRowCall[];
 }
@@ -317,16 +318,12 @@ function callFilter(filter: Filter): CallFilter {
 }
 
 /**
- * @param filter - The filter of an eligible `each` site.
+ * @param filter - The literal filter of an eligible `each` site.
  * @param shape - Shape of the storage one pass iterates.
- * @returns A literal filter folded against `shape`, and any other filter carried for the loop to
- *   resolve at runtime.
- * @throws {Error} When the filter's form is unsupported, as {@link runtimeFilter} does.
+ * @returns The filter's elements and their fold against `shape`.
  */
-function passFilter(filter: Filter, shape: ArchShape): PlannedFilter {
-  return filter.kind === "literal"
-    ? { kind: "folded", elements: literalElements(filter), fold: foldFilter(filter, shape) }
-    : runtimeFilter(filter);
+function passFilter(filter: LiteralFilter, shape: ArchShape): FoldedPlannedFilter {
+  return { kind: "folded", elements: literalElements(filter), fold: foldFilter(filter, shape) };
 }
 
 /**
@@ -350,7 +347,7 @@ function eachInlining(site: Site, callback: Callback): EachInlining {
     arrayLiteral,
     ...(filter === undefined ? {} : { filter: callFilter(filter) }),
     passes: shapes.map((shape) =>
-      filter === undefined ? { shape } : { shape, filter: passFilter(filter, shape) },
+      filter?.kind === "literal" ? { shape, filter: passFilter(filter, shape) } : { shape },
     ),
     spawnTargets: loop.mode === "hoisted" ? callback.spawnTargets : [],
   };
