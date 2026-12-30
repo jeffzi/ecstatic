@@ -418,7 +418,7 @@ function accessFields(
  *
  * @param call - Call to rewrite.
  * @param shape - Shape of the storage the pass iterates.
- * @param element - Index of the pass, which is that of its storage in the call's list.
+ * @param passIndex - Index of the pass, which is that of its storage in the call's list.
  * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
  *   call whatever the callback does: its storage argument names another storage than the pass's, the
  *   shape or operands have no rewrite, the rewrite is slower than the call, or `NDEBUG` at the call
@@ -427,10 +427,10 @@ function accessFields(
 function rowCallFields(
   call: RowCall,
   shape: ArchShape,
-  element: number,
+  passIndex: number,
 ): readonly Field[] | undefined {
   if (call.ndebugBound) return undefined;
-  if (call.form === "storage" && !call.elements.includes(element)) return undefined;
+  if (call.form === "storage" && !call.elements.includes(passIndex)) return undefined;
   switch (call.op) {
     case "has":
     case "hasAny": {
@@ -523,9 +523,9 @@ class Planner {
       call,
       fieldsByPass: this.#settleRowCall(call, callback, passes),
     }));
-    return passes.map((pass, element) => {
+    return passes.map((pass, passIndex) => {
       const rowCalls = settled.flatMap(({ call, fieldsByPass }): PlannedRowCall[] => {
-        const fields = fieldsByPass[element];
+        const fields = fieldsByPass[passIndex];
         return fields === undefined ? [] : [{ call, fields }];
       });
       return rowCalls.length > 0 ? { ...pass, rowCalls } : pass;
@@ -551,7 +551,9 @@ class Planner {
     const index = this.bails.findLastIndex((bail) => bail.call === call.node);
     const bail = this.bails[index];
     if (bail?.reason !== "NOT_STATEMENT" && bail?.reason !== "OP_NOT_REWRITTEN") return [];
-    const fieldsByPass = passes.map(({ shape }, element) => rowCallFields(call, shape, element));
+    const fieldsByPass = passes.map(({ shape }, passIndex) =>
+      rowCallFields(call, shape, passIndex),
+    );
     if (fieldsByPass.every((fields) => fields === undefined)) return [];
     if (!entityInRow(call, callback)) {
       this.bails[index] = { ...bail, reason: "ELISION_UNSAFE" };
@@ -588,14 +590,14 @@ class Planner {
 
   /**
    * The verdict of the first escaping reference of a callback, in source order, in any storage the
-   * site iterates: none for an empty list. A reference from the callback of an inlined nested loop is
-   * a use of the view, not an escape.
+   * site iterates. A reference from the callback of an inlined nested loop is a use of the view,
+   * not an escape.
    *
    * @param site - Site whose callback is checked.
    * @param callback - The site's callback.
    * @returns `UNSUPPORTED_ASSIGNMENT` for a field written as a pattern or `for…of` target,
    *   `VIEW_ESCAPES` naming the reference's line, column, and use for any other, and `undefined`
-   *   when no reference escapes.
+   *   when no reference escapes, or when the site lists no storage.
    */
   #escapeVerdict(site: Site, callback: Callback): Verdict | undefined {
     // The callback of an empty list still has one view entry, for a view it never gets.

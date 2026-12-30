@@ -30,7 +30,13 @@ interface LoomView {
 }
 
 /** Storages that require a dye, hold it as optional on one row of two, and lack it. */
-function loom() {
+interface Loom {
+  readonly dyed: Storage<typeof Dyed>;
+  readonly either: Storage<typeof Either>;
+  readonly bare: Storage<typeof Bare>;
+}
+
+function loom(): Loom {
   const world = createWorld();
   const dyed = register(world, Dyed);
   const either = register(world, Either);
@@ -48,7 +54,7 @@ function masks(storage: Pick<Storage, "matchers">): number[][] {
 }
 
 /** Uses the dye in every form that has a lowering, in the rows `filter` leaves. */
-function used({ dyed, either, bare }: ReturnType<typeof loom>, filter: EachFilter): string {
+function used({ dyed, either, bare }: Loom, filter: EachFilter): string {
   let trace = "";
   // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
   each([dyed, either, bare], filter, (e: LoomView) => {

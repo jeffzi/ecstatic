@@ -325,16 +325,15 @@ describe("query target analysis", () => {
     const { site, table, offsetOf } = await querySite(VIEW_SOURCE);
 
     expect(
-      site.callback?.views[0]?.escapes.map(({ kind, node }) => ({
-        kind,
-        start: table.node(node)?.getStart(),
-      })),
-    ).toStrictEqual(
+      site.callback?.views.map(({ escapes }) =>
+        escapes.map(({ kind, node }) => ({ kind, start: table.node(node)?.getStart() })),
+      ),
+    ).toStrictEqual([
       ["e.Velocity", "e.Position.z", "e.ChildOf", "e.toString"].map((mark) => ({
         kind: "key",
         start: offsetOf(mark),
       })),
-    );
+    ]);
   });
 
   it("reports a spawn into a storage the target cannot match as a hazard", async () => {

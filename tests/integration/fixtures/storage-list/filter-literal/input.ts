@@ -11,6 +11,7 @@ import {
   disable,
   each,
   enable,
+  type EntityId,
   register,
   spawn,
   type Storage,
@@ -24,7 +25,15 @@ const Dipped = archetype([Spot], [Glaze, Crack]);
 const Fired = archetype([Spot, Glaze]);
 
 /** Storages that lack a glaze, hold it as optional in one row of three, and require it, with the ids of two dipped rows. */
-function kiln() {
+interface Kiln {
+  readonly raw: Storage<typeof Raw>;
+  readonly dipped: Storage<typeof Dipped>;
+  readonly fired: Storage<typeof Fired>;
+  readonly glazed: EntityId;
+  readonly plain: EntityId;
+}
+
+function kiln(): Kiln {
   const world = createWorld();
   const raw = register(world, Raw);
   const dipped = register(world, Dipped);
@@ -43,7 +52,10 @@ function masks(storage: Pick<Storage, "matchers">): number[][] {
   return storage.matchers.map((m) => [m.allMask, m.anyMask, m.noneMask]);
 }
 
-/** Filters by an axis each: every one leaves some storage without a row, one that needs a row test, and one whole. */
+/**
+ * Filters by each axis alone, where each call leaves one storage without a row, one that needs a row test, and one
+ * whole; then by two axes beside a storage that has no rows.
+ */
 function folded(): unknown {
   const { raw, dipped, fired } = kiln();
   const idle = register(createWorld(), Dipped);

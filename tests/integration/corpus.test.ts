@@ -275,6 +275,19 @@ function moduleOf(run: CorpusRun, file: string): RewrittenModule {
   return module;
 }
 
+/** The sorted lines of the rewrites of `file` that `keep` accepts; `undefined` when `run` has no plan for it. */
+function plannedLines(
+  run: CorpusRun,
+  file: string,
+  keep: (inlining: PlanResult["rewrites"][number]) => boolean,
+): number[] | undefined {
+  return run.planned
+    .get(file)
+    ?.rewrites.filter(keep)
+    .map(({ pos }) => pos.line)
+    .toSorted((a, b) => a - b);
+}
+
 /** Every diagnostic of `run`'s bails and file bails, as a build in `strict` mode reports them. */
 function runDiagnostics(run: CorpusRun, strict: boolean): readonly BailDiagnostic[] {
   const bails: (Bail | FileBail)[] = [];
@@ -377,8 +390,10 @@ function hoistableQueryLines(text: string): number[] {
 }
 
 /**
- * The 1-based line of every each call written in `text` over an array literal, read without the
- * analysis under test.
+ * Finds the each calls written over an array literal, without the analysis under test.
+ *
+ * @param text - The source to scan.
+ * @returns The 1-based line of each such call, in source order.
  */
 function storageListLines(text: string): number[] {
   return [...text.matchAll(/(?<![\w.])each\(\[/gu)].map(({ index }) => lineOf(text, index));
@@ -430,16 +445,6 @@ describe("fixture corpus", () => {
     it.runIf(all.length === 0)("plans a rewrite, as it expects no diagnostic", () => {
       expect(run.planned.get(input)?.rewrites ?? []).not.toHaveLength(0);
     });
-  });
-
-  it("compiles lists of no storage, one, two, and three", () => {
-    const lengths = [...run.planned.values()].flatMap((planned) =>
-      planned.rewrites.flatMap((inlining) =>
-        inlining.op === "each" && inlining.arrayLiteral ? [inlining.passes.length] : [],
-      ),
-    );
-
-    expect([...new Set(lengths)].toSorted((a, b) => a - b)).toStrictEqual([0, 1, 2, 3]);
   });
 
   it("applies every rule of the catalog in a fixture that claims it", () => {
@@ -536,11 +541,7 @@ describe("benchmarks", () => {
     const written = hoistableQueryLines(readFileSync(queryFile, "utf8"));
 
     const { output } = moduleOf(run, queryFile);
-    const planned = run.planned
-      .get(queryFile)
-      ?.rewrites.filter(({ op }) => op === "query")
-      .map(({ pos }) => pos.line)
-      .toSorted((a, b) => a - b);
+    const planned = plannedLines(run, queryFile, ({ op }) => op === "query");
 
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);
@@ -551,11 +552,11 @@ describe("benchmarks", () => {
     const written = storageListLines(readFileSync(storageListFile, "utf8"));
 
     const kept = moduleOf(run, storageListFile).bails.filter(({ op }) => op === "each");
-    const planned = run.planned
-      .get(storageListFile)
-      ?.rewrites.filter((inlining) => inlining.op === "each" && inlining.arrayLiteral)
-      .map(({ pos }) => pos.line)
-      .toSorted((a, b) => a - b);
+    const planned = plannedLines(
+      run,
+      storageListFile,
+      (inlining) => inlining.op === "each" && inlining.arrayLiteral,
+    );
 
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);

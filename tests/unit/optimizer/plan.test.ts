@@ -3,14 +3,12 @@ import { describe, expect, it } from "vitest";
 import type {
   ArchShape,
   Callback,
-  EscapeKind,
   Filter,
   FilterForm,
   LiteralFilter,
   NamedComponent,
   NodeID,
   NonLiteralFilter,
-  Position,
   Reason,
   Return,
   Site,
@@ -19,7 +17,6 @@ import type {
 } from "../../../src/plugin/optimizer/facts.js";
 import { foldFilter } from "../../../src/plugin/optimizer/fold.js";
 import {
-  type Bail,
   type CallFilter,
   type EachInlining,
   type Mode,
@@ -31,11 +28,14 @@ import {
   bailAt,
   callback,
   eachOver,
+  escapeAt,
   inliningOver,
   keptCallback,
+  lineColumn,
   placed,
   statement,
   viewCallback,
+  viewEscapes,
 } from "./plan-sites.js";
 
 const MOVER_SHAPE: ArchShape = {
@@ -109,28 +109,10 @@ function inlinedAt(call: NodeID, offset: number): EachInlining {
   return inliningOver(MOVER_SHAPE, call, offset);
 }
 
-/** The hoisted inlining of each call 3 at offset 40 over the ship shape, which `argument` filters by `filter`. */
-function shipInlined(argument: CallFilter, filter: PlannedFilter): EachInlining {
-  return { ...inlinedAt(3, 40), filter: argument, passes: [{ shape: SHIP_SHAPE, filter }] };
-}
-
-/** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
-function viewEscapes(call: NodeID, offset: number, detail: string): Bail {
-  return { ...bailAt(call, offset, "VIEW_ESCAPES"), detail };
-}
-
-/** The position at `line` and `column` of main.ts; its offset orders by line, then column. */
-function lineColumn(line: number, column: number): Position {
-  return { file: "main.ts", offset: line * 100 + column, line, column };
-}
-
-/** A view escape of `kind` at `line` and `column` of main.ts. */
-function escapeAt(
-  kind: Exclude<EscapeKind, "nested-loop">,
-  line: number,
-  column: number,
-): ViewEscape {
-  return { kind, node: 0, pos: lineColumn(line, column) };
+/** The hoisted inlining of each call 3 at offset 40 over the ship shape: the call evaluates `callFilter`, its one pass applies `passFilter`. */
+function shipInlined(callFilter: CallFilter, passFilter: PlannedFilter): EachInlining {
+  const passes = [{ shape: SHIP_SHAPE, filter: passFilter }];
+  return { ...inlinedAt(3, 40), filter: callFilter, passes };
 }
 
 /** A reference to the view at `line` and `column` from the callback of the nested loop `loop`. */
@@ -395,16 +377,10 @@ describe("plan", () => {
   });
 
   describe("when a single-storage each has a literal filter", () => {
-    it.each<{ name: string; cb: Callback }>([
-      { name: "a hazard-free body", cb: viewCallback() },
-      {
-        name: "a body holding a tagged template, which is emitted once",
-        cb: viewCallback({ taggedTemplate: true }),
-      },
-    ])("carries the filter's elements and their fold into the loop for $name", ({ cb }) => {
+    it("carries the filter's elements and their fold into the loop", () => {
       const elements = [SHIELD_ELEMENT, BOOST_ELEMENT];
 
-      const result = plan([filteredBy(shipEachAt(3, 40, cb), SHIELDED_FILTER)]);
+      const result = plan([filteredBy(shipEachAt(3, 40, viewCallback()), SHIELDED_FILTER)]);
 
       expect(result).toStrictEqual({
         bails: [],
@@ -497,22 +473,15 @@ describe("plan", () => {
   });
 
   describe("when the call form has no rewrite", () => {
-    const cb = escaping(escapeAt("view", 3, 7));
-    const escape = viewEscapes(2, 20, "line 3, column 7: the view as a value");
+    it("reports an escaping view reference before an unsupported non-literal filter", () => {
+      const cb = escaping(escapeAt("view", 3, 7));
 
-    it.each([
-      {
-        name: "each with an unsupported non-literal filter",
-        site: filteredBy(eachAt(2, 20, cb), UNSUPPORTED_FILTER),
-      },
-      {
-        name: "each over an array literal of one storage with an unsupported non-literal filter",
-        site: { ...filteredBy(eachAt(2, 20, cb), UNSUPPORTED_FILTER), arrayLiteral: true },
-      },
-    ])("reports an escaping view reference first: $name", ({ site }) => {
-      const result = plan([site]);
+      const result = plan([filteredBy(eachAt(2, 20, cb), UNSUPPORTED_FILTER)]);
 
-      expect(result).toStrictEqual({ bails: [escape], rewrites: [] });
+      expect(result).toStrictEqual({
+        bails: [viewEscapes(2, 20, "line 3, column 7: the view as a value")],
+        rewrites: [],
+      });
     });
   });
 

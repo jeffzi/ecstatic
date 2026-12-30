@@ -15,21 +15,31 @@ import {
   type EachFilter,
   register,
   spawn,
+  type Storage,
 } from "ecstatic";
 
 const Spot = component("LedgerSpot", { x: 0 });
 const Seal = component("LedgerSeal");
 const Page = component("LedgerPage");
+const Loose = archetype([Spot], [Seal]);
+const Paged = archetype([Spot, Page]);
+const Sealed = archetype([Spot, Seal]);
 
 /** Records `label` in `trace`, then returns `value`. */
-type Pick = <T>(label: string, value: T) => T;
+type Picker = <T>(label: string, value: T) => T;
 
 /** Storages that hold a seal as optional, lack it, and require it, with one sealed row or one row each. */
-function shelves() {
+interface Shelves {
+  readonly loose: Storage<typeof Loose>;
+  readonly paged: Storage<typeof Paged>;
+  readonly sealed: Storage<typeof Sealed>;
+}
+
+function shelves(): Shelves {
   const world = createWorld();
-  const loose = register(world, archetype([Spot], [Seal]));
-  const paged = register(world, archetype([Spot, Page]));
-  const sealed = register(world, archetype([Spot, Seal]));
+  const loose = register(world, Loose);
+  const paged = register(world, Paged);
+  const sealed = register(world, Sealed);
   spawn(loose, { LedgerSpot: { x: 1 }, LedgerSeal: true });
   spawn(loose, { LedgerSpot: { x: 2 } });
   spawn(paged, { LedgerSpot: { x: 3 } });
@@ -47,7 +57,7 @@ function attempt(trace: unknown[], call: () => void): void {
 }
 
 /** Writes the filter's elements in the call: a call, and a getter, among them. */
-function literal(trace: unknown[], pick: Pick): void {
+function literal(trace: unknown[], pick: Picker): void {
   const { loose, paged, sealed } = shelves();
   const parts = {
     get seal(): typeof Seal {
@@ -104,7 +114,7 @@ function literal(trace: unknown[], pick: Pick): void {
 }
 
 /** Reads a filter element from a binding in its temporal dead zone, then once the binding is initialized. */
-function deadZone(trace: unknown[], pick: Pick): void {
+function deadZone(trace: unknown[], pick: Picker): void {
   const { loose, paged } = shelves();
   const listed = (): void => {
     {
@@ -145,7 +155,7 @@ function deadZone(trace: unknown[], pick: Pick): void {
 }
 
 /** Holds the filter in a binding whose axis is a getter, so each pass that resolves it shows. */
-function bound(trace: unknown[], pick: Pick): void {
+function bound(trace: unknown[], pick: Picker): void {
   const { loose, paged, sealed } = shelves();
   const filter: EachFilter = {
     get all() {
@@ -333,11 +343,12 @@ function bound(trace: unknown[], pick: Pick): void {
 }
 
 /** Gives a filter that is no object, which the call refuses before any row. */
-function refused(trace: unknown[], pick: Pick): void {
+function refused(trace: unknown[], pick: Picker): void {
   const { loose, paged } = shelves();
 
   for (const value of [null, 42]) {
-    const filter = value as unknown as EachFilter;
+    // @ts-expect-error -- a filter that is no object is the behavior under test
+    const filter: EachFilter = value;
     attempt(trace, () => {
       {
           const storage_9 = pick("loose", loose), storage_10 = pick("paged", paged);
@@ -472,7 +483,7 @@ function refused(trace: unknown[], pick: Pick): void {
  */
 export function scenario(): unknown {
   const trace: unknown[] = [];
-  const pick: Pick = (label, value) => {
+  const pick: Picker = (label, value) => {
     trace.push(label);
     return value;
   };

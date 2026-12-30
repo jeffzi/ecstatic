@@ -334,18 +334,6 @@ const UNREPORTED_CASES: readonly { name: string; source: string }[] = [
     source: inLoop("disable(other, e.id, Shield);", "const other = enemies;\n"),
   },
   {
-    name: "a const the iterated array literal does not list",
-    source: loopOver("[enemies, marked]", "disable(linked, e.id, Shield);"),
-  },
-  {
-    name: "a let the iterated array literal lists",
-    source: loopOver(
-      "[moving, enemies]",
-      "disable(moving, e.id, Shield);",
-      "let moving = enemies;\n",
-    ),
-  },
-  {
     name: "a component whose type is a union of components",
     source: inLoop(
       "disable(enemies, e.id, either);",

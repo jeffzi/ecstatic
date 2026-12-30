@@ -38,6 +38,7 @@ import {
   binary,
   conditional,
   constStatement,
+  constStatements,
   declaration,
   elementAt,
   keyword,
@@ -81,7 +82,7 @@ const RUNTIME_FILTER_LOCALS = {
 export interface RuntimeFilterParts {
   readonly filter: RuntimePlannedFilter;
   /** The name of the temp holding the filter's value, as {@link evaluateFilter} names it. */
-  readonly local: string;
+  readonly filterLocal: string;
   readonly mode: Mode;
   readonly names: NameGenerator;
   readonly applied: Set<Rule>;
@@ -166,9 +167,14 @@ function emptyArray(): Expression {
 /** The value of a call's non-literal filter, evaluated once ahead of the passes that read it. */
 export interface EvaluatedFilter {
   /** The statements evaluating the filter into its temp and checking it. */
-  readonly temps: Statement[];
-  /** The name of the temp. */
-  readonly local: string;
+  readonly statements: Statement[];
+  readonly filterLocal: string;
+}
+
+/** What a non-literal filter is evaluated from, and what its argument check calls through. */
+interface FilterEvaluationParts extends EvaluationParts {
+  /** The name of the preamble's namespace import of the internal entry. */
+  readonly namespace: string;
 }
 
 /**
@@ -183,25 +189,25 @@ export interface EvaluatedFilter {
  */
 export function evaluateFilter(
   filter: RuntimePlannedFilter,
-  { table, names, namespace }: EvaluationParts & Pick<RuntimeFilterParts, "namespace">,
+  { table, names, namespace }: FilterEvaluationParts,
 ): EvaluatedFilter {
   const value = tableNode(table, filter.node, "filter", isExpression);
-  const local = names.local(RUNTIME_FILTER_LOCALS.filter);
+  const filterLocal = names.local(RUNTIME_FILTER_LOCALS.filter);
   const notObject = binary(
     binary(
-      createTypeOfExpression(id(local)),
+      createTypeOfExpression(id(filterLocal)),
       SyntaxKind.ExclamationEqualsEqualsToken,
       string("object"),
     ),
     SyntaxKind.BarBarToken,
-    same(id(local), keyword(SyntaxKind.NullKeyword)),
+    same(id(filterLocal), keyword(SyntaxKind.NullKeyword)),
   );
   const thrown = namespaceCall(namespace, "throwInvalidEachArguments", []);
-  const temps = [
-    constStatement([declaration(local, value)]),
+  const statements = [
+    constStatement([declaration(filterLocal, value)]),
     createIfStatement(notObject, createExpressionStatement(thrown)),
   ];
-  return { temps, local };
+  return { statements, filterLocal };
 }
 
 /** The statements and reads a non-literal filter adds to the pass over one storage. */
@@ -271,7 +277,7 @@ export class RuntimeFilterPass implements RowFilter {
     ];
     const identities = every(
       same(slot(SLOT.storage), id(storage)),
-      same(slot(SLOT.filter), id(this.#parts.local)),
+      same(slot(SLOT.filter), id(this.#parts.filterLocal)),
       ...own.map(({ key, local }) => same(slot(key), id(local))),
     );
     return [
@@ -330,9 +336,12 @@ export class RuntimeFilterPass implements RowFilter {
   #axes(): { reads: Statement[]; axes: Axis[] } {
     const { form } = this.#parts.filter;
     const { names } = this.#parts;
-    const filter = id(this.#parts.local);
+    const filter = id(this.#parts.filterLocal);
     if (form === "array") {
-      return { reads: [], axes: [{ key: "all", local: this.#parts.local, resolved: undefined }] };
+      return {
+        reads: [],
+        axes: [{ key: "all", local: this.#parts.filterLocal, resolved: undefined }],
+      };
     }
     const axes = FILTER_AXES.map((key) => ({
       key,
@@ -430,13 +439,13 @@ export class RuntimeFilterPass implements RowFilter {
         namespaceCall(this.#parts.namespace, "resolveFilterMasks", [id(storage), ...args]),
       ),
       assignTo(slot(SLOT.storage), id(storage)),
-      assignTo(slot(SLOT.filter), id(this.#parts.local)),
+      assignTo(slot(SLOT.filter), id(this.#parts.filterLocal)),
       ...own.map(({ key, local }) => assignTo(slot(key), id(local))),
       ...axes.map((axis) => assignTo(slot(IDS[axis.key]), copied(resolvedOf(axis)))),
       assignTo(slot(SLOT.matcher), id(matcher)),
     ];
     return [
-      ...(defaults.length === 0 ? [] : [constStatement(defaults)]),
+      ...constStatements(defaults),
       ...assignments.map((assignment) => createExpressionStatement(assignment)),
     ];
   }

@@ -63,7 +63,11 @@ const STORAGE_LIST_READS = [
   "storage-list/helper_call_separate",
 ];
 
-/** One benchmark per helper that builds a world the effects below do not already show. */
+/**
+ * The benchmarks whose built world is recorded, because no effect below shows it. The storage-list
+ * reads are each listed, though they share builders: each names its own builder, and comparing the
+ * rows a pair visits does not show a storage that neither visits.
+ */
 const BUILT_NAMES = [
   "access/get_1field",
   "entity/alive_check",
@@ -144,7 +148,7 @@ function worldDigest(world: World): [number, number, number][] {
 }
 
 afterEach(() => {
-  eachMock.mockClear();
+  eachMock.mockReset();
 });
 
 describe("every registered benchmark", () => {
@@ -268,7 +272,6 @@ async function visits(name: string): Promise<unknown[]> {
     Reflect.apply(actual.each, undefined, [...args.slice(0, -1), visit]);
   });
   fn(ctx);
-  eachMock.mockReset();
   return log;
 }
 

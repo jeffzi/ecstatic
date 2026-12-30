@@ -255,7 +255,8 @@ function paramForm(param: ParameterDeclaration): ParamForm {
  * @param binding - What the callback's parameters bind.
  * @returns One classifier per shape, in order, holding the uses and escapes found; a single one
  *   when no shape resolved.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
  */
 async function classifyReferences(
   scope: CallbackScope,

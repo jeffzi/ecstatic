@@ -28,12 +28,13 @@ export interface SlotInfo {
 }
 
 /**
- * What a storage holds under a view key. With no shape resolved, every key reads as a data slot.
+ * What a storage holds under a view key.
  *
  * @param storage - The storage, with the shapes its loop lists.
  * @param comp - The key.
  * @returns The slot, or undefined when no listed storage holds a component of that name. An absent
- *   slot is a tag when every storage holding the component holds a tag.
+ *   slot is a tag when every storage holding the component holds a tag. With no shape resolved,
+ *   every key reads as a data slot.
  */
 export function slotInfo({ shape, listed }: ListedStorage, comp: string): SlotInfo | undefined {
   if (shape === undefined) return { comps: [], tag: false, absent: false };
@@ -56,12 +57,13 @@ export interface FieldInfo {
 }
 
 /**
- * A slot's field. With no shape resolved, every name is a field of unknown kind.
+ * A slot's field.
  *
  * @param slot - The slot.
  * @param name - The field's name.
  * @returns The field, or undefined when the storage's component lacks it, and for an absent slot
- *   when every listed storage's component does.
+ *   when every listed storage's component does. With no shape resolved, every name is a field of
+ *   unknown kind.
  */
 export function slotField({ comps, absent }: SlotInfo, name: string): FieldInfo | undefined {
   const fields = comps.flatMap((comp) => componentField(comp, name) ?? []);
@@ -70,16 +72,16 @@ export function slotField({ comps, absent }: SlotInfo, name: string): FieldInfo 
 }
 
 /**
- * The key an access reads from the view: `e.K` for any name, or `e["C"]` whose string literal names
- * a component of some shape, the only way to reach a component whose name is no identifier. An
- * optional access, `e?.K`, reads no view key. Callers decide whether the receiver is the view, each
- * by its own means, and pass the answer in.
+ * The key an access reads from the view: `e.K`, or `e["C"]`, the only way to reach a component whose
+ * name is no identifier.
  *
  * @param access - The access to read.
  * @param onView - Whether the access's receiver, past parentheses and non-null assertions, is the
- *   view.
- * @param shapes - The shapes of every storage the loop lists; with none, any literal is a key.
- * @returns The key, or undefined when `access` reads no view key.
+ *   view, as decided by the caller.
+ * @param shapes - The shapes of every storage the loop lists; empty when none resolved.
+ * @returns The name in `e.K`, or the literal in `e["C"]` when it names a component of `shapes` or
+ *   `shapes` is empty. Undefined for a receiver other than the view, an optional access such as
+ *   `e?.K`, the literal key `e["id"]`, and every other element access.
  */
 export function viewKey(
   access: PropertyAccessExpression | ElementAccessExpression,

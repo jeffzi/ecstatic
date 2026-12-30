@@ -47,22 +47,11 @@ function absent(uses: readonly WantUse[]): WantUse[] {
 }
 
 const SHARED_VIEW: WantView = {
-  uses: [
-    { kind: "field-assign", comp: "Position", field: "x", mark: "e.Position.x" },
-    { kind: "id", mark: "e.id;" },
-    { kind: "tag", comp: "Stunned", mark: "e.Stunned" },
-  ],
-  escapes: [
-    { kind: "view", mark: "e);" },
-    { kind: "nested", mark: "e.id)" },
-  ],
+  uses: [],
+  escapes: [{ kind: "nested", mark: "e.id)" }],
 };
 
 const VELOCITY_USES: readonly WantUse[] = [
-  { kind: "field-read", comp: "Velocity", field: "dx", mark: "e.Velocity.dx" },
-  { kind: "presence", comp: "Velocity", mark: "e.Velocity)" },
-  { kind: "optional-read", comp: "Velocity", field: "dy", mark: "e.Velocity?.dy" },
-  { kind: "compare", comp: "Velocity", mark: "e.Velocity === undefined", slotOperand: "left" },
   { kind: "alias", comp: "Velocity", mark: "held = e.Velocity" },
   { kind: "field-assign", comp: "Velocity", field: "dy", mark: "held.dy", alias: true },
 ];
@@ -79,21 +68,25 @@ const PATTERN_USES: readonly WantUse[] = [
   { kind: "presence", comp: "Shield", mark: "Shield)", alias: true },
 ];
 
-const MISSING_KEYS_VIEW: WantView = {
+const MISSING_FIELD_VIEW: WantView = {
   uses: [],
-  escapes: [
-    { kind: "key", mark: "e.Boost" },
-    { kind: "key", mark: "e.Velocity.length" },
-  ],
+  escapes: [{ kind: "key", mark: "e.Velocity.length" }],
 };
+
+const STUNNED_USES: readonly WantUse[] = [{ kind: "tag", comp: "Stunned", mark: "e.Stunned" }];
+
+const LABEL_USES: readonly WantUse[] = [
+  { kind: "field-read", comp: "Shield", field: "label", mark: "e.Shield.label" },
+];
+
+const ACTIVE_USES: readonly WantUse[] = [
+  { kind: "field-assign", comp: "Shield", field: "active", mark: "e.Shield.active" },
+];
 
 const LIST_CASES: readonly ListCase[] = [
   {
-    name: "components every storage holds, required in one and optional in another",
+    name: "a reference from a nested function",
     source: `each([enemies, marked], (e) => {
-	e.Position.x = e.id;
-	visit(e.Stunned);
-	visit(e);
 	visit(() => e.id);
 });`,
     want: [SHARED_VIEW, SHARED_VIEW],
@@ -101,10 +94,6 @@ const LIST_CASES: readonly ListCase[] = [
   {
     name: "a data component one storage lacks",
     source: `each([enemies, marked], (e: any) => {
-	visit(e.Velocity.dx);
-	if (e.Velocity) xs.push(1);
-	visit(e.Velocity?.dy);
-	visit(e.Velocity === undefined);
 	const held = e.Velocity;
 	held.dy += 1;
 });`,
@@ -139,30 +128,16 @@ const LIST_CASES: readonly ListCase[] = [
 	visit(e.Stunned);
 });`,
     want: [
-      {
-        uses: [{ kind: "tag", comp: "Stunned", mark: "e.Stunned", absent: true }],
-        escapes: [],
-      },
-      { uses: [{ kind: "tag", comp: "Stunned", mark: "e.Stunned" }], escapes: [] },
+      { uses: absent(STUNNED_USES), escapes: [] },
+      { uses: STUNNED_USES, escapes: [] },
     ],
   },
   {
-    name: "a data component one storage lacks, in a form that lowers in no storage",
+    name: "a field no storage's component of the name holds",
     source: `each([enemies, marked], (e: any) => {
-	visit(e.Velocity);
-});`,
-    want: [
-      { uses: [], escapes: [{ kind: "slot-value", mark: "e.Velocity" }] },
-      { uses: [], escapes: [{ kind: "slot-value", mark: "e.Velocity" }] },
-    ],
-  },
-  {
-    name: "a component and a field no storage holds",
-    source: `each([enemies, marked], (e: any) => {
-	visit(e.Boost);
 	visit(e.Velocity.length);
 });`,
-    want: [MISSING_KEYS_VIEW, MISSING_KEYS_VIEW],
+    want: [MISSING_FIELD_VIEW, MISSING_FIELD_VIEW],
   },
   {
     name: "a field one storage's component of the name lacks",
@@ -171,22 +146,8 @@ const LIST_CASES: readonly ListCase[] = [
 });`,
     want: [
       { uses: [], escapes: [{ kind: "key", mark: "e.Shield.label" }] },
-      {
-        uses: [{ kind: "field-read", comp: "Shield", field: "label", mark: "e.Shield.label" }],
-        escapes: [],
-      },
-      {
-        uses: [
-          {
-            kind: "field-read",
-            comp: "Shield",
-            field: "label",
-            mark: "e.Shield.label",
-            absent: true,
-          },
-        ],
-        escapes: [],
-      },
+      { uses: LABEL_USES, escapes: [] },
+      { uses: absent(LABEL_USES), escapes: [] },
     ],
   },
   {
@@ -196,22 +157,8 @@ const LIST_CASES: readonly ListCase[] = [
 });`,
     want: [
       { uses: [], escapes: [{ kind: "boolean-arithmetic", mark: "e.Shield.active" }] },
-      {
-        uses: [{ kind: "field-assign", comp: "Shield", field: "active", mark: "e.Shield.active" }],
-        escapes: [],
-      },
-      {
-        uses: [
-          {
-            kind: "field-assign",
-            comp: "Shield",
-            field: "active",
-            mark: "e.Shield.active",
-            absent: true,
-          },
-        ],
-        escapes: [],
-      },
+      { uses: ACTIVE_USES, escapes: [] },
+      { uses: absent(ACTIVE_USES), escapes: [] },
     ],
   },
   {

@@ -5,16 +5,23 @@ import * as ecstatic_internal from "ecstatic/internal";
 // rewrite-applies: var-to-let
 // rewrite-applies: closure
 // rewrite-applies: throw
-import { archetype, component, createWorld, each, register, spawn } from "ecstatic";
+import { archetype, component, createWorld, each, register, spawn, type Storage } from "ecstatic";
 
 const Spot = component("FernSpot", { x: 0 });
 const Leaf = component("FernLeaf", { y: 0 });
+const Bare = archetype([Spot]);
+const Leafy = archetype([Spot, Leaf]);
 
 /** Two storages of two rows each, of different shapes. */
-function ferns() {
+interface Ferns {
+  readonly bare: Storage<typeof Bare>;
+  readonly leafy: Storage<typeof Leafy>;
+}
+
+function ferns(): Ferns {
   const world = createWorld();
-  const bare = register(world, archetype([Spot]));
-  const leafy = register(world, archetype([Spot, Leaf]));
+  const bare = register(world, Bare);
+  const leafy = register(world, Leafy);
   for (const x of [1, 2]) spawn(bare, { FernSpot: { x } });
   for (const x of [3, 4]) spawn(leafy, { FernSpot: { x } });
   return { bare, leafy };

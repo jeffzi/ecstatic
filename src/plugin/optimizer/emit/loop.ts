@@ -25,7 +25,6 @@ import {
   createVariableDeclarationList,
 } from "typescript/ast/factory";
 import {
-  isArrayLiteralExpression,
   isArrowFunction,
   isBlock,
   isExpression,
@@ -36,13 +35,19 @@ import { visitNode } from "typescript/ast/visitor";
 import { shapeKey, type SpawnTarget, type ViewFacts, type ViewUse } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { EachInlining, EachPass, Inlining, QueryInlining } from "../plan.js";
-import { callbackParameters, type InlineCallback, isInlineCallback } from "../syntax.js";
+import {
+  callbackParameters,
+  type InlineCallback,
+  isInlineCallback,
+  listedStorages,
+} from "../syntax.js";
 import type { Rule } from "./catalog.js";
 import {
   assignTo,
   binary,
   commaList,
   constStatement,
+  constStatements,
   debugGate,
   debugGated,
   declaration,
@@ -128,7 +133,7 @@ interface RowPass extends StorageLoop {
 /** The filter argument of an `each`, as the passes over its storages share it. */
 interface SharedFilter {
   /** The statements evaluating the filter once, after the storages and ahead of every pass. */
-  readonly temps: Statement[];
+  readonly statements: Statement[];
   /**
    * The parts the filter adds to one pass.
    *
@@ -151,16 +156,14 @@ function storagePasses(
   argument: Expression,
   { arrayLiteral, passes }: EachInlining,
 ): { value: Expression; pass: EachPass }[] {
-  const values =
-    arrayLiteral && isArrayLiteralExpression(argument) ? argument.elements : [argument];
-  const paired = values.flatMap((value, index) => {
+  const values = arrayLiteral ? listedStorages(argument) : [argument];
+  if (values.length !== passes.length) {
+    throw new Error("emit: the plan does not have one pass per storage of the call");
+  }
+  return values.flatMap((value, index) => {
     const pass = passes[index];
     return pass === undefined ? [] : [{ value, pass }];
   });
-  if (paired.length !== values.length || paired.length !== passes.length) {
-    throw new Error("emit: the plan does not have one pass per storage of the call");
-  }
-  return paired;
 }
 
 /**
@@ -201,6 +204,10 @@ export class Loop {
   readonly #guard: GuardParts;
   readonly #sites: string[] = [];
 
+  /**
+   * @param parts - The planned inlining, the node table it reads, and where the loop records its
+   *   names and rules.
+   */
   constructor({ table, inlining, names, applied, guard }: LoopParts) {
     this.#table = table;
     this.#inlining = inlining;
@@ -271,12 +278,9 @@ export class Loop {
       return { value, pass, loop };
     });
     const storages = listed.map(({ value, loop }) => declaration(loop.storage, value));
-    const { temps, passOf } = this.#sharedFilter(inlining);
+    const { statements, passOf } = this.#sharedFilter(inlining);
     const loops = listed.flatMap(({ pass, loop }) => this.#storageLoops(pass, passOf(pass), loop));
-    return createBlock(
-      [...(storages.length === 0 ? [] : [constStatement(storages)]), ...temps, ...loops],
-      true,
-    );
+    return createBlock([...constStatements(storages), ...statements, ...loops], true);
   }
 
   /**
@@ -416,21 +420,24 @@ export class Loop {
    *   the node table or is no expression.
    */
   #sharedFilter({ filter: argument, mode }: EachInlining): SharedFilter {
-    if (argument === undefined) return { temps: [], passOf: () => NO_FILTER };
+    if (argument === undefined) return { statements: [], passOf: () => NO_FILTER };
     const { namespace, debug } = this.#guard;
     const names = this.#names;
     const parts = { mode, names, applied: this.#applied, namespace };
     const evaluation = { table: this.#table, names, namespace };
     if (argument.kind === "runtime") {
-      const { temps, local } = evaluateFilter(argument, evaluation);
-      return { temps, passOf: () => new RuntimeFilterPass({ ...parts, filter: argument, local }) };
+      const { statements, filterLocal } = evaluateFilter(argument, evaluation);
+      return {
+        statements,
+        passOf: () => new RuntimeFilterPass({ ...parts, filter: argument, filterLocal }),
+      };
     }
-    const { temps, locals } = evaluateElements(argument.elements, evaluation);
+    const { statements, locals } = evaluateElements(argument.elements, evaluation);
     const passOf = ({ filter }: EachPass): RowFilter => {
       if (filter?.kind !== "folded") throw new Error("emit: a pass lacks the call's filter");
       return new FilterPass({ ...parts, filter, locals, debug });
     };
-    return { temps, passOf };
+    return { statements, passOf };
   }
 
   /**

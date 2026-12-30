@@ -115,11 +115,12 @@ export function loopCounts(text: string): { eachCalls: number; rowLoops: number 
 }
 
 /**
- * A module whose `run()` calls `each()` once. Both expressions can name `movers` and `drifters`,
- * two storages that hold one row each.
+ * A module whose `run()` calls `each()` once.
  *
- * @param callback - The callback expression of the call.
- * @param storages - The storages expression of the call; `movers` alone by default.
+ * @param callback - The callback expression of the call; it can name `movers` and `drifters`, two
+ * storages that hold one row each.
+ * @param storages - The storages expression of the call, which can name the same two storages;
+ * `movers` alone by default.
  * @returns The module's source.
  */
 export function moverSource(callback: string, storages = "movers"): string {
@@ -167,6 +168,9 @@ const HOLDS_COMPILED_EACH = `() => {
     each(drifters, ${MOVE});
   }`;
 
+/** Where a diagnostic places the each call of a `moverSource` module. */
+const EACH_CALL_POSITION = "main.ts:16:3: ";
+
 /**
  * The sources a compile refuses: a TypeScript error; a diagnostic the optimized compile's strict
  * mode makes an error; and an each call that the optimizer keeps without reporting it, over one
@@ -189,13 +193,13 @@ export const COMPILE_FAILURES: readonly CompileFailure[] = [
     label: "an each call over one storage that holds a compiled each call",
     source: moverSource(HOLDS_COMPILED_EACH),
     mode: "optimized",
-    diagnostic: "main.ts:16:3: ",
+    diagnostic: EACH_CALL_POSITION,
   },
   {
     label: "an each call over a list of storages that holds a compiled each call",
     source: moverSource(HOLDS_COMPILED_EACH, "[movers, drifters]"),
     mode: "optimized",
-    diagnostic: "main.ts:16:3: ",
+    diagnostic: EACH_CALL_POSITION,
   },
 ];
 

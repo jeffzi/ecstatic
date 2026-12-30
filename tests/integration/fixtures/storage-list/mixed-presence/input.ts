@@ -13,7 +13,7 @@ import {
   get,
   register,
   spawn,
-  type World,
+  type Storage,
 } from "ecstatic";
 
 const Spot = component("DuneSpot", { x: 0 });
@@ -37,7 +37,16 @@ function nameOf(error: unknown): string {
 }
 
 /** Storages that require a shell, hold it as optional on one row of two, and lack it, with the ids of the shelled rows. */
-function dunes(world: World) {
+interface Dunes {
+  readonly shelled: Storage<typeof Shelled>;
+  readonly either: Storage<typeof Either>;
+  readonly bare: Storage<typeof Bare>;
+  readonly required: EntityId;
+  readonly optional: EntityId;
+}
+
+function dunes(): Dunes {
+  const world = createWorld();
   const shelled = register(world, Shelled);
   const either = register(world, Either);
   const bare = register(world, Bare);
@@ -50,8 +59,10 @@ function dunes(world: World) {
 
 /** Uses the shell in every form that has a lowering, in a body the optimizer hoists columns for. */
 function hoisted(): unknown {
-  const { shelled, either, bare, required, optional } = dunes(createWorld());
+  const { shelled, either, bare, required, optional } = dunes();
   let trace = "";
+  // Nested as they are caught: naming an error, or pushing it to an array, would keep the columns from being hoisted.
+  let thrown: unknown[] = [];
 
   // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
   each([shelled, either, bare], (e: DuneView) => {
@@ -70,31 +81,38 @@ function hoisted(): unknown {
     try {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- a non-null slot of an absent component is the read under test
       trace += `,${e.DuneShell!.hp}`;
-    } catch {
+    } catch (error) {
       trace += ",no read";
+      thrown = [thrown, error];
     }
     try {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- a non-null slot of an absent component is the write under test
       e.DuneShell!.hp = 50;
-    } catch {
+    } catch (error) {
       trace += ",no write";
+      thrown = [thrown, error];
     }
     try {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- a non-null slot of an absent component is the pattern under test
       const { hp, shut: closed } = e.DuneShell!;
       trace += `,${hp},${closed}`;
-    } catch {
+    } catch (error) {
       trace += ",no pattern";
+      thrown = [thrown, error];
     }
   });
 
-  return [trace, get(shelled, required, Shell.hp), get(either, optional, Shell.hp)];
+  return [
+    trace,
+    thrown.flat(Infinity).map(nameOf),
+    get(shelled, required, Shell.hp),
+    get(either, optional, Shell.hp),
+  ];
 }
 
 /** Uses the shell beside calls that could grow a storage, and names the errors its uses throw. */
 function reallocSafe(): unknown {
-  const world = createWorld();
-  const { shelled, either, bare, required, optional } = dunes(world);
+  const { shelled, either, bare, required, optional } = dunes();
   const trace: unknown[] = [];
 
   // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
@@ -138,8 +156,7 @@ function reallocSafe(): unknown {
 
 /** Reads a shell where no row lacks one: under a test of its presence, and over a storage without rows. */
 function unreached(): unknown {
-  const world = createWorld();
-  const { shelled, either, bare } = dunes(world);
+  const { shelled, either, bare } = dunes();
   const vacant = register(createWorld(), Bare);
   let guarded = "";
   let direct = "";
@@ -158,7 +175,7 @@ function unreached(): unknown {
 
 /** Disables the shell of the storage that holds it as optional, after which reading its field throws. */
 function disabled(): unknown {
-  const { shelled, either } = dunes(createWorld());
+  const { shelled, either } = dunes();
   const trace: unknown[] = [];
 
   each([shelled, either], (e: DuneView) => {

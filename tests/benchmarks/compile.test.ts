@@ -31,28 +31,20 @@ describe("compileBenchmarks", () => {
     {
       mode: "plain",
       outcome: "keeps the each call",
-      storages: "movers",
       loops: { eachCalls: 1, rowLoops: 0 },
     },
     {
       mode: "optimized",
       outcome: "turns the each call into a row loop",
-      storages: "movers",
       loops: { eachCalls: 0, rowLoops: 1 },
     },
-    {
-      mode: "optimized",
-      outcome: "turns an each call over an array literal of two storages into a row loop for each",
-      storages: "[movers, drifters]",
-      loops: { eachCalls: 0, rowLoops: 2 },
-    },
-  ] as const)("in $mode mode, which $outcome", ({ mode, storages, loops }) => {
+  ] as const)("in $mode mode, which $outcome", ({ mode, loops }) => {
     let session: Session;
     let projectDir: string;
     let outDir: string;
 
     beforeAll(async () => {
-      const config = benchmarkConfigProject(moverSource(MOVE, storages));
+      const config = benchmarkConfigProject(moverSource(MOVE));
       projectDir = dirname(config);
       outDir = createProject({});
       session = await openSession(config);

@@ -25,7 +25,13 @@ import {
 import { type Checker, type CheckerSymbol, declarationsOf, resolveSymbol } from "../compiler.js";
 import type { NamedComponent, Op, RowCall, RowField, RowOperands, Site } from "../facts.js";
 import type { NodeTable } from "../nodes.js";
-import { declarationKind, type InlineCallback, isTypeOnly, skipErased } from "../syntax.js";
+import {
+  declarationKind,
+  type InlineCallback,
+  isTypeOnly,
+  listedStorages,
+  skipErased,
+} from "../syntax.js";
 import { stringLiteralValue } from "./checker-fields.js";
 import { consultedType } from "./consulted.js";
 import { forEachDeferred, forEachEvaluated, isNestedFunction } from "./evaluated.js";
@@ -208,8 +214,9 @@ async function iteratedConsts(
   const call = fn.parent;
   const [storages] = isCallExpression(call) ? call.arguments : [];
   if (site.op !== "each" || storages === undefined) return [];
-  const listed = isArrayLiteralExpression(storages) ? storages.elements : [storages];
-  return await Promise.all(listed.map(async (storage) => await constBinding(checker, storage)));
+  return await Promise.all(
+    listedStorages(storages).map(async (storage) => await constBinding(checker, storage)),
+  );
 }
 
 /**
@@ -267,7 +274,7 @@ interface ReaderScope {
 }
 
 /** What the first argument of a call names. */
-type Handle = Pick<RowCall, "form" | "elements">;
+type NamedHandle = Pick<RowCall, "form" | "elements">;
 
 class RowCallReader {
   readonly #scope: ReaderScope;
@@ -290,7 +297,7 @@ class RowCallReader {
     if (handle === undefined || entity === undefined) return undefined;
     if (!(await this.#isCurrentEntity(entity))) return undefined;
     const [named, operands, ndebugBound] = await Promise.all([
-      this.#handle(handle),
+      this.#namedHandle(handle),
       this.#operands(op, rest),
       bindsNdebug(this.#scope.checker, call),
     ]);
@@ -325,7 +332,7 @@ class RowCallReader {
    * @throws When a consulted declaration's source file is no longer available, or the compiler
    *   process has exited.
    */
-  async #handle(handle: Expression): Promise<Handle | undefined> {
+  async #namedHandle(handle: Expression): Promise<NamedHandle | undefined> {
     const { checker, files, roots, iterated } = this.#scope;
     // Consulted for a storage too: another module can export the iterated one under this name.
     const [type, matches] = await Promise.all([

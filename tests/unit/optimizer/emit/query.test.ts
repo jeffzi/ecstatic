@@ -7,6 +7,7 @@ import {
   everyMode,
   everyRun,
   MODES,
+  NAME_OF_SOURCE,
   RUN_TIMEOUT_MS,
   type RunCase,
 } from "./emit-project.js";
@@ -24,11 +25,7 @@ const COMPONENT_LOOKUP = /componentByName|optionalBitLookup/u;
 const QUERY_PRELUDE = `import { archetype, component, query } from "../src/ecstatic/index.js";
 import { Boost, Stunned } from "./schema.js";
 
-/** The constructor name of \`error\`, or its type when it is no \`Error\`. */
-function nameOf(error: unknown): string {
-    return error instanceof Error ? error.constructor.name : typeof error;
-}
-
+${NAME_OF_SOURCE}
 `;
 
 /**

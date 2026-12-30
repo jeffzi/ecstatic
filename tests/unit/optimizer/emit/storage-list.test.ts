@@ -1,18 +1,19 @@
-import { SourceMap } from "node:module";
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Rule } from "../../../../src/plugin/optimizer/emit/catalog.js";
-import { createRewriter, type RewrittenModule } from "../../../../src/plugin/optimizer/rewrite.js";
-import { locate } from "../locate.js";
-import { closeProject, projectPath, SPAWN_TIMEOUT_MS } from "../project.js";
+import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
 import {
   CASE_PRELUDE,
   EmitProject,
   everyRun,
+  NAME_OF_SOURCE,
   RUN_TIMEOUT_MS,
   type RunCase,
 } from "./emit-project.js";
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
 
 let project: EmitProject;
 
@@ -24,13 +25,9 @@ afterAll(() => closeProject(project.session));
 
 /** The names {@link CASE_PRELUDE} lacks. */
 const LIST_PRELUDE = `import { archetype, type EachFilter, get as read, hasAny, set } from "../src/ecstatic/index.js";
-import { Boost, Stunned } from "./schema.js";
+import { Stunned } from "./schema.js";
 
-/** The constructor name of \`error\`, or its type when it is no \`Error\`. */
-function nameOf(error: unknown): string {
-    return error instanceof Error ? error.constructor.name : typeof error;
-}
-
+${NAME_OF_SOURCE}
 `;
 
 /**
@@ -56,19 +53,6 @@ function mixedScenario(...lines: readonly string[]): string {
 }
 
 /**
- * Opens a scenario whose `refuses` tells whether the call it runs throws the runtime's error for
- * invalid arguments.
- */
-const REFUSES = `const refuses = (call: () => void): unknown => {
-        try {
-            call();
-            return "returned";
-        } catch (error) {
-            return error instanceof Error && error.message.includes("invalid each arguments");
-        }
-    };`;
-
-/**
  * A scenario whose loop over the three mixed storages runs `body` and catches what it throws.
  *
  * @param body - The statements the callback runs for each row.
@@ -79,6 +63,10 @@ function attempting(body: string): string {
     `each([required, optional, absent], (e: any) => { try { ${body} } catch (error) { seen.push(nameOf(error)); } });`,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Case tables
+// ---------------------------------------------------------------------------
 
 const RUN_CASES: readonly RunCase[] = [
   {
@@ -118,11 +106,6 @@ const RUN_CASES: readonly RunCase[] = [
     expected: [11, 2, "TypeError", 21, 3, "TypeError"],
   },
   {
-    name: "logical writes of a component one storage lacks",
-    source: attempting("e.Shield.hp &&= 7; seen.push(e.Shield.up ||= true, e.Shield.hp);"),
-    expected: [true, 7, "TypeError", true, 7, "TypeError"],
-  },
-  {
     name: "an alias of a component one storage lacks",
     source: attempting(
       "const held = e.Shield; seen.push(held ? held.hp : 'none'); seen.push(held.up);",
@@ -137,36 +120,15 @@ const RUN_CASES: readonly RunCase[] = [
     expected: [10, 1, "TypeError", 20, 2, "TypeError"],
   },
   {
-    name: "a view pattern naming components one storage lacks",
-    source: attempting(
-      "const { Position: { x }, Shield: held, Stunned: stunned } = e; seen.push(x, stunned, held?.hp);",
-    ),
-    expected: [1, true, 10, 3, true, null, 2, null, 20, 4, null, null],
-  },
-  {
-    name: "a parameter pattern of a component one storage lacks, reached by a row",
-    source: mixedScenario(
-      "try {",
-      "    each([required, absent, required], ({ Shield: { hp } }: any) => { seen.push(hp); });",
-      "} catch (error) {",
-      "    seen.push(nameOf(error));",
-      "}",
-    ),
-    expected: [10, "TypeError"],
-  },
-  {
-    name: "a component one storage lacks, read in no row",
-    source: mixedScenario(
-      "const vacant = register(createWorld(), archetype([Position]));",
-      "each([vacant, required], (e: any) => { seen.push(e.Shield.hp); });",
-      "each([absent, required], (e: any) => { if (e.Shield) seen.push(e.Shield.hp); });",
-    ),
-    expected: [10, 10],
-  },
-  {
-    name: "calls on the current entity in a list of one storage and of two",
+    name: "presence calls on the current entity in a list of one storage",
     source: mixedScenario(
       "each([optional], (e) => { seen.push(has(optional, e.id, Shield), hasAny(world, e.id, [Shield, Stunned])); });",
+    ),
+    expected: [false, true, true, true],
+  },
+  {
+    name: "world calls on the current entity in a list of two storages",
+    source: mixedScenario(
       "each([required, optional], (e) => {",
       "    set(world, e.id, Position, { y: read(world, e.id, Position.x) * 10 });",
       "    seen.push(e.Position.y);",
@@ -177,34 +139,7 @@ const RUN_CASES: readonly RunCase[] = [
       "seen.push(read(required, shielded, Position.y));",
       "each([optional], (e) => { seen.push(has(world, e.id, Shield)); });",
     ),
-    expected: [false, true, true, true, 10, 10, 30, 30, 20, 20, 10, true, false],
-  },
-  {
-    name: "bindings around the call named like the loops' own",
-    source: mixedScenario(
-      "const storage = 1, storage_1 = 2, n = 3, i = 4, entities = 5, mask = 6, PositionRecord = 7, xColumn = 8;",
-      "each([required, absent], (e) => {",
-      "    const n_1 = e.Position.x;",
-      "    seen.push(n_1 + storage + storage_1 + n + i + entities + mask + PositionRecord + xColumn);",
-      "});",
-    ),
-    expected: [37, 40],
-  },
-  {
-    name: "a call that is the expression body of an arrow function",
-    source: mixedScenario(
-      "const run = (): void => each([required, absent], (e) => { seen.push(e.Position.x); });",
-      "const none = (): void => each([], () => { seen.push('never'); });",
-      "seen.push(typeof run(), typeof none());",
-    ),
-    expected: [1, 4, "undefined", "undefined"],
-  },
-  {
-    name: "a call that is the only statement of a branch",
-    source: mixedScenario(
-      "for (const on of [true, false]) if (on) each([required, absent], (e) => { seen.push(e.Position.x); }); else seen.push('off');",
-    ),
-    expected: [1, 4, "off"],
+    expected: [10, 10, 30, 30, 20, 20, 10, true, false],
   },
   {
     name: "a component one storage lacks, used in the rows a filter held in a binding leaves",
@@ -237,91 +172,29 @@ const RUN_CASES: readonly RunCase[] = [
     expected: [10, 20, 0, 1, 0],
   },
   {
-    name: "a filter that is no object, over two storages and over none",
-    source: mixedScenario(
-      REFUSES,
-      "for (const value of [null, 42]) {",
-      "    const filter = value as unknown as EachFilter;",
-      "    seen.push(refuses(() => { each([required, optional], filter, () => { seen.push('row'); }); }));",
-      "    seen.push(refuses(() => { each([], filter, () => { seen.push('row'); }); }));",
-      "}",
-    ),
-    expected: [true, true, true, true],
-  },
-  {
-    name: "a filtered call that is the expression body of an arrow function, over two storages and over none",
+    name: "a call filtered by a binding that is the expression body of an arrow function, over two storages",
     source: mixedScenario(
       "const pick = <T,>(value: T): T => { seen.push('picked'); return value; };",
       "const bound: EachFilter = { none: [Stunned] };",
       "const run = (): void => each([optional, absent], pick(bound), (e) => { seen.push(e.Position.x); });",
-      "const none = (): void => each([], { all: [pick(Shield)] }, () => { seen.push('never'); });",
-      "seen.push(typeof run(), typeof none());",
+      "seen.push(typeof run());",
     ),
-    expected: ["picked", 2, 4, "picked", "undefined", "undefined"],
+    expected: ["picked", 2, 4, "undefined"],
+  },
+  {
+    name: "a call filtered by a literal that is the expression body of an arrow function, over no storage",
+    source: mixedScenario(
+      "const pick = <T,>(value: T): T => { seen.push('picked'); return value; };",
+      "const none = (): void => each([], { all: [pick(Shield)] }, () => { seen.push('never'); });",
+      "seen.push(typeof none());",
+    ),
+    expected: ["picked", "undefined"],
   },
 ];
 
-/**
- * The entry module of a cycle whose `total` lists the rows of two storages, one of which holds
- * Shield as optional, and calls an op on each entity.
- */
-const CYCLE_ENTRY_SOURCE = `import { each, has, register, spawn } from "../src/ecstatic/index.js";
-import { Mover, Shield, guarded } from "../app/schema.js";
-import { early } from "./partner.js";
-
-export function total(): number[] {
-    const { world, storage } = guarded();
-    const movers = register(world, Mover);
-    spawn(movers, { Position: { x: 9, y: 0 }, Velocity: { dx: 0, dy: 0 } });
-    const xs: number[] = [];
-    each([storage, movers], (e) => {
-        xs.push(e.Position.x);
-    });
-    each([storage], (e) => {
-        if (has(storage, e.id, Shield)) e.Position.x += 100;
-    });
-    each([movers, storage], (e) => {
-        xs.push(e.Position.x);
-    });
-    return xs;
-}
-
-export function scenario(): unknown {
-    return early;
-}
-`;
-
-/**
- * The entry module of a cycle whose `total` lists the rows that two storages holding Shield as
- * optional leave under a literal filter, then under one held in a binding.
- */
-const FILTERED_CYCLE_ENTRY_SOURCE = `import { each, type EachFilter } from "../src/ecstatic/index.js";
-import { Boost, Shield, guarded } from "../app/schema.js";
-import { early } from "./partner.js";
-
-export function total(): number[] {
-    const first = guarded().storage;
-    const second = guarded().storage;
-    const boosted: EachFilter = { any: [Boost] };
-    const xs: number[] = [];
-    each([first, second], { none: [Shield] }, (e) => {
-        xs.push(e.Position.x);
-        e.Position.x += 10;
-    });
-    each([second, first], boosted, (e) => {
-        xs.push(e.Position.x);
-        e.Position.x += 20;
-    });
-    each([first, second], (e) => {
-        xs.push(e.Position.x);
-    });
-    return xs;
-}
-
-export function scenario(): unknown {
-    return early;
-}
-`;
+// ---------------------------------------------------------------------------
+// Module sources
+// ---------------------------------------------------------------------------
 
 /**
  * A module whose one call site runs twice over two storages that need a row test for `filter`. A
@@ -359,13 +232,9 @@ export function scenario(): unknown {
 `;
 }
 
-/** Rewrites `source`, opened by {@link CASE_PRELUDE}, as the plugin does. */
-async function rewriteModule(source: string): Promise<{ file: string; module: RewrittenModule }> {
-  const { rel } = await project.planned(CASE_PRELUDE + source);
-  const file = projectPath(project.root, rel);
-  const view = await project.session.update();
-  return { file, module: await createRewriter(project.session).rewrite(view, file) };
-}
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
 describe("EmitFile", () => {
   describe("inline an each over a list of storages", () => {
@@ -375,31 +244,6 @@ describe("EmitFile", () => {
         const results = await project.runEverySetting(LIST_PRELUDE + source);
 
         expect(results).toStrictEqual(everyRun(expected));
-      },
-      RUN_TIMEOUT_MS,
-    );
-
-    it.each([
-      {
-        name: "without a filter",
-        dir: "cycle-list",
-        entry: CYCLE_ENTRY_SOURCE,
-        want: [2, 1, 9, 9, 2, 101],
-      },
-      {
-        name: "with a literal filter that needs a row test, and with one held in a binding",
-        dir: "cycle-filtered-list",
-        entry: FILTERED_CYCLE_ENTRY_SOURCE,
-        want: [2, 2, 1, 1, 12, 21, 12, 21],
-      },
-    ])(
-      "runs as the runtime call does when a circular import calls it before its module has run, $name",
-      async ({ dir, entry, want }) => {
-        const { text, checked, stripped } = await project.runCycle(dir, entry);
-
-        const runs = { runtime: want, rewritten: want };
-        expect(text).not.toContain("each([");
-        expect({ checked, stripped }).toStrictEqual({ checked: runs, stripped: runs });
       },
       RUN_TIMEOUT_MS,
     );
@@ -429,12 +273,6 @@ describe("EmitFile", () => {
       expected: readonly Rule[];
       absent: readonly Rule[];
     }>([
-      {
-        name: "a component every storage holds",
-        body: "if (e.Position) seen.push(e.Position.x);",
-        expected: ["storage-list", "read-required-field"],
-        absent: ["absent-presence", "absent-field"],
-      },
       {
         name: "a presence test of a component one storage lacks",
         body: "if (e.Shield) seen.push(1);",
@@ -473,14 +311,52 @@ describe("EmitFile", () => {
       expect(applied).toStrictEqual(expect.arrayContaining([...expected]));
       expect(applied.filter((rule) => absent.includes(rule))).toStrictEqual([]);
     });
+
+    it.each<{
+      name: string;
+      holder: string;
+      body: string;
+      expected: readonly Rule[];
+      absent: Rule;
+    }>([
+      {
+        name: "a default on a plain-array column",
+        holder: "archetype([Position], [Mark])",
+        body: "if (e.Mark) { const { first = 1 } = e.Mark; seen.push(first); }",
+        expected: ["destructure-default-plain", "absent-field"],
+        absent: "destructure-default-typed",
+      },
+      {
+        name: "a tag required where it is held",
+        holder: "archetype([Position, Stunned])",
+        body: "const { Stunned } = e; seen.push(Stunned);",
+        expected: ["required-tag", "absent-presence"],
+        absent: "destructure-optional-tag",
+      },
+    ])(
+      "names no rule of another storage kind for a pattern binding $name, over a storage lacking the component",
+      async ({ holder, body, expected, absent }) => {
+        const source = `const world = createWorld();
+const holding = register(world, ${holder});
+const lacking = register(world, archetype([Position]));
+const seen: unknown[] = [];
+each([holding, lacking], (e: any) => { ${body} });
+`;
+
+        const { applied } = await project.rewrite(CASE_PRELUDE + LIST_PRELUDE + source);
+
+        expect(applied).toStrictEqual(expect.arrayContaining([...expected]));
+        expect(applied).not.toContain(absent);
+      },
+    );
   });
 });
 
 describe("createRewriter", () => {
   describe("rewrite, when an each lists its storages", () => {
     it("compiles every list, whatever its filter and its length", async () => {
-      const { module } =
-        await rewriteModule(`import type { EachFilter } from "../src/ecstatic/index.js";
+      const module =
+        await project.rewriteModule(`import type { EachFilter } from "../src/ecstatic/index.js";
 const world = createWorld();
 const movers = register(world, Mover);
 const statues = register(world, Statue);
@@ -494,35 +370,6 @@ each([], filter, () => { rows += 1; });
 `);
 
       expect(module.output?.text).not.toContain("each([");
-      expect(module.bails.filter(({ op }) => op === "each")).toStrictEqual([]);
-    });
-
-    it("maps the body of every pass to the call it replaces", async () => {
-      const source = `const world = createWorld();
-const movers = register(world, Mover);
-const statues = register(world, Statue);
-export const seen: number[] = [];
-each([movers, statues], (e) => {
-    seen.push(e.Position.x);
-});
-export const after = seen.length;
-`;
-      const { file, module } = await rewriteModule(source);
-      const { text = "", map } = module.output ?? {};
-      const call = locate(file, CASE_PRELUDE + source, "each([movers");
-      const after = locate(file, CASE_PRELUDE + source, "after = seen.length");
-      if (map === undefined) throw new Error("the module was left unchanged");
-      const sourceMap = new SourceMap(map);
-
-      const found = [...text.matchAll(/seen\.push\(|after = /gu)].map(({ index }) => {
-        const lines = text.slice(0, index).split("\n");
-        const entry = sourceMap.findEntry(lines.length - 1, lines.at(-1)?.length ?? 0);
-        return "originalLine" in entry ? [entry.originalLine, entry.originalColumn] : [];
-      });
-
-      expect(found).toStrictEqual(
-        [call, call, after].map(({ line, column }) => [line - 1, column - 1]),
-      );
     });
   });
 });

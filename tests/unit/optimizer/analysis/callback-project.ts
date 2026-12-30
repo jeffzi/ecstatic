@@ -17,6 +17,7 @@ import { sourceFileName } from "../../../../src/plugin/optimizer/compiler.js";
 import {
   type Callback,
   type NodeID,
+  type Operand,
   opByName,
   type Position,
   type Site,
@@ -382,22 +383,21 @@ export interface WantUse {
   readonly field?: string;
   readonly alias?: boolean;
   readonly absent?: true;
-  readonly slotOperand?: "left" | "right";
+  readonly slotOperand?: Operand;
 }
 
 /** A view use with the start offset of its node in place of its node ID. */
-export function useAt(
-  table: NodeTable,
-  { node, ...use }: ViewUse,
-): Omit<ViewUse, "node"> & { offset: number } {
+export interface LocatedUse extends Omit<ViewUse, "node"> {
+  readonly offset: number;
+}
+
+/** Replaces the node ID of a view use with the start offset of that node in `table`. */
+export function useAt(table: NodeTable, { node, ...use }: ViewUse): LocatedUse {
   return { ...use, offset: nodeOffset(table, node) };
 }
 
 /** The view use `want` describes, located in `located`. */
-export function wantedUse(
-  located: Located,
-  { mark, ...want }: WantUse,
-): Omit<ViewUse, "node"> & { offset: number } {
+export function wantedUse(located: Located, { mark, ...want }: WantUse): LocatedUse {
   return {
     kind: want.kind,
     comp: want.comp ?? "",

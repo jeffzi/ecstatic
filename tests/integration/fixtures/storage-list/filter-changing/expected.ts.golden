@@ -14,8 +14,10 @@ import {
   despawn,
   each,
   type EachFilter,
+  type EntityId,
   register,
   spawn,
+  type Storage,
 } from "ecstatic";
 
 const Spot = component("HiveSpot", { x: 0 });
@@ -24,19 +26,29 @@ const Comb = component("HiveComb", { cells: 0 });
 const Near = archetype([Spot], [Wax]);
 const Far = archetype([Spot, Comb], [Wax]);
 
+/** The values of a row at `x`, which holds wax when `x` is odd. */
+function waxed(x: number): { HiveSpot: { x: number }; HiveWax?: true } {
+  return { HiveSpot: { x }, ...(x % 2 === 1 ? { HiveWax: true } : {}) };
+}
+
 /** Two storages of one world, `near` with rows whose x is 1 to 4 and `far` with 11 to 14; the odd ones hold wax. */
-function hives() {
+interface Hives {
+  readonly near: Storage<typeof Near>;
+  readonly far: Storage<typeof Far>;
+  readonly victim: EntityId | undefined;
+}
+
+function hives(): Hives {
   const world = createWorld();
   const near = register(world, Near);
   const far = register(world, Far);
-  const waxed = (x: number) => ({ HiveSpot: { x }, ...(x % 2 === 1 ? { HiveWax: true } : {}) });
   for (const x of [1, 2, 3, 4]) spawn(near, waxed(x));
   const farIds = [11, 12, 13, 14].map((x) => spawn(far, waxed(x)));
   return { near, far, victim: farIds[0] };
 }
 
 /** The x of every row of both storages, in visit order. */
-function left({ near, far }: ReturnType<typeof hives>): string {
+function left({ near, far }: Hives): string {
   let xs = "";
   {
       const storage_1 = near, storage_2 = far;

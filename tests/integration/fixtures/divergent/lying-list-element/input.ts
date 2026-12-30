@@ -23,30 +23,33 @@ const OtherShape = archetype([Other]);
 /**
  * Walks a truthfully typed storage, one that a cast claims another shape for, then the first one again.
  *
- * @param rows - How many rows the lying storage holds when the walk runs.
  * @param visited - Receives the x of every row the walk visits, in visit order: 1 and 2 for the truthful storage, 10
- *   and up for the lying one.
+ *   and 11 for the lying one.
  */
-export function visit(rows: number, visited: number[]): void {
-  const world = createWorld();
-  const plain = register(world, Plain);
-  const real = register(world, RealShape);
-  for (const x of [1, 2]) spawn(plain, { QuarryStone: { x } });
-  for (let k = 0; k < rows; k++) spawn(real, { QuarryStone: { x: 10 + k } });
-  const lying = real as unknown as Storage<typeof ClaimedShape>;
+export function visit(visited: number[]): void {
+  const { plain, lying } = quarry();
 
   each([plain, lying, plain], (e) => {
     visited.push(e.QuarryStone.x);
   });
 }
 
-/** The storages a filtered walk lists: a truthful one of two rows, whose x is 1 and 2, and one of `rows`, from 10 up. */
-function quarry(rows: number) {
+/**
+ * The storages a walk lists, of two rows each: `plain`, whose x is 1 and 2, and `real`, whose x is 10 and 11. `lying`
+ * is `real` through a cast that claims another shape.
+ */
+interface Quarry {
+  readonly plain: Storage<typeof Plain>;
+  readonly real: Storage<typeof RealShape>;
+  readonly lying: Storage<typeof ClaimedShape>;
+}
+
+function quarry(): Quarry {
   const world = createWorld();
   const plain = register(world, Plain);
   const real = register(world, RealShape);
   for (const x of [1, 2]) spawn(plain, { QuarryStone: { x } });
-  for (let k = 0; k < rows; k++) spawn(real, { QuarryStone: { x: 10 + k } });
+  for (const x of [10, 11]) spawn(real, { QuarryStone: { x } });
   return { plain, real, lying: real as unknown as Storage<typeof ClaimedShape> };
 }
 
@@ -54,11 +57,10 @@ function quarry(rows: number) {
  * Walks a truthfully typed storage, then one that a cast claims another shape for, under a literal filter that no row
  * of the claimed shape satisfies.
  *
- * @param rows - How many rows the lying storage holds.
  * @param visited - Receives the x of every row the walk visits, in visit order.
  */
-export function visitSkipped(rows: number, visited: number[]): void {
-  const { plain, lying } = quarry(rows);
+export function visitSkipped(visited: number[]): void {
+  const { plain, lying } = quarry();
 
   each([plain, lying, plain], { none: [Claimed] }, (e) => {
     visited.push(e.QuarryStone.x);
@@ -68,11 +70,10 @@ export function visitSkipped(rows: number, visited: number[]): void {
 /**
  * Walks a truthfully typed storage, then one that a cast claims another shape for, under a filter held in a binding.
  *
- * @param rows - How many rows the lying storage holds.
  * @param visited - Receives the x of every row the walk visits, and 0 each time a pass reads the filter.
  */
-export function visitBound(rows: number, visited: number[]): void {
-  const { plain, lying } = quarry(rows);
+export function visitBound(visited: number[]): void {
+  const { plain, lying } = quarry();
   const filter: EachFilter = {
     get all() {
       visited.push(0);
@@ -89,22 +90,15 @@ export function visitBound(rows: number, visited: number[]): void {
  * Walks two storages under a literal filter whose element claims a component neither holds and is one that `real`
  * holds.
  *
- * @param agreesFirst - Whether the storage the claim is true of is listed first.
  * @param visited - Receives the x of every row the walk visits, in visit order.
  */
-export function visitLyingFilter(agreesFirst: boolean, visited: number[]): void {
-  const { plain, real } = quarry(2);
+export function visitLyingFilter(visited: number[]): void {
+  const { plain, real } = quarry();
   const lie = Real as unknown as typeof Claimed;
 
-  if (agreesFirst) {
-    each([plain, real], { none: [lie] }, (e) => {
-      visited.push(e.QuarryStone.x);
-    });
-  } else {
-    each([real, plain], { none: [lie] }, (e) => {
-      visited.push(e.QuarryStone.x);
-    });
-  }
+  each([plain, real], { none: [lie] }, (e) => {
+    visited.push(e.QuarryStone.x);
+  });
 }
 
 /** What a walk left: the message of the error it threw, the x of each original row, and the later storage's row count. */
@@ -115,13 +109,12 @@ export interface ListOutcome {
 }
 
 /**
- * Walks two storages, spawning into the second through a cast that claims a shape neither has, between two writes.
+ * Walks two storages. The first row visited in the second one spawns into that storage, between two writes, through a
+ * cast that claims a shape neither storage has.
  *
- * @param x - The x, after the first write, of the row that spawns: 101 or 102 in the first storage, 103 or 104 in the
- *   second.
  * @returns What the walk left.
  */
-export function spawnThroughLie(x: number): ListOutcome {
+export function spawnThroughLie(): ListOutcome {
   const world = createWorld();
   const plain = register(world, Plain);
   const real = register(world, RealShape);
@@ -133,7 +126,7 @@ export function spawnThroughLie(x: number): ListOutcome {
   try {
     each([plain, real], (e) => {
       e.QuarryStone.x += 100;
-      if (e.QuarryStone.x === x) spawn(lie);
+      if (e.QuarryStone.x === 104) spawn(lie);
       e.QuarryStone.x += 1000;
     });
   } catch (caught) {

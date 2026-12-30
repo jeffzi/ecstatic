@@ -164,15 +164,16 @@ holds the first resolution in place whatever the form, and
 keeps compiled code from holding a column in a local.
 
 **A storage list is one call that does the work of several.** `each([a, b], …)` runs one callback
-over the storages its caller names. It resolves no target, so none of what the query group prices
-applies. What a list adds to a pass is entering each storage, resolving a filter against each one,
-and a callback that meets a view of another hidden class in each. The
-[storage-list benchmarks](specifications/storage-list.md) vary the number of storages, 2 and 4, and
-keep N fixed, so a change between the two is the cost of a storage and not of more rows. The other
-way to write the pass is one `each()` call per storage, whose callbacks each meet one kind of view.
-Every list benchmark therefore has a `_separate` counterpart written that way, over the same world
-with the same callback and filter. The pair shows whether the shorter form costs anything, and a
-regression that moves only the list benchmark lies in how `each()` handles a list.
+over the storages its caller names. It resolves no target, so the query group's resolution and
+caching costs do not apply. Two costs are shared with a query: entering each storage, and a callback
+that meets a view of a different hidden class in each. A filtered list also resolves its filter
+against each storage. The [storage-list benchmarks](specifications/storage-list.md) vary the number
+of storages, 2 and 4, and keep N fixed. A change between the two is therefore the cost of a storage,
+not of more rows. The other way to write the pass is one `each()` call per storage, whose callbacks
+each meet one kind of view. Every list benchmark therefore has a `_separate` counterpart written
+that way, over the same world, with the same filter and a copy of the callback in each call. The
+pair shows whether the shorter form costs anything, and a regression that moves only the list
+benchmark lies in how `each()` handles a list.
 
 **No add/remove component benchmarks.** ecstatic archetypes are static — component lists are fixed
 at definition time. There are no archetype transitions and no runtime component mutation. This

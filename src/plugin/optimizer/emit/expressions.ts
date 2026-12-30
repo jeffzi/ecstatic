@@ -102,6 +102,16 @@ export function constStatement(declarations: readonly VariableDeclaration[]): St
 }
 
 /**
+ * A `const` statement for a list of declarations that may be empty.
+ *
+ * @param declarations - What it declares.
+ * @returns The statement in a list of its own, or `[]` without declarations.
+ */
+export function constStatements(declarations: readonly VariableDeclaration[]): Statement[] {
+  return declarations.length === 0 ? [] : [constStatement(declarations)];
+}
+
+/**
  * A `let` statement.
  *
  * @param declarations - What it declares.

@@ -6,21 +6,21 @@ Shared constants (`N`) are defined in [parameters](parameters.md); the `sink` ac
 explained in the [benchmark conventions](../rationale.md#conventions). Why the group exists is in
 the [design decisions](../rationale.md#design-decisions).
 
-Each benchmark runs one callback over the entities of two or four storages. The group varies four
-things:
+Each benchmark runs the same callback body over the entities of two or four storages. The group
+varies four things:
 
 - **The number of storages**, 2 or 4.
 - **The filter and its form.** `filtered` writes the filter in the call. `filtered_const` passes one
   the module builds once. The rest take no filter.
 - **A call in the body.** `helper_call` passes each value through a function.
 - **How the storages are passed.** A benchmark passes them as one list, `each([a, b], …)`. Its
-  `_separate` counterpart makes one `each()` call per storage, in list order, with the same callback
-  and filter.
+  `_separate` counterpart makes one `each()` call per storage, in list order, each with its own copy
+  of the callback and the same filter.
 
 The rationales below describe the plain suite, where every call is a runtime `each()`. In the
-optimized suite, every call is compiled into loops that read columns without a view, and one loop
-runs per storage, whether the call takes a list or a single storage. A gap between a benchmark and
-its counterpart there compares the two ways of compiling the same pass.
+optimized suite, every call is compiled into loops that read columns without a view. One loop runs
+per storage, whether the call takes a list or a single storage. A gap between a benchmark and its
+counterpart there compares the two ways of compiling the same pass.
 
 Every storage-list benchmark runs against a bare world. Its only storages are the ones the benchmark
 lists, each of another archetype that holds `Position`, and they share N entities evenly. The
@@ -155,10 +155,10 @@ each([a, b], (e) => sink += scale(e.Position.x))
 ```
 
 **Rationale:** The call to `scale` is what makes this body hazard-bearing. A call in the body could
-spawn past the capacity of any listed storage and reallocate its columns, so code compiled from this
-pass cannot hold a column in a local across it. The world and the storages are those of
-[across_2arch](#across_2arch), and the call is the only difference, so the pair shows what a hazard
-costs the pass. `scale` is a module-level function so the call stays a call in the source.
+spawn past the capacity of any listed storage and reallocate its columns. Code compiled from this
+pass therefore cannot hold a column in a local across the call. The world and the storages are those
+of [across_2arch](#across_2arch), and the call is the only difference, so the pair shows what a
+hazard costs the pass. `scale` is a module-level function so the call stays a call in the source.
 
 ---
 

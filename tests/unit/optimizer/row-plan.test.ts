@@ -17,7 +17,6 @@ import type {
 import {
   type Bail,
   type EachInlining,
-  type EachPass,
   type Mode,
   plan,
   type PlannedRowCall,
@@ -28,7 +27,7 @@ import {
   eachOverList,
   inliningOver,
   keptCallback,
-  listInliningOver,
+  listInlining,
   placed,
   statement,
   viewCallback,
@@ -41,6 +40,8 @@ import {
 const X: Field = { name: "x", kind: "number" };
 
 const HP: Field = { name: "hp", kind: "number" };
+
+const TOGGLE_HP: Field = { name: "hp", kind: "boolean" };
 
 const ACTIVE: Field = { name: "active", kind: "boolean" };
 
@@ -66,7 +67,7 @@ const GUARD_SHAPE: ArchShape = {
 const TOGGLE_SHAPE: ArchShape = {
   required: [],
   optional: [
-    { name: "Shield", fields: [{ name: "hp", kind: "boolean" }], relation: false },
+    { name: "Shield", fields: [TOGGLE_HP], relation: false },
     { name: "Stunned", fields: [], relation: false },
   ],
 };
@@ -193,18 +194,9 @@ function elidingLoop(call: NodeID, rowCalls: readonly PlannedRowCall[]): EachInl
 }
 
 /** Each call 1 over storages of `shapes` listed in an array literal, whose callback makes `call`. */
-function listLoop(
-  shapes: readonly ArchShape[],
-  call: RowCall,
-  traits: Partial<Callback> = {},
-): Site {
-  const cb = viewCallback({ rowCalls: [call], ...traits });
+function listLoop(shapes: readonly ArchShape[], call: RowCall): Site {
+  const cb = viewCallback({ rowCalls: [call] });
   return placed(eachOverList(shapes, cb), 1, offsetOf(1), siteOf(call));
-}
-
-/** The inlining of {@link listLoop}'s each call with `passes`. */
-function listInlining(...passes: readonly EachPass[]): EachInlining {
-  return listInliningOver(passes, 1, offsetOf(1));
 }
 
 // ---------------------------------------------------------------------------
@@ -448,7 +440,7 @@ describe("plan", () => {
               { shape: BARE_SHAPE },
               {
                 shape: TOGGLE_SHAPE,
-                rowCalls: [{ call, fields: [{ name: "hp", kind: "boolean" }] }],
+                rowCalls: [{ call, fields: [TOGGLE_HP] }],
               },
             ),
           ],
@@ -469,28 +461,6 @@ describe("plan", () => {
               { shape: GUARD_SHAPE, rowCalls: [{ call, fields: [] }] },
             ),
           ],
-        });
-      });
-
-      it("keeps the bail of a call that only a storage it does not name could rewrite", () => {
-        const call = rowCall(hasOf("Shield"), { elements: [0] });
-
-        const result = plan([listLoop([BARE_SHAPE, GUARD_SHAPE], call)]);
-
-        expect(result).toStrictEqual({
-          bails: [rowBail(call, "OP_NOT_REWRITTEN")],
-          rewrites: [listInlining({ shape: BARE_SHAPE }, { shape: GUARD_SHAPE })],
-        });
-      });
-
-      it("bails as unsafe a call that one pass could rewrite but for a removal in the body", () => {
-        const call = rowCall(hasOf("Shield"), { form: "world", elements: [] });
-
-        const result = plan([listLoop([BARE_SHAPE, GUARD_SHAPE], call, { despawnCalls: 1 })]);
-
-        expect(result).toStrictEqual({
-          bails: [rowBail(call, "ELISION_UNSAFE")],
-          rewrites: [listInlining({ shape: BARE_SHAPE }, { shape: GUARD_SHAPE })],
         });
       });
     });

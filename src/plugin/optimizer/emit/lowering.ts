@@ -502,11 +502,21 @@ export class Lowering {
   }
 
   /**
+   * Whether the storage lacks a component that another listed storage holds.
+   *
+   * @param comp - The component's name.
+   * @returns Whether the storage lacks it, in which case {@link Lowering.isOptional} holds too.
+   */
+  isAbsent(comp: string): boolean {
+    return this.#absent.has(comp);
+  }
+
+  /**
    * The field a use reads or writes.
    *
    * @param use - The view use.
    * @returns The field of the component the loop reads. A field of a component the storage lacks
-   *   has no column, and is one that needs neither decoding nor a pattern's default.
+   *   has no column, and is one that needs no decoding.
    * @throws Error when that component is unknown or has no such field.
    */
   field(use: ViewUse): Field {

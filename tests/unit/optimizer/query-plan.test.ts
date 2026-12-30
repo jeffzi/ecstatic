@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type {
   Callback,
-  Component,
   NodeID,
   Return,
   RowCall,
@@ -10,13 +9,7 @@ import type {
   ViewEscape,
 } from "../../../src/plugin/optimizer/facts.js";
 import { plan, type QueryInlining } from "../../../src/plugin/optimizer/plan.js";
-import { at, bailAt, placed, queryOver, statement, viewCallback } from "./plan-sites.js";
-
-const POSITION: Component = {
-  name: "Position",
-  fields: [{ name: "x", kind: "number" }],
-  relation: false,
-};
+import { at, bailAt, placed, POSITION, queryOver, statement, viewCallback } from "./plan-sites.js";
 
 /** The target `{ all: [Position], any: [Stunned] }` over module-level constants. */
 const TARGET = {

@@ -23,7 +23,7 @@ import {
 import { hasExpression } from "typescript/ast/utils";
 
 import type { CheckerSymbol } from "../compiler.js";
-import type { EscapeKind, Operand, UseKind } from "../facts.js";
+import type { EscapeKind, Operand, UseKind, ViewUse } from "../facts.js";
 import { arithmeticOperator, outermostErased, outermostWrapper, skipWrappers } from "../syntax.js";
 import {
   blockScope,
@@ -50,16 +50,8 @@ import {
 } from "./view-key.js";
 
 /** A view use found in a callback, before its node is registered. */
-export interface FoundUse {
+export interface FoundUse extends Omit<ViewUse, "node"> {
   readonly node: Node;
-  readonly kind: UseKind;
-  readonly comp: string;
-  readonly field: string;
-  readonly alias: boolean;
-  /** Set when the storage lacks `comp` and another listed storage holds it. */
-  readonly absent?: true;
-  /** The operand of a `compare` use's comparison that is the slot; absent for every other kind. */
-  readonly slotOperand?: Operand;
 }
 
 /** A view escape found in a callback, before its nodes are registered. */

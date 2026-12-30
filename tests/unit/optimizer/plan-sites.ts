@@ -3,15 +3,25 @@
 import type {
   ArchShape,
   Callback,
+  Component,
+  EscapeKind,
   NodeID,
   Op,
   Position,
   QueryTarget,
   Reason,
   Site,
+  ViewEscape,
   ViewFacts,
 } from "../../../src/plugin/optimizer/facts.js";
 import type { Bail, EachInlining, EachPass } from "../../../src/plugin/optimizer/plan.js";
+
+/** A `Position` component holding the one number field `x`. */
+export const POSITION: Component = {
+  name: "Position",
+  fields: [{ name: "x", kind: "number" }],
+  relation: false,
+};
 
 /** The view facts of a storage the callback does nothing with its view in. */
 const CLEAN_VIEW: ViewFacts = { uses: [], escapes: [] };
@@ -47,12 +57,13 @@ export function inliningOver(shape: ArchShape, call: NodeID, offset: number): Ea
   return { ...listInliningOver([{ shape }], call, offset), arrayLiteral: false };
 }
 
+/** The hoisted inlining of each call 1 at offset 10, which lists its storages, with `passes`. */
+export function listInlining(...passes: readonly EachPass[]): EachInlining {
+  return listInliningOver(passes, 1, 10);
+}
+
 /** The hoisted inlining of the each call `call` at `offset`, which lists its storages, with `passes`. */
-export function listInliningOver(
-  passes: readonly EachPass[],
-  call: NodeID,
-  offset: number,
-): EachInlining {
+function listInliningOver(passes: readonly EachPass[], call: NodeID, offset: number): EachInlining {
   return {
     op: "each",
     call,
@@ -128,4 +139,23 @@ export function placed(site: Site, call: NodeID, offset: number, ...nested: Site
 /** The bail of the call of `op` with ID `call` at `offset` for `reason`. */
 export function bailAt(call: NodeID, offset: number, reason: Reason, op: Op = "each"): Bail {
   return { call, op, reason, pos: at(offset) };
+}
+
+/** The VIEW_ESCAPES bail of the each call `call` at `offset`, whose message names `detail`. */
+export function viewEscapes(call: NodeID, offset: number, detail: string): Bail {
+  return { ...bailAt(call, offset, "VIEW_ESCAPES"), detail };
+}
+
+/** The position at `line` and `column` of main.ts; its offset orders by line, then column. */
+export function lineColumn(line: number, column: number): Position {
+  return { file: "main.ts", offset: line * 100 + column, line, column };
+}
+
+/** A view escape of `kind` at `line` and `column` of main.ts. */
+export function escapeAt(
+  kind: Exclude<EscapeKind, "nested-loop">,
+  line: number,
+  column: number,
+): ViewEscape {
+  return { kind, node: 0, pos: lineColumn(line, column) };
 }

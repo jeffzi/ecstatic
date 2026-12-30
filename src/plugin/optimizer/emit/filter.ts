@@ -34,6 +34,7 @@ import {
   assignTo,
   binary,
   constStatement,
+  constStatements,
   debugChecks,
   debugGate,
   declaration,
@@ -174,7 +175,7 @@ export interface EvaluationParts {
 /** The elements of a call's literal filter, evaluated once ahead of the passes that read them. */
 export interface EvaluatedElements {
   /** The `const` statement evaluating every element into its temp; none without elements. */
-  readonly temps: Statement[];
+  readonly statements: Statement[];
   /**
    * The name of each element's temp by the element's node, in source order, which is the order the
    * runtime call evaluates the elements in.
@@ -201,7 +202,7 @@ export function evaluateElements(
     .map(({ node, value }) => ({ node, value, temp: names.local("element") }));
   const declarations = located.map(({ value, temp }) => declaration(temp, value));
   return {
-    temps: declarations.length === 0 ? [] : [constStatement(declarations)],
+    statements: constStatements(declarations),
     locals: new Map(located.map(({ node, temp }) => [node, temp])),
   };
 }

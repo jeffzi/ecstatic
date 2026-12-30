@@ -25,25 +25,36 @@ import {
   register,
   set,
   spawn,
+  type Storage,
+  type World,
 } from "ecstatic";
 
 const Spot = component("MirrorSpot", { x: 0, y: 0 });
 const Halo = component("MirrorHalo", { glow: 0 });
 const Song = component("MirrorSong");
 const Mark = component("MirrorMark");
+const Here = archetype([Spot], [Halo, Song, Mark]);
+const There = archetype([Spot, Halo], [Mark, Song]);
 
 /**
  * Two worlds with one storage each. The entities of both have the same ids, so a call on the current entity reaches
  * one in either world. `Halo` is optional in the near storage and required in the far one, and the bits of the tags
  * both hold differ.
- *
- * @returns The worlds, their storages, and a function reading the rows both hold.
  */
-function mirrors() {
+interface Mirrors {
+  readonly near: World;
+  readonly far: World;
+  readonly here: Storage<typeof Here>;
+  readonly there: Storage<typeof There>;
+  /** Reads every row of both storages. */
+  readonly rows: () => unknown;
+}
+
+function mirrors(): Mirrors {
   const near = createWorld();
   const far = createWorld();
-  const here = register(near, archetype([Spot], [Halo, Song, Mark]));
-  const there = register(far, archetype([Spot, Halo], [Mark, Song]));
+  const here = register(near, Here);
+  const there = register(far, There);
   const ids = [1, 2].map((x) => {
     spawn(there, { MirrorSpot: { x: x * 100 }, MirrorHalo: { glow: x * 10 }, MirrorMark: true });
     return spawn(here, { MirrorSpot: { x }, ...(x === 1 ? { MirrorSong: true } : {}) });
@@ -115,17 +126,21 @@ function throughStorages(): unknown {
 function rejected(): unknown {
   const { near, far, here, there } = mirrors();
   let trace = "";
+  // Nested as they are caught: reading an error's message, or pushing it to an array, would keep the calls from being
+  // rewritten.
+  let thrown: unknown[] = [];
 
   each([here, there], (e) => {
     trace += `${has(near, e.id, Halo)},`;
     try {
       trace += `${has(far, e.id, Halo)};`;
-    } catch {
+    } catch (error) {
       trace += "rejected;";
+      thrown = [thrown, error];
     }
   });
 
-  return trace;
+  return [trace, thrown.flat(Infinity)];
 }
 
 /** Names a storage the list holds twice, so both passes iterate it. */

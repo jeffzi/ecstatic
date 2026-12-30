@@ -27,18 +27,30 @@ import {
   register,
   set,
   spawn,
+  type Storage,
+  type World,
 } from "ecstatic";
 
 const Spot = component("ChoirSpot", { x: 0, y: 0 });
 const Robe = component("ChoirRobe", { size: 0 });
 const Solo = component("ChoirSolo");
 const Rest = component("ChoirRest");
+const Front = archetype([Spot], [Robe, Solo, Rest]);
+const Back = archetype([Spot, Robe], [Rest, Solo]);
 
 /** One world whose storages hold a robe as optional and as required, and the tags at different bits. */
-function choirs() {
+interface Choirs {
+  readonly world: World;
+  readonly front: Storage<typeof Front>;
+  readonly back: Storage<typeof Back>;
+  /** Reads every row of both storages. */
+  readonly rows: () => string;
+}
+
+function choirs(): Choirs {
   const world = createWorld();
-  const front = register(world, archetype([Spot], [Robe, Solo, Rest]));
-  const back = register(world, archetype([Spot, Robe], [Rest, Solo]));
+  const front = register(world, Front);
+  const back = register(world, Back);
   spawn(front, { ChoirSpot: { x: 1 }, ChoirRobe: { size: 1 }, ChoirSolo: true });
   spawn(front, { ChoirSpot: { x: 2 } });
   spawn(front, { ChoirSpot: { x: 3 }, ChoirSolo: true, ChoirRest: true });

@@ -25,17 +25,11 @@ const OtherShape = archetype([Other]);
 /**
  * Walks a truthfully typed storage, one that a cast claims another shape for, then the first one again.
  *
- * @param rows - How many rows the lying storage holds when the walk runs.
  * @param visited - Receives the x of every row the walk visits, in visit order: 1 and 2 for the truthful storage, 10
- *   and up for the lying one.
+ *   and 11 for the lying one.
  */
-export function visit(rows: number, visited: number[]): void {
-  const world = createWorld();
-  const plain = register(world, Plain);
-  const real = register(world, RealShape);
-  for (const x of [1, 2]) spawn(plain, { QuarryStone: { x } });
-  for (let k = 0; k < rows; k++) spawn(real, { QuarryStone: { x: 10 + k } });
-  const lying = real as unknown as Storage<typeof ClaimedShape>;
+export function visit(visited: number[]): void {
+  const { plain, lying } = quarry();
 
   {
       const storage = plain, storage_1 = lying, storage_2 = plain;
@@ -66,13 +60,22 @@ export function visit(rows: number, visited: number[]): void {
   }
 }
 
-/** The storages a filtered walk lists: a truthful one of two rows, whose x is 1 and 2, and one of `rows`, from 10 up. */
-function quarry(rows: number) {
+/**
+ * The storages a walk lists, of two rows each: `plain`, whose x is 1 and 2, and `real`, whose x is 10 and 11. `lying`
+ * is `real` through a cast that claims another shape.
+ */
+interface Quarry {
+  readonly plain: Storage<typeof Plain>;
+  readonly real: Storage<typeof RealShape>;
+  readonly lying: Storage<typeof ClaimedShape>;
+}
+
+function quarry(): Quarry {
   const world = createWorld();
   const plain = register(world, Plain);
   const real = register(world, RealShape);
   for (const x of [1, 2]) spawn(plain, { QuarryStone: { x } });
-  for (let k = 0; k < rows; k++) spawn(real, { QuarryStone: { x: 10 + k } });
+  for (const x of [10, 11]) spawn(real, { QuarryStone: { x } });
   return { plain, real, lying: real as unknown as Storage<typeof ClaimedShape> };
 }
 
@@ -80,11 +83,10 @@ function quarry(rows: number) {
  * Walks a truthfully typed storage, then one that a cast claims another shape for, under a literal filter that no row
  * of the claimed shape satisfies.
  *
- * @param rows - How many rows the lying storage holds.
  * @param visited - Receives the x of every row the walk visits, in visit order.
  */
-export function visitSkipped(rows: number, visited: number[]): void {
-  const { plain, lying } = quarry(rows);
+export function visitSkipped(visited: number[]): void {
+  const { plain, lying } = quarry();
 
   {
       const storage_3 = plain, storage_4 = lying, storage_5 = plain;
@@ -115,11 +117,10 @@ export function visitSkipped(rows: number, visited: number[]): void {
 /**
  * Walks a truthfully typed storage, then one that a cast claims another shape for, under a filter held in a binding.
  *
- * @param rows - How many rows the lying storage holds.
  * @param visited - Receives the x of every row the walk visits, and 0 each time a pass reads the filter.
  */
-export function visitBound(rows: number, visited: number[]): void {
-  const { plain, lying } = quarry(rows);
+export function visitBound(visited: number[]): void {
+  const { plain, lying } = quarry();
   const filter: EachFilter = {
     get all() {
       visited.push(0);
@@ -139,20 +140,20 @@ export function visitBound(rows: number, visited: number[]): void {
       if (hit && all_1 != null) {
           const ids = site.allIds;
           hit = all_1.length === ids.length;
-          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
-              hit = all_1[k_1] === ids[k_1];
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = all_1[k] === ids[k];
       }
       if (hit && any != null) {
           const ids = site.anyIds;
           hit = any.length === ids.length;
-          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
-              hit = any[k_1] === ids[k_1];
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = any[k] === ids[k];
       }
       if (hit && none_1 != null) {
           const ids = site.noneIds;
           hit = none_1.length === ids.length;
-          for (let k_1 = 0; hit && k_1 < ids.length; k_1++)
-              hit = none_1[k_1] === ids[k_1];
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = none_1[k] === ids[k];
       }
       let matcher = site.m;
       if (!hit) {
@@ -193,20 +194,20 @@ export function visitBound(rows: number, visited: number[]): void {
       if (hit_1 && all_2 != null) {
           const ids_1 = site_1.allIds;
           hit_1 = all_2.length === ids_1.length;
-          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
-              hit_1 = all_2[k_2] === ids_1[k_2];
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = all_2[k_1] === ids_1[k_1];
       }
       if (hit_1 && any_1 != null) {
           const ids_1 = site_1.anyIds;
           hit_1 = any_1.length === ids_1.length;
-          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
-              hit_1 = any_1[k_2] === ids_1[k_2];
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = any_1[k_1] === ids_1[k_1];
       }
       if (hit_1 && none_2 != null) {
           const ids_1 = site_1.noneIds;
           hit_1 = none_2.length === ids_1.length;
-          for (let k_2 = 0; hit_1 && k_2 < ids_1.length; k_2++)
-              hit_1 = none_2[k_2] === ids_1[k_2];
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = none_2[k_1] === ids_1[k_1];
       }
       let matcher_1 = site_1.m;
       if (!hit_1) {
@@ -247,20 +248,20 @@ export function visitBound(rows: number, visited: number[]): void {
       if (hit_2 && all_3 != null) {
           const ids_2 = site_2.allIds;
           hit_2 = all_3.length === ids_2.length;
-          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
-              hit_2 = all_3[k_3] === ids_2[k_3];
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = all_3[k_2] === ids_2[k_2];
       }
       if (hit_2 && any_2 != null) {
           const ids_2 = site_2.anyIds;
           hit_2 = any_2.length === ids_2.length;
-          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
-              hit_2 = any_2[k_3] === ids_2[k_3];
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = any_2[k_2] === ids_2[k_2];
       }
       if (hit_2 && none_3 != null) {
           const ids_2 = site_2.noneIds;
           hit_2 = none_3.length === ids_2.length;
-          for (let k_3 = 0; hit_2 && k_3 < ids_2.length; k_3++)
-              hit_2 = none_3[k_3] === ids_2[k_3];
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = none_3[k_2] === ids_2[k_2];
       }
       let matcher_2 = site_2.m;
       if (!hit_2) {
@@ -301,59 +302,33 @@ export function visitBound(rows: number, visited: number[]): void {
  * Walks two storages under a literal filter whose element claims a component neither holds and is one that `real`
  * holds.
  *
- * @param agreesFirst - Whether the storage the claim is true of is listed first.
  * @param visited - Receives the x of every row the walk visits, in visit order.
  */
-export function visitLyingFilter(agreesFirst: boolean, visited: number[]): void {
-  const { plain, real } = quarry(2);
+export function visitLyingFilter(visited: number[]): void {
+  const { plain, real } = quarry();
   const lie = Real as unknown as typeof Claimed;
 
-  if (agreesFirst) {
-    {
-        const storage_9 = plain, storage_10 = real;
-        const element_1 = lie;
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c11:QuarryStone{1:x=n}|");
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_9, element_1, false);
-        const n_9 = storage_9.n;
-        if (n_9 > 0) {
-            const QuarryStoneRecord_8 = storage_9.QuarryStone;
-            for (let i_8 = n_9 - 1; i_8 >= 0; i_8--) {
-                visited.push(QuarryStoneRecord_8.x[i_8]);
-            }
-        }
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_10, element_1, false);
-        const n_10 = storage_10.n;
-        if (n_10 > 0) {
-            const QuarryStoneRecord_9 = storage_10.QuarryStone;
-            for (let i_9 = n_10 - 1; i_9 >= 0; i_9--) {
-                visited.push(QuarryStoneRecord_9.x[i_9]);
-            }
-        }
-    }
-  } else {
-    {
-        const storage_11 = real, storage_12 = plain;
-        const element_2 = lie;
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_11, element_2, false);
-        const n_11 = storage_11.n;
-        if (n_11 > 0) {
-            const QuarryStoneRecord_10 = storage_11.QuarryStone;
-            for (let i_10 = n_11 - 1; i_10 >= 0; i_10--) {
-                visited.push(QuarryStoneRecord_10.x[i_10]);
-            }
-        }
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c11:QuarryStone{1:x=n}|");
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_12, element_2, false);
-        const n_12 = storage_12.n;
-        if (n_12 > 0) {
-            const QuarryStoneRecord_11 = storage_12.QuarryStone;
-            for (let i_11 = n_12 - 1; i_11 >= 0; i_11--) {
-                visited.push(QuarryStoneRecord_11.x[i_11]);
-            }
-        }
-    }
+  {
+      const storage_9 = plain, storage_10 = real;
+      const element_1 = lie;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c11:QuarryStone{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_9, element_1, false);
+      const n_9 = storage_9.n;
+      if (n_9 > 0) {
+          const QuarryStoneRecord_8 = storage_9.QuarryStone;
+          for (let i_8 = n_9 - 1; i_8 >= 0; i_8--) {
+              visited.push(QuarryStoneRecord_8.x[i_8]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_10, element_1, false);
+      const n_10 = storage_10.n;
+      if (n_10 > 0) {
+          const QuarryStoneRecord_9 = storage_10.QuarryStone;
+          for (let i_9 = n_10 - 1; i_9 >= 0; i_9--) {
+              visited.push(QuarryStoneRecord_9.x[i_9]);
+          }
+      }
   }
 }
 
@@ -365,13 +340,12 @@ export interface ListOutcome {
 }
 
 /**
- * Walks two storages, spawning into the second through a cast that claims a shape neither has, between two writes.
+ * Walks two storages. The first row visited in the second one spawns into that storage, between two writes, through a
+ * cast that claims a shape neither storage has.
  *
- * @param x - The x, after the first write, of the row that spawns: 101 or 102 in the first storage, 103 or 104 in the
- *   second.
  * @returns What the walk left.
  */
-export function spawnThroughLie(x: number): ListOutcome {
+export function spawnThroughLie(): ListOutcome {
   const world = createWorld();
   const plain = register(world, Plain);
   const real = register(world, RealShape);
@@ -382,31 +356,31 @@ export function spawnThroughLie(x: number): ListOutcome {
 
   try {
     {
-        const storage_13 = plain, storage_14 = real;
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_13, "c11:QuarryStone{1:x=n}|");
-        const n_13 = storage_13.n;
-        if (n_13 > 0) {
-            const QuarryStoneRecord_12 = storage_13.QuarryStone;
-            const xColumn = QuarryStoneRecord_12.x;
+        const storage_11 = plain, storage_12 = real;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c11:QuarryStone{1:x=n}|");
+        const n_11 = storage_11.n;
+        if (n_11 > 0) {
+            const QuarryStoneRecord_10 = storage_11.QuarryStone;
+            const xColumn = QuarryStoneRecord_10.x;
             let target;
-            for (let i_12 = n_13 - 1; i_12 >= 0; i_12--) {
-                xColumn[i_12] += 100;
-                if (xColumn[i_12] === x)
+            for (let i_10 = n_11 - 1; i_10 >= 0; i_10--) {
+                xColumn[i_10] += 100;
+                if (xColumn[i_10] === 104)
                     spawn((target = lie, (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(target, "c11:QuarryOther{1:y=n}|"), target));
-                xColumn[i_12] += 1000;
+                xColumn[i_10] += 1000;
             }
         }
-        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_14, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
-        const n_14 = storage_14.n;
-        if (n_14 > 0) {
-            const QuarryStoneRecord_13 = storage_14.QuarryStone;
-            const xColumn_1 = QuarryStoneRecord_13.x;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
+        const n_12 = storage_12.n;
+        if (n_12 > 0) {
+            const QuarryStoneRecord_11 = storage_12.QuarryStone;
+            const xColumn_1 = QuarryStoneRecord_11.x;
             let target_1;
-            for (let i_13 = n_14 - 1; i_13 >= 0; i_13--) {
-                xColumn_1[i_13] += 100;
-                if (xColumn_1[i_13] === x)
+            for (let i_11 = n_12 - 1; i_11 >= 0; i_11--) {
+                xColumn_1[i_11] += 100;
+                if (xColumn_1[i_11] === 104)
                     spawn((target_1 = lie, (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(target_1, "c11:QuarryOther{1:y=n}|"), target_1));
-                xColumn_1[i_13] += 1000;
+                xColumn_1[i_11] += 1000;
             }
         }
     }

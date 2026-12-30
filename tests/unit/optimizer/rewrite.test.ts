@@ -17,13 +17,7 @@ import {
   type Session,
   SessionEndedError,
 } from "../../../src/plugin/optimizer/session.js";
-import {
-  CASE_PRELUDE,
-  EmitProject,
-  everyRun,
-  RUN_TIMEOUT_MS,
-  type RunCase,
-} from "./emit/emit-project.js";
+import { EmitProject, everyRun, RUN_TIMEOUT_MS, type RunCase } from "./emit/emit-project.js";
 import { locate } from "./locate.js";
 import {
   ASYNC_CALL,
@@ -513,10 +507,7 @@ function positionIn(text: string, index: number): { line: number; column: number
 
 /** The op and reason of each `each` and `query` bail of `source`, a case file of `project`. */
 async function loopBails(project: EmitProject, source: string) {
-  const { rel } = await project.planned(CASE_PRELUDE + source);
-  const current = await project.session.update();
-  const rewriter = createRewriter(project.session);
-  const { bails } = await rewriter.rewrite(current, projectPath(project.root, rel));
+  const { bails } = await project.rewriteModule(source);
   return bails
     .filter(({ op }) => op === "each" || op === "query")
     .map(({ op, reason }) => ({ op, reason }));

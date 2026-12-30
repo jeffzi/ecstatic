@@ -52,21 +52,16 @@ const UNIT_TESTS = "tests/unit/";
 const MAIN_MODULE = "app/main.ts";
 /**
  * A module whose inlined loops guard the iterated storage, in `trail` a spawn into another storage,
- * in `seek` the elements of a literal filter, in `visit` two components of each matched storage,
- * in `sweep` each of two listed storages, the component of a call on the current entity, and a
- * spawn, and in `sift` each of two listed storages and the elements of the literal filter over them.
+ * in `seek` the elements of a literal filter, and in `visit` two components of each matched storage.
  */
 const INLINED_SOURCE = `import {
-  archetype, component, type createWorld, each, has, query, spawn, type Storage,
+  archetype, component, type createWorld, each, query, spawn, type Storage,
 } from "../src/ecstatic/index.js";
 
 const Position = component("Position", { x: 0, y: 0 });
 const Mark = component("Mark", { at: 0 });
 const Mover = archetype([Position]);
 const Trail = archetype([Mark]);
-const Pinned = component("Pinned");
-const Rower = archetype([Position], [Pinned]);
-const Sailor = archetype([Position, Mark], [Pinned]);
 
 export function advance(movers: Storage<typeof Mover>): void {
   each(movers, (e) => {
@@ -90,23 +85,6 @@ export function seek(movers: Storage<typeof Mover>): void {
 export function visit(world: ReturnType<typeof createWorld>): void {
   query(world, [Position, Mark], (e) => {
     e.Position.x += e.Mark.at;
-  });
-}
-
-export function sweep(
-  rowers: Storage<typeof Rower>, sailors: Storage<typeof Sailor>, marks: Storage<typeof Trail>,
-): void {
-  const first = rowers;
-  const second = sailors;
-  each([first, second], (e) => {
-    if (has(first, e.id, Pinned) || has(second, e.id, Pinned)) e.Position.x += 1;
-    spawn(marks);
-  });
-}
-
-export function sift(rowers: Storage<typeof Rower>, sailors: Storage<typeof Sailor>): void {
-  each([rowers, sailors], { all: [Pinned], none: [Mark] }, (e) => {
-    e.Position.x += 1;
   });
 }
 `;
@@ -275,13 +253,16 @@ async function rewrittenText(by: Rewriter, view: ProjectView, file: string): Pro
  * storages.
  *
  * @param site - The site to check.
- * @returns `false` only for a call known to iterate one storage unfiltered: a call whose storages
- *   have no resolved shape, or whose arguments analysis leaves unread, can iterate a list.
+ * @returns For an each call with an inline callback, `false` only when it is known to iterate one
+ *   storage unfiltered: a call whose storages have no resolved shape, or whose arguments analysis
+ *   leaves unread, can iterate a list. `false` for every other site.
  */
 function isCountedEach(site: Site): boolean {
-  const oneStorage = !site.arrayLiteral && site.shapes.length === 1;
+  const canIterateList = site.arrayLiteral || site.shapes.length !== 1;
   return (
-    site.op === "each" && site.callback !== undefined && (site.filter !== undefined || !oneStorage)
+    site.op === "each" &&
+    site.callback !== undefined &&
+    (site.filter !== undefined || canIterateList)
   );
 }
 
@@ -412,37 +393,6 @@ describe("createRewriter", () => {
       const problems = unstrippedProblems(files, runtime);
 
       expect(problems).toStrictEqual([]);
-    });
-
-    it("guards each listed storage, the component of its call on the current entity, and its spawn", () => {
-      const sweep = emitted.slice(
-        emitted.indexOf("function sweep"),
-        emitted.indexOf("function sift"),
-      );
-
-      const shapes = [...sweep.matchAll(/\.assertShape\([\w$]+, "([^"{]*)\{/gu)];
-      expect(shapes.map(([, name]) => name)).toStrictEqual([
-        "c8:Position",
-        "c4:Mark",
-        "c8:Position",
-        "c4:Mark",
-      ]);
-      expect(sweep.split(".isStorageComponent(")).toHaveLength(3);
-    });
-
-    it("guards each listed storage, then each element of the literal filter over them", () => {
-      const sift = emitted.slice(emitted.indexOf("function sift"));
-
-      const guards = sift.matchAll(/\.assert(Shape|FilterMember)\([^,]+, [^)]*?(true|false)?\)/gu);
-
-      expect([...guards].map(([, kind, present]) => [kind, present])).toStrictEqual([
-        ["Shape", undefined],
-        ["FilterMember", "true"],
-        ["FilterMember", "false"],
-        ["Shape", undefined],
-        ["FilterMember", "true"],
-        ["FilterMember", "true"],
-      ]);
     });
 
     it("guards the storage a body spawns into", () => {

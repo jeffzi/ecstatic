@@ -18,6 +18,7 @@ import {
   type Mode,
   plan,
 } from "../../../../src/plugin/optimizer/plan.js";
+import { createRewriter, type RewrittenModule } from "../../../../src/plugin/optimizer/rewrite.js";
 import type { Session } from "../../../../src/plugin/optimizer/session.js";
 import { packageBin } from "../../../package-bin.js";
 import {
@@ -93,6 +94,13 @@ export function marked() {
 /** Opens every case file but the preamble's: the runtime API and the schema. */
 export const CASE_PRELUDE = `import { createWorld, disable, each, enable, get, has, register, spawn, spawnMany, type Storage } from "../src/ecstatic/index.js";
 import { Flags, Label, Leash, Mark, Mover, Pair, Paired, Pinned, Position, Scale, Shield, Sized, Statue, Tether, Tethered, Velocity, guarded, marked } from "./schema.js";
+`;
+
+/** Declares `nameOf` in a case file whose scenario reports the errors it catches. */
+export const NAME_OF_SOURCE = `/** The constructor name of \`error\`, or its type when it is no \`Error\`. */
+function nameOf(error: unknown): string {
+    return error instanceof Error ? error.constructor.name : typeof error;
+}
 `;
 
 /** Opens a scenario with a Mover storage of three rows whose Position.x is 1, 2, then 3. */
@@ -275,7 +283,10 @@ export interface EmitOptions {
 }
 
 /** Maps the call of every site in `sites`, at any depth, to the view facts of its callback. */
-function viewFacts(sites: readonly Site[], views = new Map<NodeID, readonly ViewFacts[]>()) {
+function viewFacts(
+  sites: readonly Site[],
+  views = new Map<NodeID, readonly ViewFacts[]>(),
+): ReadonlyMap<NodeID, readonly ViewFacts[]> {
   for (const site of sites) {
     if (site.callback !== undefined) views.set(site.call, site.callback.views);
     viewFacts(site.nested, views);
@@ -354,6 +365,19 @@ export class EmitProject {
   /** Plans `text` as a case file and emits it. */
   async rewrite(text: string, options: EmitOptions = {}): Promise<Rewritten> {
     return this.emit(await this.planned(text), options);
+  }
+
+  /**
+   * Rewrites `source`, opened by {@link CASE_PRELUDE}, as the plugin does.
+   *
+   * @param source - The case file's text after the prelude.
+   * @returns The rewritten module.
+   * @throws Error when the plan rewrites no site.
+   */
+  async rewriteModule(source: string): Promise<RewrittenModule> {
+    const { rel } = await this.planned(CASE_PRELUDE + source);
+    const view = await this.session.update();
+    return createRewriter(this.session).rewrite(view, projectPath(this.root, rel));
   }
 
   /**
