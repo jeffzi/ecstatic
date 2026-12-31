@@ -30,6 +30,8 @@ import {
 } from "typescript/async";
 
 import { compilerFileName, nativeFileName } from "./file-names.js";
+import { internalMember } from "./internal-member.js";
+import { absorbWriteFailures, type InternalInput } from "./write-failures.js";
 
 export type { API, Checker, CheckerSymbol, Project, RetainedSourceFile, Snapshot, Type };
 export { isStringLiteralType, SymbolFlags, TypeFlags };
@@ -49,10 +51,11 @@ export interface Compiler {
   /** Ends the process at once, failing every request in flight. */
   kill(): void;
   /**
-   * Lets every request in flight settle, then closes the client without sending another request,
-   * so nothing is written to a process that may be dying. Closing the client ends the process's
-   * input, which ends the process. A process that stops answering or never exits holds this until
-   * {@link Compiler.kill}.
+   * Lets every request in flight settle, then closes the client without sending another request.
+   * Until they settle the process still gets the pings that keep it awake; one written to a dying
+   * process fails like any other write, which ends the process. Closing the client ends the
+   * process's input, which ends the process. A process that stops answering or never exits holds
+   * this until {@link Compiler.kill}.
    *
    * @returns Resolves once the process has exited.
    * @throws When the client fails to close.
@@ -71,6 +74,7 @@ interface InternalClient {
 interface InternalConnection {
   onClose(listener: () => void): unknown;
   dispose(): void;
+  sendRequest(method: string, params: unknown): Promise<unknown>;
 }
 
 /** The process the client spawned. */
@@ -79,58 +83,57 @@ interface InternalProcess {
   once(event: "exit", listener: () => void): unknown;
 }
 
-/** The process's input stream, which carries every request the connection writes. */
-interface InternalInput {
-  write(...args: unknown[]): unknown;
-}
-
-/** Every method of `T`, so a method added to an internal interface must be checked too. */
-type MethodNames<T> = { readonly [K in keyof T]: true };
-
-function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
-}
-
-function missingMethod(value: object, methods: object): string | undefined {
-  return Object.keys(methods).find((name) => typeof Reflect.get(value, name) !== "function");
-}
-
-function holdsMethods<T>(value: unknown, methods: MethodNames<T>): value is T {
-  return isObject(value) && missingMethod(value, methods) === undefined;
-}
+/** Milliseconds between two pings: the longest a frozen process delays an answer. */
+const PING_INTERVAL_MS = 100;
 
 /**
- * Reads a member the compiler API keeps off its declared surface.
+ * Pings the compiler process until stopped, so a process that froze resumes. The Go runtime the
+ * compiler is built with can freeze the whole process when a garbage collection starts as it begins
+ * to wait for input; it then stays frozen, for up to a minute, until more input arrives.
  *
- * @param owner - Object holding the member.
- * @param path - Dotted path from the API to the member, ending in the member's name.
- * @param methods - Every method the member must hold.
- * @returns The member.
- * @throws When the member or one of its methods is missing, as after a compiler API upgrade, naming
- *   the missing one by its path from the API.
+ * Remove this once the oldest TypeScript the package accepts is built with a Go release that fixes
+ * https://github.com/golang/go/issues/81759 (see
+ * https://github.com/microsoft/TypeScript/issues/65871).
+ *
+ * @param connection - Connection to ping on. The client would batch a ping with the requests made
+ *   beside it, and a batched request loses its own error.
+ * @returns The timer to clear to stop the pings.
  */
-function internalMember<T>(owner: object, path: string, methods: MethodNames<T>): T {
-  const value: unknown = Reflect.get(owner, path.slice(path.lastIndexOf(".") + 1));
-  if (holdsMethods(value, methods)) return value;
-  const method = isObject(value) ? missingMethod(value, methods) : undefined;
-  const missing = method === undefined ? path : `${path}.${method}`;
-  throw new Error(`the compiler API no longer holds the ${missing} this optimizer relies on`);
+function keepAwake(connection: InternalConnection): NodeJS.Timeout {
+  const ping = async (): Promise<unknown> => await connection.sendRequest("ping", null);
+  // Sent whether or not the last ping was answered: the process can freeze again right after one.
+  const timer = setInterval(() => {
+    // The arrival of a ping is all that matters, and a lost connection fails the requests it held.
+    ping().catch(() => {});
+  }, PING_INTERVAL_MS);
+  return timer.unref();
 }
 
 /**
- * Records every request `client` sends until it settles.
+ * Records every request `client` sends until it settles, and keeps the process awake meanwhile.
  *
  * @param client - Client whose requests are tracked from now on.
+ * @param connection - The client's connection to the process.
  * @returns A function resolving once no request is in flight, including any sent while it waits or
  *   started just before it was called.
  */
-function trackRequests(client: InternalClient): () => Promise<void> {
+function trackRequests(
+  client: InternalClient,
+  connection: InternalConnection,
+): () => Promise<void> {
   const inFlight = new Set<Promise<unknown>>();
+  let pings: NodeJS.Timeout | undefined;
   const send = client.apiRequest.bind(client);
   Reflect.set(client, "apiRequest", async (method: string, params: unknown) => {
     const request = send(method, params);
     inFlight.add(request);
-    const forget = (): boolean => inFlight.delete(request);
+    pings ??= keepAwake(connection);
+    const forget = (): void => {
+      inFlight.delete(request);
+      if (inFlight.size > 0) return;
+      clearInterval(pings);
+      pings = undefined;
+    };
     void request.then(forget, forget);
     return await request;
   });
@@ -142,31 +145,6 @@ function trackRequests(client: InternalClient): () => Promise<void> {
       await setImmediate();
     } while (inFlight.size > 0);
   };
-}
-
-/**
- * Turns every failed write to `input` into a call to `onFailure`, reporting the write as done to
- * the writer. The connection rejects a request whose write fails, then rethrows the write error from
- * a promise no caller holds — an unhandled rejection that ends a host process in Node's default
- * mode. A process can die between a request's call and its write, which is batched for later, so
- * the failure must instead reach the request through `onFailure` disposing the connection.
- *
- * @param input - The process's input stream.
- * @param onFailure - Called before the writer hears of the write; must reject the requests waiting
- *   on the connection.
- */
-function absorbWriteFailures(input: InternalInput, onFailure: () => void): void {
-  const write = input.write.bind(input);
-  Reflect.set(input, "write", (...args: unknown[]): unknown => {
-    const callback = args.at(-1);
-    if (typeof callback === "function") {
-      args[args.length - 1] = (error: unknown): void => {
-        if (error !== undefined && error !== null) onFailure();
-        Reflect.apply(callback, undefined, []);
-      };
-    }
-    return write(...args);
-  });
 }
 
 /**
@@ -197,6 +175,7 @@ export async function startCompiler(executable: string | undefined): Promise<Com
     const connection = internalMember<InternalConnection>(client, "client.connection", {
       onClose: true,
       dispose: true,
+      sendRequest: true,
     });
     // Held here because the client forgets its process once closing begins.
     const child = internalMember<InternalProcess>(client, "client.process", {
@@ -223,7 +202,7 @@ export async function startCompiler(executable: string | undefined): Promise<Com
         resolve();
       });
     });
-    const settled = trackRequests(client);
+    const settled = trackRequests(client, connection);
     return {
       api,
       get exited() {
