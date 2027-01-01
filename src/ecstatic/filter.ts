@@ -10,7 +10,7 @@
 import type { ComponentDescriptor } from "./component.js";
 import type { Matcher } from "./matcher.js";
 import { matcherFor } from "./matcher.js";
-import type { Storage, WorldState } from "./world.js";
+import type { Storage } from "./world.js";
 
 /**
  * Component filter for `each`: entities must have every `all` component,
@@ -67,43 +67,6 @@ export const TRIVIAL_MATCHER: Matcher = {
   filterMask: 0,
   matched: new Uint8Array(0),
 };
-
-/**
- * Test whether a storage's archetype carries every listed component, required or optional.
- *
- * @param storage - Storage whose archetype is tested; only its component set is read.
- * @param compIds - Components to look for; an empty list matches every storage.
- * @returns `true` when every listed component is on the archetype, `false` at the first missing one.
- */
-function storageHasAll(storage: Storage, compIds: readonly ComponentDescriptor[]): boolean {
-  for (const comp of compIds) {
-    if (!storage.componentLookup.has(comp)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Collect the storages in a world whose archetypes carry all listed components.
- *
- * @param world - World whose registered storages are scanned, in registration order.
- * @param compIds - Components every returned storage must carry; an empty list matches every
- *   storage.
- * @returns A fresh array per call, in registration order; empty when nothing matches.
- */
-export function findArchetypes(
-  world: WorldState,
-  compIds: readonly ComponentDescriptor[],
-): Storage[] {
-  const archetypes: Storage[] = [];
-  for (const storage of world.storages.values()) {
-    if (storageHasAll(storage, compIds)) {
-      archetypes.push(storage);
-    }
-  }
-  return archetypes;
-}
 
 /**
  * `Array.isArray`, the test `normalizeFilter` tells a component array from a filter object with,

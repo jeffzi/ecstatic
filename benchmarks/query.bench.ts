@@ -11,7 +11,8 @@ import type { World } from "ecstatic";
 import { bench } from "repset";
 
 import { Position } from "./archetypes.js";
-import { makeQueryWorld, manualBench, warmedBench } from "./helpers.js";
+import { manualBench, warmedBench } from "./cases.js";
+import { makeQueryWorld } from "./worlds.js";
 
 // Accumulated field reads, kept in a module-level sink so V8 cannot elide the passes.
 let _sink = 0;
@@ -121,7 +122,8 @@ function scale(x: number): number {
 
 // The call to a helper makes this body hazard-bearing, as in `iteration/helper_call`: a call may
 // spawn past a storage's capacity and reallocate its columns. Inlining `scale` would make the body
-// hazard-free and lose that measurement.
+// hazard-free and lose that measurement. Keep `scale` declared in this file: importing it from a
+// shared module changes the timings on Node and Chromium.
 bench(
   "query/helper_call",
   warmedBench(

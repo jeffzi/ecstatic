@@ -21,8 +21,8 @@
 import { DEBUG } from "../debug.js";
 import type { EntityId } from "../entity-id.js";
 import { entityIndex, MAX_GEN, MAX_INDEX } from "../entity-id.js";
-import { ERROR_WRONG_STORAGE } from "../errors.js";
 import type { Storage, WorldState } from "../world.js";
+import { ERROR_WRONG_STORAGE } from "./resolve.js";
 import { reverseRemove } from "./reverse-map.js";
 
 /**

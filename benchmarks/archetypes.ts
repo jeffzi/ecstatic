@@ -21,7 +21,7 @@ export const { Position } = components({ Position: { x: 0, y: 0 } });
 export const { Velocity } = components({ Velocity: { dx: 0, dy: 0 } });
 
 // ---------------------------------------------------------------------------
-// Shared world-setup archetypes (used by the helpers.ts bench infrastructure)
+// Shared world-setup archetypes (used by the world builders in worlds.ts)
 // ---------------------------------------------------------------------------
 
 export const trackedArch = archetype([Position, Velocity], [Alive]);
@@ -82,6 +82,22 @@ export const queryArchetypes = Array.from({ length: 20 }, (_, k) =>
 );
 
 // ---------------------------------------------------------------------------
+// storage-list archetypes
+// ---------------------------------------------------------------------------
+
+export const { Buff1 } = components({ Buff1: { val: 0 } });
+export const { Buff2 } = components({ Buff2: { val: 0 } });
+export const { Buff3 } = components({ Buff3: { val: 0 } });
+export const { Buff4 } = components({ Buff4: { val: 0 } });
+
+// Written out one by one: every element of a timed storage list needs a type that names its
+// archetype, and the elements of a generated list share one type.
+export const buff1Arch = archetype([Position, Buff1]);
+export const buff2Arch = archetype([Position, Buff2]);
+export const buff3Arch = archetype([Position, Buff3]);
+export const buff4Arch = archetype([Position, Buff4]);
+
+// ---------------------------------------------------------------------------
 // allocation-gate resources and relations
 // ---------------------------------------------------------------------------
 
@@ -89,6 +105,14 @@ export const queryArchetypes = Array.from({ length: 20 }, (_, k) =>
 export const { Shield } = components({ Shield: { hp: 0 } });
 /** Position plus two optionals: `Alive` as a bare tag and `Shield` carrying data. */
 export const tagArch = archetype([Position], [Alive, Shield]);
+
+export const { Burning } = components({ Burning: {} });
+/**
+ * `tagArch` with one more optional tag. `Burning` sits before `Shield` because mask bits follow
+ * declaration order: `Shield` must not have the same mask bit in both archetypes, or a filter on it
+ * would resolve to the same mask in each.
+ */
+export const burningTagArch = archetype([Position], [Alive, Burning, Shield]);
 
 /** The resource the allocation gate reads, sets and resets. */
 export const Score = resource("Score", { value: 0, combo: 0 });

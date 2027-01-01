@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { shapeKey } from "../../../../src/plugin/optimizer/facts.js";
-import { declarationCounts, ROW_LOOP } from "../printed.js";
-import { closeProject, SPAWN_TIMEOUT_MS, writeProject } from "../project.js";
+import { shapeKey } from "../../../src/plugin/optimizer/facts.js";
 import {
   CASE_PRELUDE,
   eachRewrites,
@@ -12,7 +10,10 @@ import {
   MODE_SOURCE,
   RUN_TIMEOUT_MS,
   rewriteAt,
-} from "./emit-project.js";
+  solePass,
+} from "./emit/emit-project.js";
+import { declarationCounts, ROW_LOOP } from "./printed.js";
+import { closeProject, SPAWN_TIMEOUT_MS, writeProject } from "./project.js";
 
 /** The shape guard of a loop, capturing the shape key it checks the storage against. */
 const SHAPE_GUARD = /assertShape\(\w+, "([^"]*)"\)/gu;
@@ -422,7 +423,7 @@ export function scenario(): unknown {
         async () => {
           const planned = await project.planned(CASE_PRELUDE + GUARD_SOURCE);
           const module = await project.emitModule(planned, "guarded");
-          const key = shapeKey(rewriteAt(planned, 0).shape);
+          const key = shapeKey(solePass(rewriteAt(planned, 0)).shape);
 
           const results = await project.runSettings({ rewritten: module });
 
@@ -440,7 +441,7 @@ export function scenario(): unknown {
         const { text } = await project.emit(planned);
 
         expect(guards(text)).toStrictEqual(
-          eachRewrites(planned).map(({ shape }) => shapeKey(shape)),
+          eachRewrites(planned).map((inlining) => shapeKey(solePass(inlining).shape)),
         );
         expect(new Set(guards(text)).size).toBe(2);
       });
@@ -548,6 +549,38 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
       });
     });
 
+    it.each([
+      {
+        name: "an each over one storage with none",
+        call: "each(movers, (e) => { sum += e.Position.x; });",
+      },
+      {
+        name: "an each over two storages with one",
+        call: "each([movers, statues], (e) => { sum += e.Position.x; });",
+      },
+      {
+        name: "a query with none",
+        call: "query(world, [Position], (e) => { sum += e.Position.x; });",
+      },
+    ])("throws when the callback's view entries are one short, for $name", async ({ call }) => {
+      const planned = await project.planned(`${CASE_PRELUDE}
+import { query } from "../src/ecstatic/index.js";
+const world = createWorld();
+const movers = register(world, Mover);
+const statues = register(world, Statue);
+export let sum = 0;
+${call}
+`);
+
+      const emitting = project.emit(planned, {
+        inline: (file, inlining, views) => {
+          file.inline(inlining, views.slice(0, -1));
+        },
+      });
+
+      await expect(emitting).rejects.toThrow(Error);
+    });
+
     describe("when inlining a site throws once its loop is built", () => {
       it.each([
         {
@@ -559,8 +592,8 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
         const planned = await project.planned(PREAMBLE_SOURCE);
         const failingCalls = new Set(failing.map((index) => rewriteAt(planned, index).call));
         const expected = await project.emit(planned, {
-          inline: (file, inlining, uses) => {
-            if (!failingCalls.has(inlining.call)) file.inline(inlining, uses);
+          inline: (file, inlining, views) => {
+            if (!failingCalls.has(inlining.call)) file.inline(inlining, views);
           },
         });
         const thrown: unknown[] = [];
@@ -569,9 +602,9 @@ export const DEBUG: boolean = typeof NDEBUG !== "string";
           beforeCommit: (inlining) => {
             if (failingCalls.has(inlining.call)) throw new Error("banana split");
           },
-          inline: (file, inlining, uses) => {
+          inline: (file, inlining, views) => {
             try {
-              file.inline(inlining, uses);
+              file.inline(inlining, views);
             } catch (error) {
               thrown.push(error instanceof Error ? error.message : error);
             }

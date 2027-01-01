@@ -25,12 +25,13 @@ running, the compiles, the runtimes, and the allocation gate.
 Benchmark ids are `<prefix><benchmark>`, so the prefix column doubles as the filter to run just that
 group. repset reports each reading under its id and its runtime.
 
-| Group     | Prefix       | Specification                               | Source                                                                 |
-| --------- | ------------ | ------------------------------------------- | ---------------------------------------------------------------------- |
-| Entity    | `entity/`    | [entity.md](specifications/entity.md)       | [`benchmarks/entity.bench.ts`](../../benchmarks/entity.bench.ts)       |
-| Access    | `access/`    | [access.md](specifications/access.md)       | [`benchmarks/access.bench.ts`](../../benchmarks/access.bench.ts)       |
-| Iteration | `iteration/` | [iteration.md](specifications/iteration.md) | [`benchmarks/iteration.bench.ts`](../../benchmarks/iteration.bench.ts) |
-| Query     | `query/`     | [query.md](specifications/query.md)         | [`benchmarks/query.bench.ts`](../../benchmarks/query.bench.ts)         |
-| In-loop   | `in-loop/`   | [in-loop.md](specifications/in-loop.md)     | [`benchmarks/in-loop.bench.ts`](../../benchmarks/in-loop.bench.ts)     |
-| Batch     | `many/`      | [batch.md](specifications/batch.md)         | [`benchmarks/many.bench.ts`](../../benchmarks/many.bench.ts)           |
-| Reference | `reference/` | [reference.md](specifications/reference.md) | [`benchmarks/reference.bench.ts`](../../benchmarks/reference.bench.ts) |
+| Group        | Prefix          | Specification                                     | Source                                                                       |
+| ------------ | --------------- | ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Entity       | `entity/`       | [entity.md](specifications/entity.md)             | [`benchmarks/entity.bench.ts`](../../benchmarks/entity.bench.ts)             |
+| Access       | `access/`       | [access.md](specifications/access.md)             | [`benchmarks/access.bench.ts`](../../benchmarks/access.bench.ts)             |
+| Iteration    | `iteration/`    | [iteration.md](specifications/iteration.md)       | [`benchmarks/iteration.bench.ts`](../../benchmarks/iteration.bench.ts)       |
+| Query        | `query/`        | [query.md](specifications/query.md)               | [`benchmarks/query.bench.ts`](../../benchmarks/query.bench.ts)               |
+| Storage list | `storage-list/` | [storage-list.md](specifications/storage-list.md) | [`benchmarks/storage-list.bench.ts`](../../benchmarks/storage-list.bench.ts) |
+| In-loop      | `in-loop/`      | [in-loop.md](specifications/in-loop.md)           | [`benchmarks/in-loop.bench.ts`](../../benchmarks/in-loop.bench.ts)           |
+| Batch        | `many/`         | [batch.md](specifications/batch.md)               | [`benchmarks/many.bench.ts`](../../benchmarks/many.bench.ts)                 |
+| Reference    | `reference/`    | [reference.md](specifications/reference.md)       | [`benchmarks/reference.bench.ts`](../../benchmarks/reference.bench.ts)       |

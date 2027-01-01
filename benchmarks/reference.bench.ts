@@ -11,8 +11,9 @@
 
 import { bench } from "repset";
 
-import { makeFrameWorld, makeThroughputWorld, warmedBench } from "./helpers.js";
+import { warmedBench } from "./cases.js";
 import { frameInlined, throughputInlined } from "./systems.js";
+import { makeFrameWorld, makeThroughputWorld } from "./worlds.js";
 
 // Twin of iteration/throughput.
 bench(

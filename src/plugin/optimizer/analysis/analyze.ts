@@ -1,27 +1,53 @@
 import type { CallExpression, Expression, Node, SourceFile } from "typescript/ast";
-import { isArrayLiteralExpression, isCallExpression, isSpreadElement } from "typescript/ast/is";
+import {
+  isArrayLiteralExpression,
+  isCallExpression,
+  isClassDeclaration,
+  isIdentifier,
+  isObjectLiteralExpression,
+  isPropertyAccessExpression,
+  isSourceFile,
+  isSpreadElement,
+  isVariableDeclaration,
+  isVariableStatement,
+} from "typescript/ast/is";
 
-import { type Checker, sourceFileName } from "../compiler.js";
+import {
+  type Checker,
+  type CheckerSymbol,
+  declarationsOf,
+  resolveSymbol,
+  sourceFileName,
+} from "../compiler.js";
 import {
   type Callback,
+  componentKey,
   type Filter,
   iterates,
   matchesArgCount,
   type NodeID,
+  type QueryAxis,
+  type QueryComponent,
   type QueryTarget,
   type Reason,
   type Site,
 } from "../facts.js";
 import { NodeTable } from "../nodes.js";
 import { nodePosition } from "../position.js";
-import type { InlineCallback } from "../syntax.js";
+import { declarationKind, type InlineCallback } from "../syntax.js";
 import { type CallbackScope, inlineCallback, prepareCallback } from "./callback.js";
+import { isModule } from "./checker-fields.js";
 import { calleeFiles, unnamedCalleeFiles } from "./consulted.js";
-import { type FilterReading, readFilter } from "./filter.js";
-import { readQueryTarget } from "./query-target.js";
+import { type FilterReading, literalElements, readFilter } from "./filter.js";
 import { statementContext } from "./roles.js";
 import { hasDroppableCallee, type PackageRoots, type Recognized, recognize } from "./roots.js";
-import { resolveShapes, type ShapeResolution } from "./shape.js";
+import {
+  resolveShapes,
+  resolveTargetAxes,
+  type ShapeResolution,
+  type TargetAxes,
+} from "./shape.js";
+import { bindingOwner } from "./type-sources.js";
 
 /** The ecstatic call sites of one source file, with the node table their node IDs index. */
 export interface FileAnalysis {
@@ -51,7 +77,8 @@ export interface FileAnalysis {
  * @param file - The file to analyze.
  * @param roots - The package root cache, shared across the files of a run.
  * @returns The sites, the table their node IDs index, and the files that can add a site.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 export async function analyze(
   checker: Checker,
@@ -160,7 +187,8 @@ function collect(
  * @param scope - The file, with the checker, root cache, and node table.
  * @param draft - The draft to prepare.
  * @returns The prepared site and its prepared nested sites.
- * @throws When a consulted declaration's source file is no longer available.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler
+ *   process has exited.
  */
 async function prepareTree(scope: CallbackScope, draft: Draft): Promise<PreparedSite> {
   const [own, nested] = await Promise.all([
@@ -347,4 +375,130 @@ function finish(prepared: PreparedSite): Site {
   const filter = prepared.registerFilter?.();
   const callback = prepared.registerCallback?.();
   return { ...prepared.site, filter, callback, nested: prepared.nested.map(finish) };
+}
+
+/** A `query` call's target argument, read. */
+interface QueryTargetReading {
+  readonly target: QueryTarget;
+  /** The declaration files the reading consulted, sorted and without duplicates. */
+  readonly declarationFiles: readonly string[];
+}
+
+/**
+ * Reads a `query` call's target argument. Its components come from its static type, whatever the
+ * expression; whether it is hoistable comes from its syntax and the declarations its elements
+ * resolve to.
+ *
+ * @param checker - Checker of the program holding `target`.
+ * @param target - The call's target argument.
+ * @param roots - The package roots, whose runtime files the reading consults but does not follow.
+ * @returns The reading, with the declaration files it consulted.
+ * @throws When a consulted declaration's source file is no longer available, or the compiler process
+ *   has exited.
+ */
+async function readQueryTarget(
+  checker: Checker,
+  target: Expression,
+  roots: PackageRoots,
+): Promise<QueryTargetReading> {
+  const [{ axes, declarationFiles }, hoistable] = await Promise.all([
+    resolveTargetAxes(checker, target, roots),
+    isHoistable(checker, target),
+  ]);
+  const components = axes === undefined ? undefined : queryComponents(axes);
+  return { target: { hoistable, components }, declarationFiles };
+}
+
+/**
+ * Lists the components of a target's axes, the `all` axis first. A component named more than once is
+ * listed once, under `all` when that axis names it.
+ *
+ * @param axes - The components of each axis.
+ * @returns The components, or undefined when a view key would not say what it reads: two different
+ *   components share a name, or an `any` component is named after an `Object.prototype` member,
+ *   which the runtime view of a storage without the component inherits.
+ */
+function queryComponents(axes: TargetAxes): QueryComponent[] | undefined {
+  if (axes.any.some(({ name }) => Object.hasOwn(Object.prototype, name))) return undefined;
+  const byName = new Map<string, QueryComponent>();
+  const order: readonly QueryAxis[] = ["all", "any"];
+  const named = order.flatMap((axis) => axes[axis].map((read) => ({ ...read, axis })));
+  for (const component of named) {
+    const listed = byName.get(component.name);
+    if (listed === undefined) byName.set(component.name, component);
+    else if (componentKey(listed) !== componentKey(component)) return undefined;
+  }
+  return [...byName.values()];
+}
+
+/**
+ * Whether a target is hoistable, by its syntax and by the declarations its elements resolve to.
+ *
+ * @param checker - Checker of the program holding `target`.
+ * @param target - The target argument.
+ * @returns {@link QueryTarget.hoistable}.
+ * @throws When a declaration's source file is no longer available, or the compiler process has
+ *   exited.
+ */
+async function isHoistable(checker: Checker, target: Expression): Promise<boolean> {
+  if (!isArrayLiteralExpression(target) && !isObjectLiteralExpression(target)) return false;
+  const elements = literalElements(target);
+  if (elements === undefined) return false;
+  const fixed = await Promise.all(
+    elements.map(async ({ node }) => await readsModuleConstant(checker, node)),
+  );
+  return fixed.every(Boolean);
+}
+
+/**
+ * Whether an element gives the same value on every evaluation in a run of its file: it reads a
+ * module-level `const` or class, by name or as a member of a namespace import.
+ *
+ * @param checker - Checker of the program holding `element`.
+ * @param element - The element.
+ * @returns Whether it reads one.
+ * @throws When a declaration's source file is no longer available, or the compiler process has
+ *   exited.
+ */
+async function readsModuleConstant(checker: Checker, element: Expression): Promise<boolean> {
+  const declarations = await declarationsOf(await elementSymbol(checker, element));
+  return declarations.some((declaration) => isModuleConstant(declaration));
+}
+
+/**
+ * The declaring symbol an element names, every import and re-export followed.
+ *
+ * @param checker - Checker of the program holding `element`.
+ * @param element - The element.
+ * @returns The symbol, or undefined when `element` is neither an identifier nor a member of a
+ *   namespace import.
+ * @throws When the compiler process has exited.
+ */
+async function elementSymbol(
+  checker: Checker,
+  element: Expression,
+): Promise<CheckerSymbol | undefined> {
+  if (isIdentifier(element)) return await resolveSymbol(checker, element);
+  if (!isPropertyAccessExpression(element) || !isIdentifier(element.expression)) return undefined;
+  const receiver = await resolveSymbol(checker, element.expression);
+  return isModule(receiver) ? await resolveSymbol(checker, element.name) : undefined;
+}
+
+/**
+ * Whether a declaration is a class or `const` statement at the top level of its file. A `const` in a
+ * block or loop there is not: it can be bound anew each time the block runs.
+ *
+ * @param declaration - The declaration; a destructured name's is its binding element.
+ * @returns Whether its binding never changes once the file has run.
+ */
+function isModuleConstant(declaration: Node): boolean {
+  if (isClassDeclaration(declaration)) return isSourceFile(declaration.parent);
+  const variable = bindingOwner(declaration);
+  if (!isVariableDeclaration(variable)) return false;
+  const list = variable.parent;
+  return (
+    declarationKind(list) === "const" &&
+    isVariableStatement(list.parent) &&
+    isSourceFile(list.parent.parent)
+  );
 }

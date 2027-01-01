@@ -2,8 +2,9 @@
 
 Regression-detection benchmarks for ecstatic, run by the `repset` package. repset times every
 benchmark in a process of its own and prints a table, and it can write a JSON report. This directory
-holds what is ecstatic's: the suites (`*.bench.ts`), the world builders in `helpers.ts`, the
-compiles in `compile.ts`, the `BENCH_GENERATION` switch, and the allocation gate in `alloc/`.
+holds what is ecstatic's: the suites (`*.bench.ts`), the world builders in `worlds.ts`, the case
+builders in `cases.ts`, the compiles and the `BENCH_GENERATION` switch in `compile.ts`, and the
+allocation gate in `alloc/`.
 
 repset is not on npm yet, so `package.json` takes it from a repset checkout beside this repository
 (`../repset`): clone it there and build it with `task build` before `npm install`. A change in that
@@ -101,8 +102,8 @@ benchmark's numbers depend on what ran before it: heap shape, JIT state, and acc
 collection pressure all carry over. Isolation makes one benchmark's number comparable to another's.
 
 A benchmark's process loads its whole suite file, every other benchmark of the suite included, and
-times only that benchmark. Code loaded in a process can move a reading even when none of it runs.
-The [rationale](../docs/benchmarks/rationale.md#conventions) gives the measured cases.
+times only that benchmark. Code loaded in a process can move a reading even when none of it runs, so
+compare a benchmark with itself across revisions, not with a copy of its body in another file.
 
 ### Choosing a runtime
 
@@ -140,7 +141,7 @@ once over `DEFAULT_N` entities, so the gate divides by `DEFAULT_N` and reports b
 Every body leaves its world in the state its next call starts from: it despawns what it spawns,
 disables what it enables, unlinks what it links, and writes the same values on every call.
 
-`alloc/budgets.ts` holds the budget table (`ALLOC_BUDGETS`, bytes per operation) and the tolerance
+`alloc/gate.ts` holds the budget table (`ALLOC_BUDGETS`, bytes per operation) and the tolerance
 (`EPSILON_BYTES`). The comparison is two-sided. An operation over its budget is a regression, and
 one measurably under its budget is slack. The gate fails on both; the fix for slack is to lower the
 budget in the same commit. Budgets ratchet down only: never raise one to silence a failure. An

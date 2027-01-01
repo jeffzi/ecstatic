@@ -7,7 +7,6 @@ import { isFieldDescriptor } from "../component.js";
 import { DEBUG } from "../debug.js";
 import type { EntityId, With } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
-import { ERROR_RELATION_TARGET_WRITE, ERROR_STALE_ENTITY_ID, errorNotEnabled } from "../errors.js";
 import type {
   Relation,
   RelationConstraints,
@@ -16,8 +15,23 @@ import type {
 } from "../relation.js";
 import { getRelationMeta } from "../relation.js";
 import type { Storage, TypedArray, World } from "../world.js";
-import { resolveEntityArch, resolveRelationColumns, targetColumnOf } from "./common.js";
 import { heldTop, holdRecordValues, releaseHeld, writeHeldRecord } from "./held.js";
+import { resolveRelationColumns, targetColumnOf } from "./relation-columns.js";
+import { ERROR_STALE_ENTITY_ID, resolveEntityArch } from "./resolve.js";
+
+/** Thrown by set when a write names a relation's reserved target field. */
+export const ERROR_RELATION_TARGET_WRITE =
+  "cannot write relation target field — use link() instead";
+
+/**
+ * Message for DEBUG-gated field access on a disabled optional component.
+ *
+ * @param name - Declared name of the optional component whose field was read or written while disabled.
+ * @returns Message text naming the component; only produced when `DEBUG` is on, and never thrown here.
+ */
+export function errorNotEnabled(name: string): string {
+  return `component ${name} not enabled on entity`;
+}
 
 /**
  * Values record accepted by the record form of `set`.

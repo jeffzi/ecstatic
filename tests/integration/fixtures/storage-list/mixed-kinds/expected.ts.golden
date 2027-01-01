@@ -1,0 +1,78 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: mode-realloc-safe
+// rewrite-applies: read-boolean-field
+// rewrite-applies: write-boolean-field
+import { archetype, component, createWorld, each, register, spawn } from "ecstatic";
+import { vi } from "vitest";
+
+const Spot = component("PrismSpot", { x: 0 });
+const Badge = component("PrismBadge");
+const Gauge = component("PrismGauge", { full: false });
+
+/** A row whose badge is a tag or holds data, and whose gauge is a boolean or a number, by storage. */
+interface PrismView {
+  readonly PrismSpot: { x: number };
+  readonly PrismBadge?: unknown;
+  readonly PrismGauge: { full: unknown };
+}
+
+/**
+ * Lists a storage beside one whose components of the same names hold other fields: a tag there holds data, and a
+ * boolean field there holds a number. One runtime refuses to define both, so the other storage comes from a second one.
+ *
+ * @returns What each row read, before and after it wrote its gauge.
+ */
+export async function scenario(): Promise<unknown> {
+  const storage = register(createWorld(), archetype([Spot, Gauge], [Badge]));
+  spawn(storage, { PrismSpot: { x: 3 }, PrismBadge: true });
+  spawn(storage, { PrismSpot: { x: 4 }, PrismGauge: { full: true } });
+  vi.resetModules();
+  const { twins } = await import("./twin.js");
+  const others = twins();
+  let trace = "";
+
+  for (const value of [true, false]) {
+    {
+        const storage_1 = storage, storage_2 = others, storage_3 = storage;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:PrismSpot{1:x=n}c10:PrismGauge{4:full=b}|c10:PrismBadge{}");
+        const n = storage_1.n;
+        if (n > 0) {
+            const PrismSpotRecord = storage_1.PrismSpot, PrismGaugeRecord = storage_1.PrismGauge;
+            let value_1;
+            for (let i = n - 1; i >= 0; i--) {
+                trace += `${PrismSpotRecord.x[i]},${(!((storage_1.mask[i] & 1) !== 0)) ? "none" : "badge"}`;
+                trace += `,${String((PrismGaugeRecord.full[i] !== 0))}`;
+                (value_1 = value, PrismGaugeRecord.full[i] = (value_1 === true ? 1 : 0));
+                trace += `,${String((PrismGaugeRecord.full[i] !== 0))};`;
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:PrismSpot{1:x=n}c10:PrismGauge{4:full=n}|c10:PrismBadge{4:rank=n}");
+        const n_1 = storage_2.n;
+        if (n_1 > 0) {
+            const PrismSpotRecord_1 = storage_2.PrismSpot, PrismGaugeRecord_1 = storage_2.PrismGauge;
+            let value_2;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                trace += `${PrismSpotRecord_1.x[i_1]},${(!((storage_2.mask[i_1] & 1) !== 0)) ? "none" : "badge"}`;
+                trace += `,${String(PrismGaugeRecord_1.full[i_1])}`;
+                (value_2 = value, PrismGaugeRecord_1.full[i_1] = value_2);
+                trace += `,${String(PrismGaugeRecord_1.full[i_1])};`;
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:PrismSpot{1:x=n}c10:PrismGauge{4:full=b}|c10:PrismBadge{}");
+        const n_2 = storage_3.n;
+        if (n_2 > 0) {
+            const PrismSpotRecord_2 = storage_3.PrismSpot, PrismGaugeRecord_2 = storage_3.PrismGauge;
+            let value_3;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                trace += `${PrismSpotRecord_2.x[i_2]},${(!((storage_3.mask[i_2] & 1) !== 0)) ? "none" : "badge"}`;
+                trace += `,${String((PrismGaugeRecord_2.full[i_2] !== 0))}`;
+                (value_3 = value, PrismGaugeRecord_2.full[i_2] = (value_3 === true ? 1 : 0));
+                trace += `,${String((PrismGaugeRecord_2.full[i_2] !== 0))};`;
+            }
+        }
+    }
+  }
+
+  return trace;
+}

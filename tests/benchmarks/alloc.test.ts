@@ -19,10 +19,11 @@ import {
   formatAllocReport,
   type RepsetReport,
   type RepsetResult,
-} from "../../benchmarks/alloc/budgets.js";
-import { type RepsetRun, runGate } from "../../benchmarks/alloc/run-gate.js";
+  type RepsetRun,
+  runGate,
+} from "../../benchmarks/alloc/gate.js";
 import { Follows, Owner, Score } from "../../benchmarks/archetypes.js";
-import { DEFAULT_N } from "../../benchmarks/helpers.js";
+import { DEFAULT_N } from "../../benchmarks/worlds.js";
 import { registeredDescription, registeredNames } from "./repset-capture.js";
 
 // Capturing the benchmark each op hands bench() is how a test reaches the setup and body registered

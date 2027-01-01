@@ -1,0 +1,258 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3;
+// rewrite-applies: storage-list
+// rewrite-applies: filter-masked
+// rewrite-applies: filter-runtime
+import {
+  archetype,
+  component,
+  createWorld,
+  each,
+  type EachFilter,
+  query,
+  register,
+  spawn,
+} from "ecstatic";
+
+const Spot = component("OrbitSpot", { x: 0 });
+const Moon = component("OrbitMoon", { pull: 0 });
+const Ring = component("OrbitRing");
+const Dust = component("OrbitDust");
+
+/**
+ * Nests an each over a filtered list of storages in an each over one storage, in a query, and in an each over a
+ * filtered list: the inner call compiles into loops that read and write the outer view, and the outer call keeps its
+ * runtime call.
+ *
+ * @returns Each moon's pull after every call.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const moons = register(world, archetype([Moon], [Ring]));
+  const dusty = register(world, archetype([Moon, Dust], [Ring]));
+  const stones = register(world, archetype([Spot], [Ring]));
+  const clouds = register(world, archetype([Spot, Dust], [Ring]));
+  spawn(moons, { OrbitMoon: { pull: 1 }, OrbitRing: true });
+  spawn(moons, { OrbitMoon: { pull: 2 } });
+  spawn(dusty, { OrbitMoon: { pull: 3 }, OrbitRing: true });
+  spawn(stones, { OrbitSpot: { x: 2 }, OrbitRing: true });
+  spawn(stones, { OrbitSpot: { x: 3 } });
+  spawn(clouds, { OrbitSpot: { x: 5 }, OrbitRing: true });
+  const ringed: EachFilter = { all: [Ring] };
+  const pulls: string[] = [];
+  const note = (): void => {
+    let line = "";
+    {
+        const storage = moons, storage_1 = dusty;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c9:OrbitMoon{4:pull=n}|c9:OrbitRing{}");
+        const n = storage.n;
+        if (n > 0) {
+            const OrbitMoonRecord = storage.OrbitMoon;
+            const pullColumn = OrbitMoonRecord.pull;
+            for (let i = n - 1; i >= 0; i--) {
+                line += `${pullColumn[i]};`;
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:OrbitMoon{4:pull=n}c9:OrbitDust{}|c9:OrbitRing{}");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const OrbitMoonRecord_1 = storage_1.OrbitMoon;
+            const pullColumn_1 = OrbitMoonRecord_1.pull;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                line += `${pullColumn_1[i_1]};`;
+            }
+        }
+    }
+    pulls.push(line);
+  };
+
+  each(moons, (moon) => {
+    {
+        const storage_2 = stones, storage_3 = clouds;
+        const element = Ring;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:OrbitSpot{1:x=n}|c9:OrbitRing{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_2, element, true);
+        site ??= { s: void 0, m: void 0 };
+        let matcher = site.m;
+        if (site.s !== storage_2) {
+            matcher = ecstatic_internal.matcherFor(storage_2, 1, 0, 0);
+            site.s = storage_2;
+            site.m = matcher;
+        }
+        const n_2 = storage_2.n;
+        if (n_2 > 0) {
+            const OrbitSpotRecord = storage_2.OrbitSpot;
+            const xColumn = OrbitSpotRecord.x;
+            const matched = matcher.matched;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                if (matched[i_2] !== 0) {
+                    moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 + xColumn[i_2];
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:OrbitSpot{1:x=n}c9:OrbitDust{}|c9:OrbitRing{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, true);
+        site_1 ??= { s: void 0, m: void 0 };
+        let matcher_1 = site_1.m;
+        if (site_1.s !== storage_3) {
+            matcher_1 = ecstatic_internal.matcherFor(storage_3, 1, 0, 0);
+            site_1.s = storage_3;
+            site_1.m = matcher_1;
+        }
+        const n_3 = storage_3.n;
+        if (n_3 > 0) {
+            const OrbitSpotRecord_1 = storage_3.OrbitSpot;
+            const xColumn_1 = OrbitSpotRecord_1.x;
+            const matched_1 = matcher_1.matched;
+            for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                if (matched_1[i_3] !== 0) {
+                    moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 + xColumn_1[i_3];
+                }
+            }
+        }
+    }
+  });
+  note();
+  query(world, [Moon], (moon) => {
+    {
+        const storage_4 = clouds, storage_5 = stones;
+        const filter = ringed;
+        if (typeof filter !== "object" || filter === null)
+            ecstatic_internal.throwInvalidEachArguments();
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c9:OrbitSpot{1:x=n}c9:OrbitDust{}|c9:OrbitRing{}");
+        const all_1 = filter.all, any = filter.any, none_1 = filter.none;
+        site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit = site_2.s === storage_4 && site_2.f === filter && site_2.all === all_1 && site_2.any === any && site_2.none === none_1;
+        if (hit && all_1 != null) {
+            const ids = site_2.allIds;
+            hit = all_1.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = all_1[k] === ids[k];
+        }
+        if (hit && any != null) {
+            const ids = site_2.anyIds;
+            hit = any.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = any[k] === ids[k];
+        }
+        if (hit && none_1 != null) {
+            const ids = site_2.noneIds;
+            hit = none_1.length === ids.length;
+            for (let k = 0; hit && k < ids.length; k++)
+                hit = none_1[k] === ids[k];
+        }
+        let matcher_2 = site_2.m;
+        if (!hit) {
+            const allIds = all_1 ?? [], anyIds = any ?? [], noneIds = none_1 ?? [];
+            matcher_2 = ecstatic_internal.resolveFilterMasks(storage_4, allIds, anyIds, noneIds);
+            site_2.s = storage_4;
+            site_2.f = filter;
+            site_2.all = all_1;
+            site_2.any = any;
+            site_2.none = none_1;
+            site_2.allIds = [...allIds];
+            site_2.anyIds = [...anyIds];
+            site_2.noneIds = [...noneIds];
+            site_2.m = matcher_2;
+        }
+        if (matcher_2 !== false) {
+            const n_4 = storage_4.n;
+            if (n_4 > 0) {
+                const OrbitSpotRecord_2 = storage_4.OrbitSpot;
+                const xColumn_2 = OrbitSpotRecord_2.x;
+                if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                    for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                        moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 - xColumn_2[i_4];
+                    }
+                }
+                else {
+                    const matched_2 = matcher_2.matched;
+                    for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                        if (matched_2[i_4] !== 0) {
+                            moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 - xColumn_2[i_4];
+                        }
+                    }
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c9:OrbitSpot{1:x=n}|c9:OrbitRing{}");
+        const all_2 = filter.all, any_1 = filter.any, none_2 = filter.none;
+        site_3 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+        let hit_1 = site_3.s === storage_5 && site_3.f === filter && site_3.all === all_2 && site_3.any === any_1 && site_3.none === none_2;
+        if (hit_1 && all_2 != null) {
+            const ids_1 = site_3.allIds;
+            hit_1 = all_2.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = all_2[k_1] === ids_1[k_1];
+        }
+        if (hit_1 && any_1 != null) {
+            const ids_1 = site_3.anyIds;
+            hit_1 = any_1.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = any_1[k_1] === ids_1[k_1];
+        }
+        if (hit_1 && none_2 != null) {
+            const ids_1 = site_3.noneIds;
+            hit_1 = none_2.length === ids_1.length;
+            for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+                hit_1 = none_2[k_1] === ids_1[k_1];
+        }
+        let matcher_3 = site_3.m;
+        if (!hit_1) {
+            const allIds_1 = all_2 ?? [], anyIds_1 = any_1 ?? [], noneIds_1 = none_2 ?? [];
+            matcher_3 = ecstatic_internal.resolveFilterMasks(storage_5, allIds_1, anyIds_1, noneIds_1);
+            site_3.s = storage_5;
+            site_3.f = filter;
+            site_3.all = all_2;
+            site_3.any = any_1;
+            site_3.none = none_2;
+            site_3.allIds = [...allIds_1];
+            site_3.anyIds = [...anyIds_1];
+            site_3.noneIds = [...noneIds_1];
+            site_3.m = matcher_3;
+        }
+        if (matcher_3 !== false) {
+            const n_5 = storage_5.n;
+            if (n_5 > 0) {
+                const OrbitSpotRecord_3 = storage_5.OrbitSpot;
+                const xColumn_3 = OrbitSpotRecord_3.x;
+                if (matcher_3.allMask === 0 && matcher_3.anyMask === 0 && matcher_3.noneMask === 0) {
+                    for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                        moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 - xColumn_3[i_5];
+                    }
+                }
+                else {
+                    const matched_3 = matcher_3.matched;
+                    for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                        if (matched_3[i_5] !== 0) {
+                            moon.OrbitMoon.pull = moon.OrbitMoon.pull * 2 - xColumn_3[i_5];
+                        }
+                    }
+                }
+            }
+        }
+    }
+  });
+  note();
+  each([moons, dusty], [Ring], (moon) => {
+    {
+        const storage_6 = stones, storage_7 = clouds;
+        const element_1 = Dust;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c9:OrbitSpot{1:x=n}|c9:OrbitRing{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_6, element_1, false);
+        const n_6 = storage_6.n;
+        if (n_6 > 0) {
+            const OrbitSpotRecord_4 = storage_6.OrbitSpot;
+            const xColumn_4 = OrbitSpotRecord_4.x;
+            for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                moon.OrbitMoon.pull += xColumn_4[i_6];
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c9:OrbitSpot{1:x=n}c9:OrbitDust{}|c9:OrbitRing{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_7, element_1, true);
+    }
+  });
+  note();
+
+  return pulls;
+}

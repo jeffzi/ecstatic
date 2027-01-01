@@ -1,14 +1,6 @@
 /**
- * The rewrite of one file: the inlined loop that replaces each rewritten `each` or `query` call,
- * and the preamble those loops share, printed as the source text with them spliced in.
- *
- * The preamble holds nothing but the namespace import of the internal entry and the uninitialized
- * `var` slots of the call sites that cache a filter's matcher or a query's target. A loop can run
- * while its module is still loading, when a circular import calls it before the module's body has
- * run; an import binding is live by then, and a `var` binding exists as `undefined`, but a
- * top-level `const` is in its temporal dead zone. So each guard carries its own copy of the
- * runtime's `DEBUG` initializer and its shape keys as literals, and a bundler's `NDEBUG` define
- * folds the copy in place.
+ * The block that replaces one inlined `each` or `query` call: its guards, what selects its rows, and
+ * its row loops with the callback's body lowered into them.
  *
  * It builds through the factory from the file's nodes, the node table, and the plan, and never
  * queries the checker.
@@ -19,8 +11,8 @@ import {
   type CallExpression,
   type Expression,
   type Node,
+  type NodeArray,
   NodeFlags,
-  type SourceFile,
   type Statement,
   SyntaxKind,
 } from "typescript/ast";
@@ -30,34 +22,33 @@ import {
   createForStatement,
   createIdentifier,
   createIfStatement,
-  createImportClause,
-  createImportDeclaration,
-  createNamespaceImport,
   createPostfixUnaryExpression,
   createVariableDeclarationList,
 } from "typescript/ast/factory";
 import {
   isArrowFunction,
   isBlock,
-  isCallExpression,
   isExpression,
-  isExpressionStatement,
   isVariableDeclarationList,
 } from "typescript/ast/is";
-import { visitNode } from "typescript/ast/visitor";
+import { visitEachChild, visitNode } from "typescript/ast/visitor";
 
-import { shapeKey, type SpawnTarget, type ViewUse } from "../facts.js";
+import { shapeKey, type SpawnTarget, type ViewFacts, type ViewUse } from "../facts.js";
 import { type NodeTable, tableNode } from "../nodes.js";
-import type { EachInlining, Inlining, QueryInlining } from "../plan.js";
-import type { Session } from "../session.js";
-import { callbackParameters, type InlineCallback, isInlineCallback } from "../syntax.js";
-import { inCatalogOrder, type Rule } from "./catalog.js";
-import { loadDebug } from "./debug.js";
+import type { EachInlining, EachPass, Inlining, QueryInlining } from "../plan.js";
+import {
+  callbackParameters,
+  type InlineCallback,
+  isInlineCallback,
+  listedStorages,
+} from "../syntax.js";
+import type { Rule } from "./catalog.js";
 import {
   assignTo,
   binary,
   commaList,
   constStatement,
+  constStatements,
   debugGate,
   debugGated,
   declaration,
@@ -69,166 +60,22 @@ import {
   type Visit,
 } from "./expressions.js";
 import {
+  evaluateElements,
   FilterPass,
   NO_FILTER,
   type RowFilter,
   type RowSelection,
-  siteDeclarations,
 } from "./filter.js";
 import { Lowering } from "./lowering.js";
-import { NameGenerator } from "./names.js";
+import type { NameGenerator } from "./names.js";
 import { type Presence, ShapePresence, StoragePresence } from "./presence.js";
-import { printSpliced, type PrintedFile, type Replacement } from "./print.js";
 import { QueryPass } from "./query.js";
 import { RowCalls } from "./row-calls.js";
-import { RuntimeFilterPass } from "./runtime-filter.js";
+import { evaluateFilter, RuntimeFilterPass } from "./runtime-filter.js";
 import { expressionStatement, Transplant } from "./transplant.js";
-import { visitChildren } from "./visit.js";
-
-/** The entry point generated code reaches the runtime through. */
-const INTERNAL_MODULE = "ecstatic/internal";
 
 /** The base name of each local every loop adds: the storage, its row count, and the row index. */
 const LOOP_LOCALS = { storage: "storage", count: "n", row: "i" } as const;
-
-/** How a file is rewritten. */
-export interface EmitFileOptions {
-  /** The ecstatic package root whose `DEBUG` initializer every shape guard copies. */
-  readonly root: string;
-  /**
-   * Called with each inlining once its loop is built, before the file records the loop: the last
-   * point a throw leaves the file as it was.
-   */
-  readonly beforeCommit?: (inlining: Inlining) => void;
-}
-
-/** One source file whose `each` and `query` calls are being inlined. */
-export interface EmitFile {
-  /**
-   * Replaces the call of `inlining` with the loops of `eachStorage` and `eachStorageMatched`
-   * (`src/ecstatic/entity/each.ts`), run over every storage `query` (`src/ecstatic/query.ts`) visits
-   * for a `query`, lowering the view uses of its callback. A throw leaves the file as it was before
-   * the call, so the caller can keep that site's runtime call.
-   *
-   * @param inlining - The planned inlining.
-   * @param uses - The view uses of the inlining's callback.
-   * @throws Error when a node of the inlining is not in the node table, is not the call or
-   *   callback it should be, or uses the view in a way that has no lowering; and whatever
-   *   `beforeCommit` throws, leaving the file as it was.
-   */
-  inline(inlining: Inlining, uses: readonly ViewUse[]): void;
-  /** The rules of the rewrite catalog the loops inlined so far applied, in catalog order. */
-  applied(): Rule[];
-  /**
-   * Prints the file with every inlined loop and the preamble spliced in.
-   *
-   * @returns The text, which is the source's own when nothing was inlined, and its source map.
-   * @throws When the session cannot print.
-   */
-  print(): Promise<PrintedFile>;
-}
-
-/**
- * Starts the rewrite of `source`.
- *
- * @param session - The session that prints the file and parses the runtime's `DEBUG` initializer.
- * @param source - The file to rewrite.
- * @param table - The node table that maps the file's node IDs.
- * @param options - How the file is rewritten, and the runtime root its shape guards copy `DEBUG`
- *   from.
- * @returns The file, ready to inline its calls.
- * @throws When the root's `src/ecstatic/debug.ts` cannot be read or declares no top-level
- *   `DEBUG` with an initializer, naming the file; or when the session is closed or its process
- *   exited.
- */
-export async function createEmitFile(
-  session: Session,
-  source: SourceFile,
-  table: NodeTable,
-  options: EmitFileOptions,
-): Promise<EmitFile> {
-  const debug = await loadDebug(session, options.root);
-  return new File({ session, source, table, debug, options });
-}
-
-interface FileParts {
-  readonly session: Session;
-  readonly source: SourceFile;
-  readonly table: NodeTable;
-  readonly debug: Expression;
-  readonly options: EmitFileOptions;
-}
-
-/** A file being rewritten, which records each loop only once it is fully built. */
-class File implements EmitFile {
-  readonly #parts: FileParts;
-  readonly #replacements: Replacement[] = [];
-  readonly #applied = new Set<Rule>();
-  #names: NameGenerator;
-  /**
-   * The name of the namespace import of the internal entry that a file with at least one rewrite
-   * declares once, ahead of its own statements. It must stay an import, whose binding is live
-   * before the module's body runs.
-   */
-  #namespace: string | undefined;
-  /** The file-level slot of every inlined call site that caches its filter's matcher or its target. */
-  readonly #sites: string[] = [];
-
-  constructor(parts: FileParts) {
-    this.#parts = parts;
-    this.#names = new NameGenerator(parts.source);
-  }
-
-  inline(inlining: Inlining, uses: readonly ViewUse[]): void {
-    const { table, debug, options } = this.#parts;
-    const call = tableNode(table, inlining.call, "call", isCallExpression);
-    const names = new NameGenerator(this.#names);
-    const namespace = this.#namespace ?? names.unique("ecstatic_internal");
-    const applied = new Set<Rule>();
-    const guard = { namespace, debug };
-    const loop = new Loop({ table, inlining, names, applied, guard });
-    const block = loop.build(call, uses);
-    options.beforeCommit?.(inlining);
-
-    const target = isExpressionStatement(call.parent) ? call.parent : call;
-    this.#replacements.push({ target, node: block });
-    this.#names = names;
-    this.#namespace = namespace;
-    if (loop.site !== undefined) this.#sites.push(loop.site);
-    for (const rule of applied) this.#applied.add(rule);
-  }
-
-  applied(): Rule[] {
-    return inCatalogOrder(this.#applied);
-  }
-
-  async print(): Promise<PrintedFile> {
-    const namespace = this.#namespace;
-    const preamble = namespace === undefined ? [] : this.#preambleStatements(namespace);
-    const { session, source } = this.#parts;
-    return await printSpliced(session, source, preamble, this.#replacements);
-  }
-
-  /**
-   * The preamble's statements.
-   *
-   * @param namespace - The name the file's loops reach the internal entry through.
-   * @returns The namespace import of the internal entry, then the declaration of the call-site
-   *   slots, if any loop caches a matcher or a target.
-   */
-  #preambleStatements(namespace: string): Statement[] {
-    const clause = createImportClause(
-      undefined,
-      undefined,
-      createNamespaceImport(createIdentifier(namespace)),
-    );
-    const statements: Statement[] = [
-      createImportDeclaration(undefined, clause, string(INTERNAL_MODULE)),
-    ];
-    if (this.#sites.length > 0) statements.push(siteDeclarations(this.#sites));
-    return statements;
-  }
-}
 
 /** What a loop's shape guards are built from. */
 interface GuardParts {
@@ -257,23 +104,83 @@ interface RowRewrites {
   readonly spawnTargets: ReadonlyMap<Node, string>;
 }
 
-/** The call a loop replaces, its callback, and the callback's view uses. */
+/** The call a loop replaces, and its callback. */
 interface LoopCall {
   readonly call: CallExpression;
   readonly callback: InlineCallback;
+}
+
+/** What the loops of one storage take from the call, whatever selects their rows. */
+interface StorageLoop extends LoopCall {
+  /** The view uses of the callback, classified against the storage. */
   readonly uses: readonly ViewUse[];
+  /** The name of the storage's local. */
+  readonly storage: string;
+  /** The spawn targets the loop guards; none in a query. */
+  readonly spawnTargets: readonly SpawnTarget[];
 }
 
 /** What the row part of a loop is built from. */
-interface RowPass extends LoopCall {
-  /** The name of the loop's storage local. */
-  readonly storage: string;
+interface RowPass extends StorageLoop {
   /** How the loop reads the components of its storage. */
   readonly presence: Presence;
   /** The parts deciding which rows are visited. */
   readonly selection: RowSelection;
-  /** The one-storage loop's inlining, whose row calls and spawn targets are rewritten. */
-  readonly each: EachInlining | undefined;
+  /** The pass of an `each`, whose row calls are rewritten; `undefined` in a query. */
+  readonly each: EachPass | undefined;
+}
+
+/** The filter argument of an `each`, as the passes over its storages share it. */
+interface SharedFilter {
+  /** The statements evaluating the filter once, after the storages and ahead of every pass. */
+  readonly statements: Statement[];
+  /**
+   * The parts the filter adds to one pass.
+   *
+   * @param pass - The planned pass.
+   * @returns The parts, or {@link NO_FILTER} for a call without a filter argument.
+   * @throws Error when the call's filter is literal and the pass carries no fold of it.
+   */
+  readonly passOf: (pass: EachPass) => RowFilter;
+}
+
+/**
+ * Each storage an `each` iterates, with the pass planned for it.
+ *
+ * @param argument - The first argument of the call.
+ * @param inlining - The planned inlining.
+ * @returns The storages, in the order the call evaluates and iterates them.
+ * @throws Error when the plan does not have one pass per storage.
+ */
+function storagePasses(
+  argument: Expression,
+  { arrayLiteral, passes }: EachInlining,
+): { value: Expression; pass: EachPass }[] {
+  const values = arrayLiteral ? listedStorages(argument) : [argument];
+  if (values.length !== passes.length) {
+    throw new Error("emit: the plan does not have one pass per storage of the call");
+  }
+  return values.flatMap((value, index) => {
+    const pass = passes[index];
+    return pass === undefined ? [] : [{ value, pass }];
+  });
+}
+
+/**
+ * The view uses a pass lowers. A pass built without them would leave the callback's parameter in
+ * the loop's body, where nothing declares it.
+ *
+ * @param views - The callback's view facts, one entry per pass.
+ * @param index - The position of the pass.
+ * @returns The uses in the entry of that pass.
+ * @throws Error when the pass has no entry.
+ */
+function viewUses(views: readonly ViewFacts[], index: number): readonly ViewUse[] {
+  const view = views[index];
+  if (view === undefined) {
+    throw new Error(`emit: the callback has no view facts for pass ${index} of the call`);
+  }
+  return view.uses;
 }
 
 /**
@@ -306,14 +213,18 @@ function rowsFromLast(
 }
 
 /** Builds the block that replaces one `each` or `query` call. */
-class Loop {
+export class Loop {
   readonly #table: NodeTable;
   readonly #inlining: Inlining;
   readonly #names: NameGenerator;
   readonly #applied: Set<Rule>;
   readonly #guard: GuardParts;
-  #site: string | undefined;
+  readonly #sites: string[] = [];
 
+  /**
+   * @param parts - The planned inlining, the node table it reads, and where the loop records its
+   *   names and rules.
+   */
   constructor({ table, inlining, names, applied, guard }: LoopParts) {
     this.#table = table;
     this.#inlining = inlining;
@@ -323,106 +234,136 @@ class Loop {
   }
 
   /**
-   * The file-level slot of the loop, once {@link Loop.build} has built a loop with one: it caches
-   * the matcher a literal `each` filter folds to, the resolution of a filter at runtime, or the
-   * hoistable target of a `query`.
+   * The file-level slots of the call site, once {@link Loop.build} has run: one per pass of an
+   * `each` that caches the matcher its literal filter folds to or its filter's resolution at
+   * runtime, and one for a `query`, which caches its hoistable target.
    */
-  get site(): string | undefined {
-    return this.#site;
+  get sites(): readonly string[] {
+    return this.#sites;
   }
 
   /**
    * Builds the block replacing `call`.
    *
    * @param call - The inlined call.
-   * @param uses - The view uses of its callback.
+   * @param views - The view facts of its callback: one entry per storage an `each` iterates, and
+   *   one for a `query`.
    * @returns The block.
    * @throws Error when the call lacks an argument or an inline callback, or a use, return, row call,
-   *   spawn target, filter element, or filter resolved at runtime is not in the node table or has no
-   *   lowering, or a filter resolved at runtime has its matcher read before it is resolved, or the
+   *   spawn target, `var` declaration, filter element, or filter resolved at runtime is not in the
+   *   node table or has no lowering, or an alias binds no name or has no slot expression, or the
+   *   storage's shape lacks a field a use names, or a `var` pattern or loop head cannot become an
+   *   assignment, or a filter resolved at runtime has its matcher read before it is resolved, or the
    *   plan names no column for a planned call's field, or a planned call has no storage, world, or
-   *   entity argument, or a query's callback uses a component its target does not name.
+   *   entity argument, or a query's callback uses a component its target does not name, or the plan
+   *   of an `each` does not have one pass per storage or has a pass that carries no fold of the
+   *   call's literal filter, or `views` lacks the entry of a storage an `each` iterates or the one
+   *   of a `query`.
    */
-  build(call: CallExpression, uses: readonly ViewUse[]): Block {
+  build(call: CallExpression, views: readonly ViewFacts[]): Block {
     const callback = call.arguments.at(-1);
     if (callback === undefined || !isInlineCallback(callback)) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
-    const parts = { call, callback, uses };
+    const parts = { call, callback };
     return this.#inlining.op === "query"
-      ? this.#queryBlock(this.#inlining, parts)
-      : this.#eachBlock(this.#inlining, parts);
+      ? this.#queryBlock(this.#inlining, parts, viewUses(views, 0))
+      : this.#eachBlock(this.#inlining, parts, views);
   }
 
   /**
-   * Builds the block replacing an `each`, mirroring `eachStorage` and `eachStorageMatched`
+   * Builds the block replacing an `each`, mirroring `each`, `eachStorage`, and `eachStorageMatched`
    * (`src/ecstatic/entity/each.ts`).
    *
-   * The storage is evaluated once, then a literal filter's elements in source order, before the
-   * guards. A filter resolved at runtime is evaluated once into a temp and checked as the runtime
-   * checks its arguments, then resolved through the slot on every call.
+   * Every storage is evaluated once, in list order, then the filter once: a literal filter's
+   * elements in source order, and any other filter into a temp, checked as the runtime checks its
+   * arguments. The passes follow in list order, each guarding its storage and resolving the filter
+   * against it only once the rows of the earlier ones have run.
    *
    * @param inlining - The planned inlining.
-   * @param parts - The call, its callback, and the callback's view uses.
-   * @returns The block. A filter that folds to a matcher reads it before the row count is read once,
-   *   and rows run from the last to the first, each visited when the matcher flags it when the loop
-   *   reaches it. A filter that folds to a skip leaves no loop. A filter resolved at runtime runs
-   *   the row count and the loops only when it resolves to a matcher: the unfiltered row loop for a
-   *   matcher whose masks are 0, else the filtered one.
-   * @throws Error as {@link Loop.build} does.
+   * @param parts - The call and its callback.
+   * @param views - The callback's view facts, one entry per storage.
+   * @returns The block, which for an empty list holds the evaluation of the filter alone.
+   * @throws Error when `views` has fewer entries than the inlining has passes, and otherwise as
+   *   {@link Loop.build} does.
    */
-  #eachBlock(inlining: EachInlining, parts: LoopCall): Block {
-    const [storageArgument] = parts.call.arguments;
-    if (storageArgument === undefined || storageArgument === parts.callback) {
+  #eachBlock(inlining: EachInlining, parts: LoopCall, views: readonly ViewFacts[]): Block {
+    const [argument] = parts.call.arguments;
+    if (argument === undefined || argument === parts.callback) {
       throw new Error("emit: the call has no storage or no inline callback");
     }
-    const storage = this.#names.local(LOOP_LOCALS.storage);
-    const filter = this.#filterPass(inlining);
-    const key = shapeKey(inlining.shape);
-    const prologue = [
-      constStatement([declaration(storage, storageArgument)]),
-      ...filter.temps(),
-      createExpressionStatement(this.#shapeGuard(createIdentifier(storage), key)),
-      ...filter.guard(storage),
-    ];
-    if (filter.skips) return createBlock(prologue, true);
-    const matcher = filter.matcher(storage);
-    this.#site = filter.site;
-    const presence = new ShapePresence(inlining.shape, storage);
-    const counted = this.#rowPass({
-      ...parts,
-      storage,
-      presence,
-      selection: filter,
-      each: inlining,
+    if (inlining.arrayLiteral) this.#applied.add("storage-list");
+    const { spawnTargets } = inlining;
+    const listed = storagePasses(argument, inlining).map(({ value, pass }, index) => {
+      const storage = this.#names.local(LOOP_LOCALS.storage);
+      const loop = { ...parts, uses: viewUses(views, index), storage, spawnTargets };
+      return { value, pass, loop };
     });
-    return createBlock([...prologue, ...matcher, ...filter.gated(counted)], true);
+    const storages = listed.map(({ value, loop }) => declaration(loop.storage, value));
+    const { statements, passOf } = this.#sharedFilter(inlining);
+    const loops = listed.flatMap(({ pass, loop }) => this.#storageLoops(pass, passOf(pass), loop));
+    return createBlock([...constStatements(storages), ...statements, ...loops], true);
   }
 
   /**
-   * Builds the block replacing a `query`, mirroring `query` (`src/ecstatic/query.ts`).
+   * Builds the guards and the row loops of one storage of an `each`.
+   *
+   * @param pass - The planned pass over the storage.
+   * @param filter - The parts the call's filter adds.
+   * @param loop - The call, its callback and view uses, the storage local, and the spawn targets.
+   * @returns The statements. A filter that folds to a matcher reads it before the row count is read
+   *   once, and rows run from the last to the first, each visited when the matcher flags it when
+   *   the loop reaches it. A filter that folds to a skip leaves no loop. A filter resolved at
+   *   runtime runs the row count and the loops only when it resolves to a matcher: the unfiltered
+   *   row loop for a matcher whose masks are 0, else the filtered one.
+   * @throws Error as {@link Loop.build} does.
+   */
+  #storageLoops(pass: EachPass, filter: RowFilter, loop: StorageLoop): Statement[] {
+    const { storage } = loop;
+    const guards = [
+      createExpressionStatement(this.#shapeGuard(createIdentifier(storage), shapeKey(pass.shape))),
+      ...filter.guard(storage),
+    ];
+    if (filter.skips) return guards;
+    const matcher = filter.matcher(storage);
+    if (filter.site !== undefined) this.#sites.push(filter.site);
+    const presence = new ShapePresence(pass.shape, storage);
+    const counted = this.#rowPass({ ...loop, presence, selection: filter, each: pass });
+    return [...guards, ...matcher, ...filter.gated(counted)];
+  }
+
+  /**
+   * Builds the block replacing a `query`, mirroring `query` (`src/ecstatic/query-sources.ts`).
    *
    * @param inlining - The planned inlining.
-   * @param parts - The call, its callback, and the callback's view uses.
+   * @param parts - The call and its callback.
+   * @param uses - The view uses of the callback.
    * @returns The block, which resolves the target once and runs the row loops of each storage in
    *   the order the resolution lists them.
    * @throws Error as {@link Loop.build} does.
    */
-  #queryBlock(inlining: QueryInlining, parts: LoopCall): Block {
+  #queryBlock(inlining: QueryInlining, parts: LoopCall, uses: readonly ViewUse[]): Block {
     const [world, target] = parts.call.arguments;
     if (world === undefined || target === undefined || target === parts.callback) {
       throw new Error("emit: the call has no world or no target");
     }
-    const { uses } = parts;
     const names = this.#names;
     const applied = this.#applied;
     const storage = names.local(LOOP_LOCALS.storage);
     const pass = new QueryPass({ ...this.#guard, inlining, uses, storage, names, applied });
-    this.#site = pass.site;
+    this.#sites.push(pass.site);
     const { components } = inlining;
     const presence = new StoragePresence({ components, storage, names, applied });
     const opening = pass.resolve(world, target);
-    const rows = this.#rowPass({ ...parts, storage, presence, selection: pass, each: undefined });
+    const rows = this.#rowPass({
+      ...parts,
+      uses,
+      storage,
+      spawnTargets: [],
+      presence,
+      selection: pass,
+      each: undefined,
+    });
     return createBlock([...opening, pass.storageLoop(rows)], true);
   }
 
@@ -475,7 +416,7 @@ class Loop {
             shape: each.shape,
             namespace,
           });
-    const spawnTargets = this.#spawnTargets(each?.spawnTargets ?? []);
+    const spawnTargets = this.#spawnTargets(pass.spawnTargets);
     const rewrites = { lowering, transplant, rowCalls, spawnTargets };
     const rowLoop = (rowTest: Expression | undefined): Statement =>
       transplant.labeled(rowsFromLast(n, i, this.#rowBody(callback, rewrites), rowTest));
@@ -493,32 +434,39 @@ class Loop {
   }
 
   /**
-   * The parts the filter argument of an `each` adds.
+   * Evaluates the filter argument of an `each`, for the passes over its storages to share.
    *
    * @param inlining - The planned inlining.
-   * @returns The pass of a literal filter or of one resolved at runtime, or {@link NO_FILTER} for a
-   *   call without a filter argument.
+   * @returns The statements evaluating the filter, and what it adds to each pass.
    * @throws Error when an element of a literal filter, or a filter resolved at runtime, is not in
    *   the node table or is no expression.
    */
-  #filterPass({ filter, mode }: EachInlining): RowFilter {
-    if (filter === undefined) return NO_FILTER;
+  #sharedFilter({ filter: argument, mode }: EachInlining): SharedFilter {
+    if (argument === undefined) return { statements: [], passOf: () => NO_FILTER };
     const { namespace, debug } = this.#guard;
-    const parts = {
-      table: this.#table,
-      mode,
-      names: this.#names,
-      applied: this.#applied,
-      namespace,
+    const names = this.#names;
+    const parts = { mode, names, applied: this.#applied, namespace };
+    const evaluation = { table: this.#table, names, namespace };
+    if (argument.kind === "runtime") {
+      const { statements, filterLocal } = evaluateFilter(argument, evaluation);
+      return {
+        statements,
+        passOf: () => new RuntimeFilterPass({ ...parts, filter: argument, filterLocal }),
+      };
+    }
+    const { statements, locals } = evaluateElements(argument.elements, evaluation);
+    const passOf = ({ filter }: EachPass): RowFilter => {
+      if (filter === undefined) throw new Error("emit: a pass lacks the call's filter");
+      return new FilterPass({ ...parts, filter, locals, debug });
     };
-    if (filter.kind === "runtime") return new RuntimeFilterPass({ ...parts, filter });
-    return new FilterPass({ ...parts, filter, debug });
+    return { statements, passOf };
   }
 
   /**
-   * A shape guard: the loop's runs once per call, before any row, and a spawn target's each time
-   * the spawn is reached. Its gate is a parenthesized copy of the runtime's `DEBUG` initializer,
-   * which reads no binding of the file, so the guard runs even before the module's body has.
+   * A shape guard: a pass's runs once per call, before any of its rows, and a spawn target's each
+   * time the spawn is reached. Its gate is a parenthesized copy of the runtime's `DEBUG`
+   * initializer, which reads no binding of the file, so the guard runs even before the module's
+   * body has.
    *
    * @param storage - The storage checked, an expression without side effects.
    * @param key - The shape key the storage must match.
@@ -635,4 +583,52 @@ class Loop {
     if (parameters === undefined || parameters.length === 0) return statements;
     return [letStatement(parameters), createBlock(statements, true)];
   }
+}
+
+/**
+ * Visits the children of `node`, keeping every list the visit rebuilds as free of a trailing
+ * comma as the source list was.
+ *
+ * The printer reads a list's trailing comma from positions: the list ends past its last element.
+ * The tree it prints carries a factory node's position as 0, so a rebuilt list whose last element
+ * the visit replaced would read as ending past it, and print a comma the source never had. Such a
+ * list is given the synthesized end -1, which reaches the printer as 0 as well. A source list with
+ * a trailing comma keeps its end, and prints its comma whether or not its last element was
+ * replaced.
+ *
+ * @param node - The node whose children to visit.
+ * @param visit - Visits each child.
+ * @returns `node` when the visit changed no child, else the updated node.
+ */
+function visitChildren(node: Node, visit: Visit): Node {
+  const updated = visitEachChild(node, visit);
+  if (updated === node) return updated;
+  const before = childLists(node);
+  const after = childLists(updated);
+  for (const [index, list] of after.entries()) {
+    const source = before[index];
+    if (list !== source && source?.hasTrailingComma !== true) {
+      // The visit built `list` afresh, so moving its end moves no position of the source tree.
+      Object.assign(list, { end: -1 });
+    }
+  }
+  return updated;
+}
+
+/**
+ * The child lists of `node`, in the order its children are visited.
+ *
+ * @param node - The node whose lists to collect.
+ * @returns The lists.
+ */
+function childLists(node: Node): NodeArray<Node>[] {
+  const lists: NodeArray<Node>[] = [];
+  node.forEachChild(
+    () => undefined,
+    (nodes) => {
+      lists.push(nodes);
+      return undefined;
+    },
+  );
+  return lists;
 }

@@ -78,9 +78,6 @@ benchmarks run the same code, since an inline target resolves again on every cal
 runs it once over a newly built world, so read it against its own history, not against
 [across_20arch](#across_20arch).
 
-**Placement:** On Bun, this body reads 0.55 % faster in its home module than alone in a module of
-its own (p = 0.014 over ten paired processes). Node and Chromium read no difference.
-
 ---
 
 ## across_1arch

@@ -17,9 +17,13 @@ import { sourceFileName } from "../../../../src/plugin/optimizer/compiler.js";
 import {
   type Callback,
   type NodeID,
+  type Operand,
   opByName,
   type Position,
   type Site,
+  type UseKind,
+  type ViewFacts,
+  type ViewUse,
 } from "../../../../src/plugin/optimizer/facts.js";
 import { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import { nodePosition } from "../../../../src/plugin/optimizer/position.js";
@@ -354,4 +358,53 @@ export function nodeOffset(table: NodeTable, id: NodeID): number {
 /** The source text of the node `id` names in `table`, a node of the file of `located`. */
 export function nodeText({ file }: Located, table: NodeTable, id: NodeID): string {
   return registered(table, id).getText(file);
+}
+
+/**
+ * The view facts of a callback whose loop runs over one storage or is a query.
+ *
+ * @param callback - The callback summary.
+ * @returns The one entry of its view facts.
+ * @throws Error when the summary holds no entry, or more than one.
+ */
+export function soleView({ views }: Callback): ViewFacts {
+  const [view] = views;
+  if (view === undefined || views.length > 1) {
+    throw new Error(`the callback has ${views.length} view facts, not one`);
+  }
+  return view;
+}
+
+/** An expected view use: its node starts at the first occurrence of `mark` in the case source. */
+export interface WantUse {
+  readonly kind: UseKind;
+  readonly mark: string;
+  readonly comp?: string;
+  readonly field?: string;
+  readonly alias?: boolean;
+  readonly absent?: true;
+  readonly slotOperand?: Operand;
+}
+
+/** A view use with the start offset of its node in place of its node ID. */
+export interface LocatedUse extends Omit<ViewUse, "node"> {
+  readonly offset: number;
+}
+
+/** Replaces the node ID of a view use with the start offset of that node in `table`. */
+export function useAt(table: NodeTable, { node, ...use }: ViewUse): LocatedUse {
+  return { ...use, offset: nodeOffset(table, node) };
+}
+
+/** The view use `want` describes, located in `located`. */
+export function wantedUse(located: Located, { mark, ...want }: WantUse): LocatedUse {
+  return {
+    kind: want.kind,
+    comp: want.comp ?? "",
+    field: want.field ?? "",
+    alias: want.alias ?? false,
+    absent: want.absent,
+    slotOperand: want.slotOperand,
+    offset: markOffset(located, mark),
+  };
 }

@@ -8,6 +8,7 @@ import {
   MARK_DECL,
   markOffset,
   nodeOffset,
+  soleView,
 } from "./callback-project.js";
 
 /** An expected view escape: its node starts at the `nth` (from 0) occurrence of `mark`. */
@@ -506,12 +507,6 @@ const EVALUATED_BINDING_CASES: readonly { name: string; source: string }[] = [
   },
 ];
 
-/** Lets the view escape once directly in the callback and once from a nested function. */
-const POSITIONED_ESCAPES_SOURCE = `each(enemies, (e) => {
-	visit(e);
-	visit(() => e.id);
-});`;
-
 /** References the views of two enclosing each calls from the callbacks of the loops nested in them. */
 const NESTED_LOOPS_SOURCE = `each(enemies, (e) => {
 	each(linked, (l) => {
@@ -527,7 +522,6 @@ const project = new CallbackProject(
   [
     ...ESCAPE_CASES.map(({ source }) => source),
     ...EVALUATED_BINDING_CASES.map(({ source }) => source),
-    POSITIONED_ESCAPES_SOURCE,
     NESTED_LOOPS_SOURCE,
   ],
 );
@@ -546,7 +540,7 @@ describe("callback summary", () => {
         const { callback, table } = await project.summarize(located);
 
         expect(
-          callback.escapes.map(({ node, pos, kind }) => ({
+          soleView(callback).escapes.map(({ node, pos, kind }) => ({
             offset: nodeOffset(table, node),
             pos,
             kind,
@@ -560,16 +554,6 @@ describe("callback summary", () => {
         );
       },
     );
-
-    it("records the position of its node", async () => {
-      const located = await project.viewCall(POSITIONED_ESCAPES_SOURCE);
-
-      const { callback } = await project.summarize(located);
-
-      expect(callback.escapes.map(({ pos }) => pos)).toStrictEqual(
-        ["e);", "e.id"].map((mark) => caseOccurrence(located, mark)),
-      );
-    });
   });
 
   describe("when a class static block runs with the callback", () => {
@@ -581,13 +565,13 @@ describe("callback summary", () => {
         const { callback } = await project.summarize(located);
 
         expect({
-          uses: callback.viewUses.map(({ kind, comp, field, alias }) => ({
+          uses: soleView(callback).uses.map(({ kind, comp, field, alias }) => ({
             kind,
             comp,
             field,
             alias,
           })),
-          escapes: callback.escapes,
+          escapes: soleView(callback).escapes,
         }).toStrictEqual({ uses: STATIC_BLOCK_USES, escapes: [] });
       },
     );
@@ -603,7 +587,7 @@ describe("callback summary", () => {
       const { callback, table } = await project.summarize(located, loop);
 
       expect(
-        callback.escapes.map((escape) => ({
+        soleView(callback).escapes.map((escape) => ({
           kind: escape.kind,
           loop: escape.kind === "nested-loop" ? nodeOffset(table, escape.loop) : undefined,
         })),

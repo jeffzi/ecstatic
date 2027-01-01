@@ -4,26 +4,20 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vites
 
 import { analyze } from "../../../src/plugin/optimizer/analysis/analyze.js";
 import { sourceFileName } from "../../../src/plugin/optimizer/compiler.js";
-import type { EmitFile } from "../../../src/plugin/optimizer/emit/emit.js";
-import type { Position, ViewUse } from "../../../src/plugin/optimizer/facts.js";
+import type { Position, ViewFacts } from "../../../src/plugin/optimizer/facts.js";
 import type { Bail, Inlining } from "../../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
   type RewriteSeams,
   type RewrittenModule,
+  type EmitFile,
 } from "../../../src/plugin/optimizer/rewrite.js";
 import {
   type ProjectView,
   type Session,
   SessionEndedError,
 } from "../../../src/plugin/optimizer/session.js";
-import {
-  CASE_PRELUDE,
-  EmitProject,
-  everyRun,
-  RUN_TIMEOUT_MS,
-  type RunCase,
-} from "./emit/emit-project.js";
+import { EmitProject, everyRun, RUN_TIMEOUT_MS, type RunCase } from "./emit/emit-project.js";
 import { locate } from "./locate.js";
 import {
   ASYNC_CALL,
@@ -513,10 +507,7 @@ function positionIn(text: string, index: number): { line: number; column: number
 
 /** The op and reason of each `each` and `query` bail of `source`, a case file of `project`. */
 async function loopBails(project: EmitProject, source: string) {
-  const { rel } = await project.planned(CASE_PRELUDE + source);
-  const current = await project.session.update();
-  const rewriter = createRewriter(project.session);
-  const { bails } = await rewriter.rewrite(current, projectPath(project.root, rel));
+  const { bails } = await project.rewriteModule(source);
   return bails
     .filter(({ op }) => op === "each" || op === "query")
     .map(({ op, reason }) => ({ op, reason }));
@@ -525,9 +516,9 @@ async function loopBails(project: EmitProject, source: string) {
 /** Emits each inlining as the rewriter does, except that emitting the one at `target` throws. */
 function throwingEmitAt(target: Position): RewriteSeams {
   return {
-    inline: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => {
+    inline: (file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]) => {
       if (inlining.pos.offset === target.offset) throw new Error(THROWN);
-      file.inline(inlining, uses);
+      file.inline(inlining, views);
     },
   };
 }

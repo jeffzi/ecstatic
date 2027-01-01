@@ -12,7 +12,7 @@ export { throwInvalidEachArguments } from "./entity/each.js";
 export { disableOne, enableOne } from "./entity/optional.js";
 export { isArray, resolveFilterMasks } from "./filter.js";
 export { matcherFor } from "./matcher.js";
-export { resolveQueryTarget } from "./query.js";
+export { resolveQueryTarget } from "./query-sources.js";
 export {
   assertComponentShape,
   assertFilterMember,

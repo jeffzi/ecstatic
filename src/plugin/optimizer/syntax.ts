@@ -21,6 +21,7 @@ import {
   type TypeAssertion,
 } from "typescript/ast";
 import {
+  isArrayLiteralExpression,
   isArrowFunction,
   isAsExpression,
   isBindingElement,
@@ -99,6 +100,17 @@ export type InlineCallback = ArrowFunction | FunctionExpression;
  */
 export function isInlineCallback(node: Node): node is InlineCallback {
   return isArrowFunction(node) || isFunctionExpression(node);
+}
+
+/**
+ * The storages an `each` call's first argument lists. Analysis and emit each derive a list from
+ * them, and the two agree by position.
+ *
+ * @param argument - The storages argument.
+ * @returns The elements of an array literal, or `argument` alone for any other expression.
+ */
+export function listedStorages(argument: Expression): readonly Expression[] {
+  return isArrayLiteralExpression(argument) ? argument.elements : [argument];
 }
 
 /**

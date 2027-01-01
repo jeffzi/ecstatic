@@ -1,0 +1,862 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3, site_4, site_5, site_6, site_7, site_8, site_9, site_10;
+// rewrite-applies: storage-list
+// rewrite-applies: absent-presence
+// rewrite-applies: absent-field
+// rewrite-applies: filter-runtime
+// rewrite-applies: filter-runtime-object
+// rewrite-applies: filter-runtime-array
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  type EachFilter,
+  register,
+  spawn,
+  type Storage,
+} from "ecstatic";
+
+const Spot = component("LoomSpot", { x: 0 });
+const Dye = component("LoomDye", { shade: 0, fast: false });
+const Knot = component("LoomKnot");
+const Dyed = archetype([Spot, Dye]);
+const Either = archetype([Spot], [Knot, Dye]);
+const Bare = archetype([Spot]);
+
+/** A row whose dye some listed storage may lack, which the type of the list's own view leaves out. */
+interface LoomView {
+  readonly LoomSpot: { x: number };
+  readonly LoomDye?: { shade: number; fast: boolean } | undefined;
+}
+
+/** Storages that require a dye, hold it as optional on one row of two, and lack it. */
+interface Loom {
+  readonly dyed: Storage<typeof Dyed>;
+  readonly either: Storage<typeof Either>;
+  readonly bare: Storage<typeof Bare>;
+}
+
+function loom(): Loom {
+  const world = createWorld();
+  const dyed = register(world, Dyed);
+  const either = register(world, Either);
+  const bare = register(world, Bare);
+  spawn(dyed, { LoomSpot: { x: 1 }, LoomDye: { shade: 10, fast: true } });
+  spawn(either, { LoomSpot: { x: 2 }, LoomDye: { shade: 20 } });
+  spawn(either, { LoomSpot: { x: 3 }, LoomKnot: true });
+  spawn(bare, { LoomSpot: { x: 4 } });
+  return { dyed, either, bare };
+}
+
+/** The masks of every matcher `storage` holds, in the order they were registered. */
+function masks(storage: Pick<Storage, "matchers">): number[][] {
+  return storage.matchers.map((m) => [m.allMask, m.anyMask, m.noneMask]);
+}
+
+/** Uses the dye in every form that has a lowering, in the rows `filter` leaves. */
+function used({ dyed, either, bare }: Loom, filter: EachFilter): string {
+  let trace = "";
+  // fallow-ignore-next-line complexity -- the callback packs the forms under test into one body
+  {
+      const storage_1 = dyed, storage_2 = either, storage_3 = bare;
+      const filter_1 = filter;
+      if (typeof filter_1 !== "object" || filter_1 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:LoomSpot{1:x=n}c7:LoomDye{4:fast=b,5:shade=n}|");
+      const all_1 = filter_1.all, any_1 = filter_1.any, none_1 = filter_1.none;
+      site ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit = site.s === storage_1 && site.f === filter_1 && site.all === all_1 && site.any === any_1 && site.none === none_1;
+      if (hit && all_1 != null) {
+          const ids = site.allIds;
+          hit = all_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = all_1[k] === ids[k];
+      }
+      if (hit && any_1 != null) {
+          const ids = site.anyIds;
+          hit = any_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = any_1[k] === ids[k];
+      }
+      if (hit && none_1 != null) {
+          const ids = site.noneIds;
+          hit = none_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = none_1[k] === ids[k];
+      }
+      let matcher = site.m;
+      if (!hit) {
+          const allIds = all_1 ?? [], anyIds = any_1 ?? [], noneIds = none_1 ?? [];
+          matcher = ecstatic_internal.resolveFilterMasks(storage_1, allIds, anyIds, noneIds);
+          site.s = storage_1;
+          site.f = filter_1;
+          site.all = all_1;
+          site.any = any_1;
+          site.none = none_1;
+          site.allIds = [...allIds];
+          site.anyIds = [...anyIds];
+          site.noneIds = [...noneIds];
+          site.m = matcher;
+      }
+      if (matcher !== false) {
+          const n = storage_1.n;
+          if (n > 0) {
+              const LoomSpotRecord = storage_1.LoomSpot, LoomDyeRecord = storage_1.LoomDye;
+              let value, value_1;
+              if (matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0) {
+                  for (let i = n - 1; i >= 0; i--) {
+                      trace += `|${LoomSpotRecord.x[i]},${(!true)},${LoomDyeRecord.shade[i]}`;
+                      const held = true;
+                      if (held)
+                          trace += `,${LoomDyeRecord.shade[i]}`;
+                      try {
+                          trace += `,${(LoomDyeRecord.fast[i] !== 0)}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no read" : ",thrown";
+                      }
+                      try {
+                          (value = LoomDyeRecord.shade[i], value = value + (1), LoomDyeRecord.shade[i] = value);
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no write" : ",thrown";
+                      }
+                      try {
+                          const shade = LoomDyeRecord.shade[i], fast = (LoomDyeRecord.fast[i] !== 0);
+                          trace += `,${shade},${fast}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                      }
+                  }
+              }
+              else {
+                  for (let i = n - 1; i >= 0; i--) {
+                      if (matcher.matched[i] !== 0) {
+                          trace += `|${LoomSpotRecord.x[i]},${(!true)},${LoomDyeRecord.shade[i]}`;
+                          const held = true;
+                          if (held)
+                              trace += `,${LoomDyeRecord.shade[i]}`;
+                          try {
+                              trace += `,${(LoomDyeRecord.fast[i] !== 0)}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no read" : ",thrown";
+                          }
+                          try {
+                              (value_1 = LoomDyeRecord.shade[i], value_1 = value_1 + (1), LoomDyeRecord.shade[i] = value_1);
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no write" : ",thrown";
+                          }
+                          try {
+                              const shade = LoomDyeRecord.shade[i], fast = (LoomDyeRecord.fast[i] !== 0);
+                              trace += `,${shade},${fast}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                          }
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_2 = filter_1.all, any_2 = filter_1.any, none_2 = filter_1.none;
+      site_1 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_1 = site_1.s === storage_2 && site_1.f === filter_1 && site_1.all === all_2 && site_1.any === any_2 && site_1.none === none_2;
+      if (hit_1 && all_2 != null) {
+          const ids_1 = site_1.allIds;
+          hit_1 = all_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = all_2[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && any_2 != null) {
+          const ids_1 = site_1.anyIds;
+          hit_1 = any_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = any_2[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && none_2 != null) {
+          const ids_1 = site_1.noneIds;
+          hit_1 = none_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = none_2[k_1] === ids_1[k_1];
+      }
+      let matcher_1 = site_1.m;
+      if (!hit_1) {
+          const allIds_1 = all_2 ?? [], anyIds_1 = any_2 ?? [], noneIds_1 = none_2 ?? [];
+          matcher_1 = ecstatic_internal.resolveFilterMasks(storage_2, allIds_1, anyIds_1, noneIds_1);
+          site_1.s = storage_2;
+          site_1.f = filter_1;
+          site_1.all = all_2;
+          site_1.any = any_2;
+          site_1.none = none_2;
+          site_1.allIds = [...allIds_1];
+          site_1.anyIds = [...anyIds_1];
+          site_1.noneIds = [...noneIds_1];
+          site_1.m = matcher_1;
+      }
+      if (matcher_1 !== false) {
+          const n_1 = storage_2.n;
+          if (n_1 > 0) {
+              const LoomSpotRecord_1 = storage_2.LoomSpot, LoomDyeRecord_1 = storage_2.LoomDye;
+              let present, value_2, present_1, value_3;
+              if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
+                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                      trace += `|${LoomSpotRecord_1.x[i_1]},${(!((storage_2.mask[i_1] & 2) !== 0))},${(((storage_2.mask[i_1] & 2) !== 0) ? LoomDyeRecord_1.shade[i_1] : void 0)}`;
+                      const held = ((storage_2.mask[i_1] & 2) !== 0);
+                      if (held)
+                          trace += `,${(held ? LoomDyeRecord_1.shade : void 0)[i_1]}`;
+                      try {
+                          trace += `,${((((storage_2.mask[i_1] & 2) !== 0) ? LoomDyeRecord_1.fast : void 0)[i_1] !== 0)}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no read" : ",thrown";
+                      }
+                      try {
+                          (present = ((storage_2.mask[i_1] & 2) !== 0), value_2 = (present ? LoomDyeRecord_1.shade : void 0)[i_1], value_2 = value_2 + (1), (present ? LoomDyeRecord_1.shade : void 0)[i_1] = value_2);
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no write" : ",thrown";
+                      }
+                      try {
+                          const {} = (((storage_2.mask[i_1] & 2) !== 0) ? 0 : void 0), shade = LoomDyeRecord_1.shade[i_1], fast = (LoomDyeRecord_1.fast[i_1] !== 0);
+                          trace += `,${shade},${fast}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                      }
+                  }
+              }
+              else {
+                  for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                      if (matcher_1.matched[i_1] !== 0) {
+                          trace += `|${LoomSpotRecord_1.x[i_1]},${(!((storage_2.mask[i_1] & 2) !== 0))},${(((storage_2.mask[i_1] & 2) !== 0) ? LoomDyeRecord_1.shade[i_1] : void 0)}`;
+                          const held = ((storage_2.mask[i_1] & 2) !== 0);
+                          if (held)
+                              trace += `,${(held ? LoomDyeRecord_1.shade : void 0)[i_1]}`;
+                          try {
+                              trace += `,${((((storage_2.mask[i_1] & 2) !== 0) ? LoomDyeRecord_1.fast : void 0)[i_1] !== 0)}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no read" : ",thrown";
+                          }
+                          try {
+                              (present_1 = ((storage_2.mask[i_1] & 2) !== 0), value_3 = (present_1 ? LoomDyeRecord_1.shade : void 0)[i_1], value_3 = value_3 + (1), (present_1 ? LoomDyeRecord_1.shade : void 0)[i_1] = value_3);
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no write" : ",thrown";
+                          }
+                          try {
+                              const {} = (((storage_2.mask[i_1] & 2) !== 0) ? 0 : void 0), shade = LoomDyeRecord_1.shade[i_1], fast = (LoomDyeRecord_1.fast[i_1] !== 0);
+                              trace += `,${shade},${fast}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                          }
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:LoomSpot{1:x=n}|");
+      const all_3 = filter_1.all, any_3 = filter_1.any, none_3 = filter_1.none;
+      site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_2 = site_2.s === storage_3 && site_2.f === filter_1 && site_2.all === all_3 && site_2.any === any_3 && site_2.none === none_3;
+      if (hit_2 && all_3 != null) {
+          const ids_2 = site_2.allIds;
+          hit_2 = all_3.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = all_3[k_2] === ids_2[k_2];
+      }
+      if (hit_2 && any_3 != null) {
+          const ids_2 = site_2.anyIds;
+          hit_2 = any_3.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = any_3[k_2] === ids_2[k_2];
+      }
+      if (hit_2 && none_3 != null) {
+          const ids_2 = site_2.noneIds;
+          hit_2 = none_3.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = none_3[k_2] === ids_2[k_2];
+      }
+      let matcher_2 = site_2.m;
+      if (!hit_2) {
+          const allIds_2 = all_3 ?? [], anyIds_2 = any_3 ?? [], noneIds_2 = none_3 ?? [];
+          matcher_2 = ecstatic_internal.resolveFilterMasks(storage_3, allIds_2, anyIds_2, noneIds_2);
+          site_2.s = storage_3;
+          site_2.f = filter_1;
+          site_2.all = all_3;
+          site_2.any = any_3;
+          site_2.none = none_3;
+          site_2.allIds = [...allIds_2];
+          site_2.anyIds = [...anyIds_2];
+          site_2.noneIds = [...noneIds_2];
+          site_2.m = matcher_2;
+      }
+      if (matcher_2 !== false) {
+          const n_2 = storage_3.n;
+          if (n_2 > 0) {
+              const LoomSpotRecord_2 = storage_3.LoomSpot;
+              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                  for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                      trace += `|${LoomSpotRecord_2.x[i_2]},${(!false)},${(void 0)}`;
+                      const held = false;
+                      if (held)
+                          trace += `,${(void 0)[i_2]}`;
+                      try {
+                          trace += `,${(void 0)[i_2]}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no read" : ",thrown";
+                      }
+                      try {
+                          (void 0)[i_2] += 1;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no write" : ",thrown";
+                      }
+                      try {
+                          const {} = (false ? 0 : void 0), shade = (void 0)[i_2], fast = (void 0)[i_2];
+                          trace += `,${shade},${fast}`;
+                      }
+                      catch (error) {
+                          trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                      }
+                  }
+              }
+              else {
+                  for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                      if (matcher_2.matched[i_2] !== 0) {
+                          trace += `|${LoomSpotRecord_2.x[i_2]},${(!false)},${(void 0)}`;
+                          const held = false;
+                          if (held)
+                              trace += `,${(void 0)[i_2]}`;
+                          try {
+                              trace += `,${(void 0)[i_2]}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no read" : ",thrown";
+                          }
+                          try {
+                              (void 0)[i_2] += 1;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no write" : ",thrown";
+                          }
+                          try {
+                              const {} = (false ? 0 : void 0), shade = (void 0)[i_2], fast = (void 0)[i_2];
+                              trace += `,${shade},${fast}`;
+                          }
+                          catch (error) {
+                              trace += error instanceof TypeError ? ",no pattern" : ",thrown";
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+  return trace;
+}
+
+/** Runs one call site under filters that every row, some rows, and no row of a storage satisfy. */
+function filtered(): unknown {
+  const storages = loom();
+  const filters: EachFilter[] = [{ all: [Spot] }, { none: [Knot] }, { any: [Dye, Knot] }];
+
+  return [
+    ...filters.map((filter) => used(storages, filter)),
+    [storages.dyed, storages.either, storages.bare].map(masks),
+  ];
+}
+
+/** Records the matchers of every listed storage, two of them without rows, as each row runs. */
+function registered(): unknown {
+  const { either } = loom();
+  const idle = register(createWorld(), Either);
+  const last = register(createWorld(), Either);
+  const filter: EachFilter = { any: [Dye, Knot] };
+  const trace: unknown[] = [];
+
+  {
+      const storage_4 = idle, storage_5 = either, storage_6 = last;
+      const filter_2 = filter;
+      if (typeof filter_2 !== "object" || filter_2 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_4 = filter_2.all, any_4 = filter_2.any, none_4 = filter_2.none;
+      site_3 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_3 = site_3.s === storage_4 && site_3.f === filter_2 && site_3.all === all_4 && site_3.any === any_4 && site_3.none === none_4;
+      if (hit_3 && all_4 != null) {
+          const ids_3 = site_3.allIds;
+          hit_3 = all_4.length === ids_3.length;
+          for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+              hit_3 = all_4[k_3] === ids_3[k_3];
+      }
+      if (hit_3 && any_4 != null) {
+          const ids_3 = site_3.anyIds;
+          hit_3 = any_4.length === ids_3.length;
+          for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+              hit_3 = any_4[k_3] === ids_3[k_3];
+      }
+      if (hit_3 && none_4 != null) {
+          const ids_3 = site_3.noneIds;
+          hit_3 = none_4.length === ids_3.length;
+          for (let k_3 = 0; hit_3 && k_3 < ids_3.length; k_3++)
+              hit_3 = none_4[k_3] === ids_3[k_3];
+      }
+      let matcher_3 = site_3.m;
+      if (!hit_3) {
+          const allIds_3 = all_4 ?? [], anyIds_3 = any_4 ?? [], noneIds_3 = none_4 ?? [];
+          matcher_3 = ecstatic_internal.resolveFilterMasks(storage_4, allIds_3, anyIds_3, noneIds_3);
+          site_3.s = storage_4;
+          site_3.f = filter_2;
+          site_3.all = all_4;
+          site_3.any = any_4;
+          site_3.none = none_4;
+          site_3.allIds = [...allIds_3];
+          site_3.anyIds = [...anyIds_3];
+          site_3.noneIds = [...noneIds_3];
+          site_3.m = matcher_3;
+      }
+      if (matcher_3 !== false) {
+          const n_3 = storage_4.n;
+          if (n_3 > 0) {
+              const LoomSpotRecord_3 = storage_4.LoomSpot;
+              if (matcher_3.allMask === 0 && matcher_3.anyMask === 0 && matcher_3.noneMask === 0) {
+                  for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                      trace.push(LoomSpotRecord_3.x[i_3], [idle, either, last].map(masks));
+                  }
+              }
+              else {
+                  for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                      if (matcher_3.matched[i_3] !== 0) {
+                          trace.push(LoomSpotRecord_3.x[i_3], [idle, either, last].map(masks));
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_5 = filter_2.all, any_5 = filter_2.any, none_5 = filter_2.none;
+      site_4 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_4 = site_4.s === storage_5 && site_4.f === filter_2 && site_4.all === all_5 && site_4.any === any_5 && site_4.none === none_5;
+      if (hit_4 && all_5 != null) {
+          const ids_4 = site_4.allIds;
+          hit_4 = all_5.length === ids_4.length;
+          for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+              hit_4 = all_5[k_4] === ids_4[k_4];
+      }
+      if (hit_4 && any_5 != null) {
+          const ids_4 = site_4.anyIds;
+          hit_4 = any_5.length === ids_4.length;
+          for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+              hit_4 = any_5[k_4] === ids_4[k_4];
+      }
+      if (hit_4 && none_5 != null) {
+          const ids_4 = site_4.noneIds;
+          hit_4 = none_5.length === ids_4.length;
+          for (let k_4 = 0; hit_4 && k_4 < ids_4.length; k_4++)
+              hit_4 = none_5[k_4] === ids_4[k_4];
+      }
+      let matcher_4 = site_4.m;
+      if (!hit_4) {
+          const allIds_4 = all_5 ?? [], anyIds_4 = any_5 ?? [], noneIds_4 = none_5 ?? [];
+          matcher_4 = ecstatic_internal.resolveFilterMasks(storage_5, allIds_4, anyIds_4, noneIds_4);
+          site_4.s = storage_5;
+          site_4.f = filter_2;
+          site_4.all = all_5;
+          site_4.any = any_5;
+          site_4.none = none_5;
+          site_4.allIds = [...allIds_4];
+          site_4.anyIds = [...anyIds_4];
+          site_4.noneIds = [...noneIds_4];
+          site_4.m = matcher_4;
+      }
+      if (matcher_4 !== false) {
+          const n_4 = storage_5.n;
+          if (n_4 > 0) {
+              const LoomSpotRecord_4 = storage_5.LoomSpot;
+              if (matcher_4.allMask === 0 && matcher_4.anyMask === 0 && matcher_4.noneMask === 0) {
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      trace.push(LoomSpotRecord_4.x[i_4], [idle, either, last].map(masks));
+                  }
+              }
+              else {
+                  for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                      if (matcher_4.matched[i_4] !== 0) {
+                          trace.push(LoomSpotRecord_4.x[i_4], [idle, either, last].map(masks));
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_6 = filter_2.all, any_6 = filter_2.any, none_6 = filter_2.none;
+      site_5 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_5 = site_5.s === storage_6 && site_5.f === filter_2 && site_5.all === all_6 && site_5.any === any_6 && site_5.none === none_6;
+      if (hit_5 && all_6 != null) {
+          const ids_5 = site_5.allIds;
+          hit_5 = all_6.length === ids_5.length;
+          for (let k_5 = 0; hit_5 && k_5 < ids_5.length; k_5++)
+              hit_5 = all_6[k_5] === ids_5[k_5];
+      }
+      if (hit_5 && any_6 != null) {
+          const ids_5 = site_5.anyIds;
+          hit_5 = any_6.length === ids_5.length;
+          for (let k_5 = 0; hit_5 && k_5 < ids_5.length; k_5++)
+              hit_5 = any_6[k_5] === ids_5[k_5];
+      }
+      if (hit_5 && none_6 != null) {
+          const ids_5 = site_5.noneIds;
+          hit_5 = none_6.length === ids_5.length;
+          for (let k_5 = 0; hit_5 && k_5 < ids_5.length; k_5++)
+              hit_5 = none_6[k_5] === ids_5[k_5];
+      }
+      let matcher_5 = site_5.m;
+      if (!hit_5) {
+          const allIds_5 = all_6 ?? [], anyIds_5 = any_6 ?? [], noneIds_5 = none_6 ?? [];
+          matcher_5 = ecstatic_internal.resolveFilterMasks(storage_6, allIds_5, anyIds_5, noneIds_5);
+          site_5.s = storage_6;
+          site_5.f = filter_2;
+          site_5.all = all_6;
+          site_5.any = any_6;
+          site_5.none = none_6;
+          site_5.allIds = [...allIds_5];
+          site_5.anyIds = [...anyIds_5];
+          site_5.noneIds = [...noneIds_5];
+          site_5.m = matcher_5;
+      }
+      if (matcher_5 !== false) {
+          const n_5 = storage_6.n;
+          if (n_5 > 0) {
+              const LoomSpotRecord_5 = storage_6.LoomSpot;
+              if (matcher_5.allMask === 0 && matcher_5.anyMask === 0 && matcher_5.noneMask === 0) {
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      trace.push(LoomSpotRecord_5.x[i_5], [idle, either, last].map(masks));
+                  }
+              }
+              else {
+                  for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                      if (matcher_5.matched[i_5] !== 0) {
+                          trace.push(LoomSpotRecord_5.x[i_5], [idle, either, last].map(masks));
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [trace, [idle, either, last].map(masks)];
+}
+
+/** Edits the filter, and reassigns the variable that held it, between the passes. */
+function editedBetweenPasses(): unknown {
+  const { either } = loom();
+  const all: [typeof Dye | typeof Knot] = [Dye];
+  const knotted: [typeof Dye | typeof Knot] = [Knot];
+  let filter: readonly [typeof Dye | typeof Knot] = all;
+  let visited = "";
+
+  {
+      const storage_7 = either, storage_8 = either, storage_9 = either;
+      const filter_3 = filter;
+      if (typeof filter_3 !== "object" || filter_3 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      site_6 ??= { s: void 0, f: void 0, allIds: void 0, m: void 0 };
+      let hit_6 = site_6.s === storage_7 && site_6.f === filter_3;
+      if (hit_6) {
+          const ids_6 = site_6.allIds;
+          hit_6 = filter_3.length === ids_6.length;
+          for (let k_6 = 0; hit_6 && k_6 < ids_6.length; k_6++)
+              hit_6 = filter_3[k_6] === ids_6[k_6];
+      }
+      let matcher_6 = site_6.m;
+      if (!hit_6) {
+          matcher_6 = ecstatic_internal.resolveFilterMasks(storage_7, filter_3, [], []);
+          site_6.s = storage_7;
+          site_6.f = filter_3;
+          site_6.allIds = [...filter_3];
+          site_6.m = matcher_6;
+      }
+      if (matcher_6 !== false) {
+          const n_6 = storage_7.n;
+          if (n_6 > 0) {
+              const LoomSpotRecord_6 = storage_7.LoomSpot;
+              const xColumn = LoomSpotRecord_6.x;
+              if (matcher_6.allMask === 0 && matcher_6.anyMask === 0 && matcher_6.noneMask === 0) {
+                  for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                      visited += `${xColumn[i_6]};`;
+                      if (filter === all)
+                          all[0] = Knot;
+                      else
+                          all[0] = Dye;
+                      filter = knotted;
+                  }
+              }
+              else {
+                  const matched = matcher_6.matched;
+                  for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                      if (matched[i_6] !== 0) {
+                          visited += `${xColumn[i_6]};`;
+                          if (filter === all)
+                              all[0] = Knot;
+                          else
+                              all[0] = Dye;
+                          filter = knotted;
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      site_7 ??= { s: void 0, f: void 0, allIds: void 0, m: void 0 };
+      let hit_7 = site_7.s === storage_8 && site_7.f === filter_3;
+      if (hit_7) {
+          const ids_7 = site_7.allIds;
+          hit_7 = filter_3.length === ids_7.length;
+          for (let k_7 = 0; hit_7 && k_7 < ids_7.length; k_7++)
+              hit_7 = filter_3[k_7] === ids_7[k_7];
+      }
+      let matcher_7 = site_7.m;
+      if (!hit_7) {
+          matcher_7 = ecstatic_internal.resolveFilterMasks(storage_8, filter_3, [], []);
+          site_7.s = storage_8;
+          site_7.f = filter_3;
+          site_7.allIds = [...filter_3];
+          site_7.m = matcher_7;
+      }
+      if (matcher_7 !== false) {
+          const n_7 = storage_8.n;
+          if (n_7 > 0) {
+              const LoomSpotRecord_7 = storage_8.LoomSpot;
+              const xColumn_1 = LoomSpotRecord_7.x;
+              if (matcher_7.allMask === 0 && matcher_7.anyMask === 0 && matcher_7.noneMask === 0) {
+                  for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+                      visited += `${xColumn_1[i_7]};`;
+                      if (filter === all)
+                          all[0] = Knot;
+                      else
+                          all[0] = Dye;
+                      filter = knotted;
+                  }
+              }
+              else {
+                  const matched_1 = matcher_7.matched;
+                  for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+                      if (matched_1[i_7] !== 0) {
+                          visited += `${xColumn_1[i_7]};`;
+                          if (filter === all)
+                              all[0] = Knot;
+                          else
+                              all[0] = Dye;
+                          filter = knotted;
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      site_8 ??= { s: void 0, f: void 0, allIds: void 0, m: void 0 };
+      let hit_8 = site_8.s === storage_9 && site_8.f === filter_3;
+      if (hit_8) {
+          const ids_8 = site_8.allIds;
+          hit_8 = filter_3.length === ids_8.length;
+          for (let k_8 = 0; hit_8 && k_8 < ids_8.length; k_8++)
+              hit_8 = filter_3[k_8] === ids_8[k_8];
+      }
+      let matcher_8 = site_8.m;
+      if (!hit_8) {
+          matcher_8 = ecstatic_internal.resolveFilterMasks(storage_9, filter_3, [], []);
+          site_8.s = storage_9;
+          site_8.f = filter_3;
+          site_8.allIds = [...filter_3];
+          site_8.m = matcher_8;
+      }
+      if (matcher_8 !== false) {
+          const n_8 = storage_9.n;
+          if (n_8 > 0) {
+              const LoomSpotRecord_8 = storage_9.LoomSpot;
+              const xColumn_2 = LoomSpotRecord_8.x;
+              if (matcher_8.allMask === 0 && matcher_8.anyMask === 0 && matcher_8.noneMask === 0) {
+                  for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+                      visited += `${xColumn_2[i_8]};`;
+                      if (filter === all)
+                          all[0] = Knot;
+                      else
+                          all[0] = Dye;
+                      filter = knotted;
+                  }
+              }
+              else {
+                  const matched_2 = matcher_8.matched;
+                  for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+                      if (matched_2[i_8] !== 0) {
+                          visited += `${xColumn_2[i_8]};`;
+                          if (filter === all)
+                              all[0] = Knot;
+                          else
+                              all[0] = Dye;
+                          filter = knotted;
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [visited, filter === knotted, masks(either)];
+}
+
+/** Lists one storage twice, whose first pass leaves the second one no row. */
+function listedTwice(): unknown {
+  const { either } = loom();
+  const filter: EachFilter = { all: [Dye] };
+  let visited = "";
+
+  {
+      const storage_10 = either, storage_11 = either;
+      const filter_4 = filter;
+      if (typeof filter_4 !== "object" || filter_4 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_7 = filter_4.all, any_7 = filter_4.any, none_7 = filter_4.none;
+      site_9 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_9 = site_9.s === storage_10 && site_9.f === filter_4 && site_9.all === all_7 && site_9.any === any_7 && site_9.none === none_7;
+      if (hit_9 && all_7 != null) {
+          const ids_9 = site_9.allIds;
+          hit_9 = all_7.length === ids_9.length;
+          for (let k_9 = 0; hit_9 && k_9 < ids_9.length; k_9++)
+              hit_9 = all_7[k_9] === ids_9[k_9];
+      }
+      if (hit_9 && any_7 != null) {
+          const ids_9 = site_9.anyIds;
+          hit_9 = any_7.length === ids_9.length;
+          for (let k_9 = 0; hit_9 && k_9 < ids_9.length; k_9++)
+              hit_9 = any_7[k_9] === ids_9[k_9];
+      }
+      if (hit_9 && none_7 != null) {
+          const ids_9 = site_9.noneIds;
+          hit_9 = none_7.length === ids_9.length;
+          for (let k_9 = 0; hit_9 && k_9 < ids_9.length; k_9++)
+              hit_9 = none_7[k_9] === ids_9[k_9];
+      }
+      let matcher_9 = site_9.m;
+      if (!hit_9) {
+          const allIds_6 = all_7 ?? [], anyIds_6 = any_7 ?? [], noneIds_6 = none_7 ?? [];
+          matcher_9 = ecstatic_internal.resolveFilterMasks(storage_10, allIds_6, anyIds_6, noneIds_6);
+          site_9.s = storage_10;
+          site_9.f = filter_4;
+          site_9.all = all_7;
+          site_9.any = any_7;
+          site_9.none = none_7;
+          site_9.allIds = [...allIds_6];
+          site_9.anyIds = [...anyIds_6];
+          site_9.noneIds = [...noneIds_6];
+          site_9.m = matcher_9;
+      }
+      if (matcher_9 !== false) {
+          const n_9 = storage_10.n;
+          if (n_9 > 0) {
+              const LoomSpotRecord_9 = storage_10.LoomSpot;
+              const xColumn_3 = LoomSpotRecord_9.x, entities = storage_10.entities;
+              const LoomDyeComponent = storage_10.componentByName.get("LoomDye");
+              const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_1, component_2;
+              if (matcher_9.allMask === 0 && matcher_9.anyMask === 0 && matcher_9.noneMask === 0) {
+                  for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+                      visited += `${xColumn_3[i_9]};`;
+                      (component_1 = Dye, (debug && !ecstatic_internal.isStorageComponent(storage_10, "LoomDye", component_1) ? disable(either, entities[i_9], component_1) : ecstatic_internal.disableOne(storage_10, i_9, LoomDyeComponent)));
+                  }
+              }
+              else {
+                  const matched_3 = matcher_9.matched;
+                  for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+                      if (matched_3[i_9] !== 0) {
+                          visited += `${xColumn_3[i_9]};`;
+                          (component_2 = Dye, (debug && !ecstatic_internal.isStorageComponent(storage_10, "LoomDye", component_2) ? disable(either, entities[i_9], component_2) : ecstatic_internal.disableOne(storage_10, i_9, LoomDyeComponent)));
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c8:LoomSpot{1:x=n}|c8:LoomKnot{}c7:LoomDye{4:fast=b,5:shade=n}");
+      const all_8 = filter_4.all, any_8 = filter_4.any, none_8 = filter_4.none;
+      site_10 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_10 = site_10.s === storage_11 && site_10.f === filter_4 && site_10.all === all_8 && site_10.any === any_8 && site_10.none === none_8;
+      if (hit_10 && all_8 != null) {
+          const ids_10 = site_10.allIds;
+          hit_10 = all_8.length === ids_10.length;
+          for (let k_10 = 0; hit_10 && k_10 < ids_10.length; k_10++)
+              hit_10 = all_8[k_10] === ids_10[k_10];
+      }
+      if (hit_10 && any_8 != null) {
+          const ids_10 = site_10.anyIds;
+          hit_10 = any_8.length === ids_10.length;
+          for (let k_10 = 0; hit_10 && k_10 < ids_10.length; k_10++)
+              hit_10 = any_8[k_10] === ids_10[k_10];
+      }
+      if (hit_10 && none_8 != null) {
+          const ids_10 = site_10.noneIds;
+          hit_10 = none_8.length === ids_10.length;
+          for (let k_10 = 0; hit_10 && k_10 < ids_10.length; k_10++)
+              hit_10 = none_8[k_10] === ids_10[k_10];
+      }
+      let matcher_10 = site_10.m;
+      if (!hit_10) {
+          const allIds_7 = all_8 ?? [], anyIds_7 = any_8 ?? [], noneIds_7 = none_8 ?? [];
+          matcher_10 = ecstatic_internal.resolveFilterMasks(storage_11, allIds_7, anyIds_7, noneIds_7);
+          site_10.s = storage_11;
+          site_10.f = filter_4;
+          site_10.all = all_8;
+          site_10.any = any_8;
+          site_10.none = none_8;
+          site_10.allIds = [...allIds_7];
+          site_10.anyIds = [...anyIds_7];
+          site_10.noneIds = [...noneIds_7];
+          site_10.m = matcher_10;
+      }
+      if (matcher_10 !== false) {
+          const n_10 = storage_11.n;
+          if (n_10 > 0) {
+              const LoomSpotRecord_10 = storage_11.LoomSpot;
+              const xColumn_4 = LoomSpotRecord_10.x, entities_1 = storage_11.entities;
+              const LoomDyeComponent_1 = storage_11.componentByName.get("LoomDye");
+              const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+              let component_3, component_4;
+              if (matcher_10.allMask === 0 && matcher_10.anyMask === 0 && matcher_10.noneMask === 0) {
+                  for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+                      visited += `${xColumn_4[i_10]};`;
+                      (component_3 = Dye, (debug_1 && !ecstatic_internal.isStorageComponent(storage_11, "LoomDye", component_3) ? disable(either, entities_1[i_10], component_3) : ecstatic_internal.disableOne(storage_11, i_10, LoomDyeComponent_1)));
+                  }
+              }
+              else {
+                  const matched_4 = matcher_10.matched;
+                  for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+                      if (matched_4[i_10] !== 0) {
+                          visited += `${xColumn_4[i_10]};`;
+                          (component_4 = Dye, (debug_1 && !ecstatic_internal.isStorageComponent(storage_11, "LoomDye", component_4) ? disable(either, entities_1[i_10], component_4) : ecstatic_internal.disableOne(storage_11, i_10, LoomDyeComponent_1)));
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+  return [visited, masks(either)];
+}
+
+/**
+ * Filters lists of storages by values held in bindings, which every pass resolves against its own storage as it starts.
+ *
+ * @returns What each row recorded, in visit order, and the matchers the storages hold.
+ */
+export function scenario(): unknown {
+  return [filtered(), registered(), editedBetweenPasses(), listedTwice()];
+}

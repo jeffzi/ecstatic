@@ -10,20 +10,12 @@
 
 import type { ComponentDescriptor, ComponentFields } from "../component.js";
 import { isComponentDescriptor } from "../component.js";
+import { DEBUG } from "../debug.js";
 import type { EntityId } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
-import {
-  ERROR_DISABLE_EMPTY,
-  ERROR_DISABLE_MANY_EMPTY,
-  errorNotOptional,
-  errorRelationToggle,
-  errorUnknownComponent,
-} from "../errors.js";
 import { applyMaskAnd, applyMaskOr, refreshMatchersAll, refreshMatchersRows } from "../matcher.js";
 import { getRelationMeta } from "../relation.js";
-import type { Storage, World } from "../world.js";
-import { resolveEntityArch, validateEntity } from "./common.js";
-import { writeFieldOverrides } from "./field-write.js";
+import type { FieldColumn, Storage, World } from "../world.js";
 import {
   heldTop,
   holdFieldValues,
@@ -39,8 +31,47 @@ import type {
   OptionalNames,
   OptionalOverridesFor,
 } from "./optional-types.js";
+import { alive, ERROR_STALE_ENTITY_ID, resolveEntityArch, validateEntity } from "./resolve.js";
 
-export type { CheckOptional, CheckOptionalList, OptionalOverridesFor } from "./optional-types.js";
+/** Thrown by the array form of disable when given an empty component list. */
+export const ERROR_DISABLE_EMPTY = "disable requires at least one component";
+
+/** Thrown by disableMany when given an empty component list. */
+export const ERROR_DISABLE_MANY_EMPTY = "disableMany requires at least one component";
+
+/**
+ * Message for toggling or checking a component the archetype doesn't declare optional.
+ *
+ * @param name - Declared component name; for the record form of enable/disable it is the key the
+ *   caller wrote.
+ * @returns Message text naming the component; the caller wraps it in `new Error`, this never throws.
+ */
+export function errorNotOptional(name: string): string {
+  return `component ${name} is not optional on this archetype`;
+}
+
+/**
+ * Message for a record-form key that names no component on the archetype.
+ *
+ * @param name - The key as the caller wrote it, which matched no component on the storage's archetype.
+ * @returns Message text echoing the key so typos are visible; the caller wraps it in `new Error`.
+ */
+function errorUnknownComponent(name: string): string {
+  return `unknown component name: ${name}`;
+}
+
+/**
+ * Message for enable/disable given a relation — link/unlink own relation toggles.
+ *
+ * @param name - Declared name of the relation that was passed to enable or disable.
+ * @param targetOp - Relation operation the message points the caller at: `"link"` from enable
+ *   paths, `"unlink"` from disable paths.
+ * @returns Message text naming both the relation and the operation to use instead; the caller
+ *   wraps it in `new Error`.
+ */
+function errorRelationToggle(name: string, targetOp: "link" | "unlink"): string {
+  return `${name} is a relation — use ${targetOp}() instead`;
+}
 
 // ---------------------------------------------------------------------------
 // Toggle primitives
@@ -673,4 +704,75 @@ export function disableMany(
     entityMask[di] = entityMask[di]! & combinedNotBit;
   }
   refreshMatchersRows(storage, BATCH_DENSE_INDICES, ids.length, combinedBit);
+}
+
+// ---------------------------------------------------------------------------
+// Field writes
+// ---------------------------------------------------------------------------
+
+/**
+ * Write a component's field values into an entity's row, each declared field read exactly once.
+ * The row is resolved again after every read.
+ *
+ * A getter may spawn into the storage, growing it and replacing its column
+ * arrays, or despawn an entity, moving another one into a different dense row.
+ * Each write here takes its column from the field's `FieldColumn`, which growth
+ * updates in place, and resolves the entity's row after the value is read, so
+ * no write to a live entity lands in a dropped array or a row it has left.
+ *
+ * @param storage - Storage the entity lives in.
+ * @param id - The entity written. It must stay alive until the last read; only debug builds check.
+ * @param columns - The component's field columns, from `storage.fieldColumns`.
+ * @param values - Fields to patch, stored by reference (no clone); a field absent from the
+ *   record or set to `undefined` keeps its current slot value.
+ * @throws If DEBUG and a getter on `values` despawned the entity; the fields before it are
+ *   already written
+ * @throws Whatever a getter on `values` throws; the fields before it are already written
+ */
+function writeColumnValues(
+  storage: Storage,
+  id: EntityId,
+  columns: readonly FieldColumn[],
+  values: Record<string, unknown>,
+): void {
+  const index = entityIndex(id);
+  for (let i = 0; i < columns.length; i++) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- i < columns.length
+    const column = columns[i]!;
+    const value = values[column.field];
+    if (DEBUG && !alive(storage, id)) {
+      throw new Error(ERROR_STALE_ENTITY_ID);
+    }
+    if (value !== undefined) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- a live entity's sparse slot is populated, and DEBUG checked it is alive; NDEBUG treats a dead entity as caller error
+      writeSlot(column.array, storage.sparse[index]!, value);
+    }
+  }
+}
+
+/**
+ * Write a component's field values into an entity's row; see {@link writeColumnValues}. A tag
+ * has no columns, so its values are never read.
+ *
+ * @param storage - Storage the entity lives in.
+ * @param id - The entity written.
+ * @param comp - Component whose fields are written.
+ * @param values - Fields to patch, each declared field read once.
+ * @throws If DEBUG and a getter on `values` despawned the entity
+ * @throws Whatever a getter on `values` throws; the fields before it are already written
+ */
+export function writeFieldOverrides(
+  storage: Storage,
+  id: EntityId,
+  comp: ComponentDescriptor,
+  values: Record<string, unknown>,
+): void {
+  const columns = storage.fieldColumns.get(comp);
+  if (columns !== undefined) {
+    writeColumnValues(storage, id, columns, values);
+  }
+}
+
+function writeSlot(col: { [i: number]: unknown }, row: number, value: unknown): void {
+  col[row] = value;
 }

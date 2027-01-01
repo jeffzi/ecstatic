@@ -17,7 +17,45 @@ import {
 import type { Bail } from "../src/plugin/optimizer/plan.js";
 import { createRewriter } from "../src/plugin/optimizer/rewrite.js";
 import { openSession, type ProjectView, type Session } from "../src/plugin/optimizer/session.js";
-import { parseGeneration } from "./helpers.js";
+
+const GENERATION_PATTERN = /^[1-9]\d*$/;
+
+// An entity id carries 10 generation bits, so a slot has generations 1 to 1023 and then wraps
+// back to 1. Keep this in step with the id layout: the compiled package does not export its own
+// bound.
+const MAX_GENERATION = 1023;
+
+/** A `BENCH_GENERATION` value the suite cannot build worlds at. */
+export class GenerationError extends Error {
+  override name = "GenerationError";
+}
+
+/**
+ * Parse the `BENCH_GENERATION` environment switch.
+ *
+ * The switch selects the generation every tracked entity id of a benchmark
+ * world sits at, so the suite can time ids whose generation bits are set
+ * rather than only freshly allocated ones.
+ *
+ * @param raw - Value of `BENCH_GENERATION` as the environment holds it; `undefined` when unset.
+ * @returns The requested generation, or `1` — a world of never-recycled slots — when `raw` is
+ * `undefined`.
+ * @throws GenerationError when `raw` is anything but a base-10 integer from 1 to 1023, the highest
+ * generation a slot reaches before it wraps; the empty string, a sign, a fraction, and trailing
+ * characters are all rejected.
+ */
+export function parseGeneration(raw: string | undefined): number {
+  if (raw === undefined) {
+    return 1;
+  }
+  const generation = Number(raw);
+  if (!GENERATION_PATTERN.test(raw) || generation > MAX_GENERATION) {
+    throw new GenerationError(
+      `BENCH_GENERATION must be an integer from 1 to ${MAX_GENERATION}, got "${raw}"`,
+    );
+  }
+  return generation;
+}
 
 /** Thrown when a compile fails; the message carries the cause. */
 export class CompileError extends Error {}

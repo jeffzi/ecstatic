@@ -14,12 +14,11 @@ import {
   type ReasonInfo,
   reasonInfo,
 } from "../../src/plugin/optimizer/diagnostics.js";
-import type { Rule } from "../../src/plugin/optimizer/emit/catalog.js";
-import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
+import { RULES, type Rule } from "../../src/plugin/optimizer/emit/catalog.js";
 import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
-  type EachInlining,
+  type EachPass,
   plan,
   type PlannedRowCall,
   type PlanResult,
@@ -28,6 +27,7 @@ import {
   createRewriter,
   type RewriteSeams,
   type RewrittenModule,
+  type EmitFile,
 } from "../../src/plugin/optimizer/rewrite.js";
 import { openSession, type Session } from "../../src/plugin/optimizer/session.js";
 import { advanceCall } from "../benchmarks/fixtures.js";
@@ -41,7 +41,6 @@ import {
   INPUT_FILE,
   readFixtureFiles,
 } from "./fixture-corpus.js";
-import { catalogGaps, readClaims } from "./rewrite-claims.js";
 
 const BENCHMARK_ROOT = realpathSync(fileURLToPath(new URL("../../benchmarks", import.meta.url)));
 
@@ -52,6 +51,86 @@ const UPDATE_COMMAND = "npx vitest run --project integration -u";
 
 /** Opening the session and rewriting every file of a corpus, on a slow CI runner. */
 const CORPUS_TIMEOUT_MS = 180_000;
+
+/** Starts a rewrite claim: a comment saying the fixture's rewrite applies the rule it names. */
+const CLAIM_PREFIX = "// rewrite-applies:";
+
+/**
+ * A line that mentions a rewrite claim anywhere, near misses included, so a misspelled one, or one
+ * that does not stand alone as a line comment, fails.
+ */
+const CLAIM_MARKER = /rewrite[-_ ]?(?:apply|applies)\b/iu;
+
+/** The grammar of a rewrite claim: the name of one rule of the rewrite catalog. */
+const CLAIM_COMMENT = /^\/\/ rewrite-applies: ([a-z-]+)$/u;
+
+/** One rule a fixture's rewrite claim says its rewrite applies, with the file and line of the claim. */
+interface Claim {
+  readonly file: string;
+  readonly line: number;
+  readonly rule: Rule;
+}
+
+/** A claim of a fixture whose rewrite does not apply the rule the claim names. */
+interface ClaimGap {
+  readonly fixture: string;
+  readonly claim: Claim;
+}
+
+const RULE_NAMES: ReadonlySet<string> = new Set(RULES);
+
+/** Whether `name` names a rule of the rewrite catalog. */
+function isRule(name: string): name is Rule {
+  return RULE_NAMES.has(name);
+}
+
+/** Every rule the rewrite claims in `content`, the text of `file` in `fixture`, name, in line order. */
+function claimsIn(fixture: string, file: string, content: string): Claim[] {
+  return content.split("\n").flatMap((text, i) => {
+    const comment = text.trim();
+    if (!CLAIM_MARKER.test(comment)) return [];
+    const at = `fixture ${fixture}: ${file}:${i + 1}`;
+    const name = CLAIM_COMMENT.exec(comment)?.[1];
+    if (name === undefined) {
+      throw new Error(`${at}: ${JSON.stringify(comment)} does not read "${CLAIM_PREFIX} <rule>"`);
+    }
+    if (!isRule(name)) {
+      throw new Error(`${at}: ${name} names no rule of the rewrite catalog`);
+    }
+    return [{ file, line: i + 1, rule: name }];
+  });
+}
+
+/** Every rule the rewrite claims in the `.ts` files of `fixture` name, in file then line order. */
+function readClaims(fixture: string): Claim[] {
+  return readFixtureFiles(fixture, claimsIn);
+}
+
+/**
+ * Compares each fixture's rewrite claims with the rules its rewrite applied.
+ *
+ * @param claimed - The claims each fixture makes, keyed by fixture.
+ * @param applied - The rules each fixture's rewrite applied, keyed by fixture.
+ * @returns `gaps`, every claim whose fixture's rewrite does not apply its rule, in fixture then
+ *   claim order; and `uncovered`, every catalog rule that no claim the rewrite bears out names.
+ */
+function catalogGaps(
+  claimed: ReadonlyMap<string, readonly Claim[]>,
+  applied: ReadonlyMap<string, ReadonlySet<Rule>>,
+): { gaps: ClaimGap[]; uncovered: Rule[] } {
+  const covered = new Set<Rule>();
+  const gaps: ClaimGap[] = [];
+  for (const fixture of [...claimed.keys()].toSorted()) {
+    for (const claim of claimed.get(fixture) ?? []) {
+      if (applied.get(fixture)?.has(claim.rule) === true) {
+        covered.add(claim.rule);
+      } else {
+        gaps.push({ fixture, claim });
+      }
+    }
+  }
+  return { gaps, uncovered: RULES.filter((rule) => !covered.has(rule)) };
+}
 
 /** Starts an expected-diagnostic comment, which marks the line below it. */
 const EXPECT_PREFIX = "// expect-diagnostic:";
@@ -252,8 +331,8 @@ async function rewriteAll(session: Session, files: readonly string[]): Promise<C
       planned.set(file, plan(analysis.sites));
       return analysis;
     },
-    inline: (file, inlining, uses) => {
-      file.inline(inlining, uses);
+    inline: (file, inlining, views) => {
+      file.inline(inlining, views);
       emitted.set(inlining.pos.file, file);
     },
   };
@@ -275,6 +354,19 @@ function moduleOf(run: CorpusRun, file: string): RewrittenModule {
   return module;
 }
 
+/** The sorted lines of the rewrites of `file` that `keep` accepts; `undefined` when `run` has no plan for it. */
+function plannedLines(
+  run: CorpusRun,
+  file: string,
+  keep: (inlining: PlanResult["rewrites"][number]) => boolean,
+): number[] | undefined {
+  return run.planned
+    .get(file)
+    ?.rewrites.filter(keep)
+    .map(({ pos }) => pos.line)
+    .toSorted((a, b) => a - b);
+}
+
 /** Every diagnostic of `run`'s bails and file bails, as a build in `strict` mode reports them. */
 function runDiagnostics(run: CorpusRun, strict: boolean): readonly BailDiagnostic[] {
   const bails: (Bail | FileBail)[] = [];
@@ -291,16 +383,18 @@ function argumentForm({ call }: PlannedRowCall): string {
   return "argument" in call ? call.argument : "plain";
 }
 
-/** Whether `call` names a field of a component that the shape of `inlining` holds as optional. */
-function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boolean {
+/** Whether `call` names a field of a component that the shape of a pass holds as optional. */
+function namesOptional({ shape }: EachPass, { call }: PlannedRowCall): boolean {
   if (!("field" in call)) return false;
   const { name } = call.field.component;
   return shape.optional.some((component) => component.name === name);
 }
 
-/** The each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
-function plannedEach(planned: PlanResult | undefined): EachInlining[] {
-  return (planned?.rewrites ?? []).filter((inlining) => inlining.op === "each");
+/** The passes of the each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
+function eachPasses(planned: PlanResult | undefined): EachPass[] {
+  return (planned?.rewrites ?? []).flatMap((inlining) =>
+    inlining.op === "each" ? inlining.passes : [],
+  );
 }
 
 /**
@@ -311,9 +405,9 @@ function plannedEach(planned: PlanResult | undefined): EachInlining[] {
  *   reads or writes belongs to an optional component.
  */
 function rowCallKeys(planned: PlanResult | undefined): string[] {
-  return plannedEach(planned).flatMap((inlining) =>
-    (inlining.rowCalls ?? []).map((row) => {
-      const optional = namesOptional(inlining, row) ? " optional" : "";
+  return eachPasses(planned).flatMap((pass) =>
+    (pass.rowCalls ?? []).map((row) => {
+      const optional = namesOptional(pass, row) ? " optional" : "";
       return `${row.call.form} ${row.call.op} ${argumentForm(row)}${optional}`;
     }),
   );
@@ -374,6 +468,16 @@ function hoistableQueryLines(text: string): number[] {
   return [...calls].map(({ index }) => lineOf(text, index));
 }
 
+/**
+ * Finds the each calls written over an array literal, without the analysis under test.
+ *
+ * @param text - The source to scan.
+ * @returns The 1-based line of each such call, in source order.
+ */
+function storageListLines(text: string): number[] {
+  return [...text.matchAll(/(?<![\w.])each\(\[/gu)].map(({ index }) => lineOf(text, index));
+}
+
 describe("fixture corpus", () => {
   let session: Session;
   let run: CorpusRun;
@@ -418,7 +522,7 @@ describe("fixture corpus", () => {
     });
 
     it.runIf(all.length === 0)("plans a rewrite, as it expects no diagnostic", () => {
-      expect(run.planned.get(input)?.rewrites.length ?? 0).toBeGreaterThan(0);
+      expect(run.planned.get(input)?.rewrites ?? []).not.toHaveLength(0);
     });
   });
 
@@ -454,12 +558,19 @@ describe("benchmarks", () => {
   const iterationFile = join(BENCHMARK_ROOT, "iteration.bench.ts");
   const inLoopFile = join(BENCHMARK_ROOT, "in-loop.bench.ts");
   const queryFile = join(BENCHMARK_ROOT, "query.bench.ts");
+  const storageListFile = join(BENCHMARK_ROOT, "storage-list.bench.ts");
   let session: Session;
   let run: CorpusRun;
 
   beforeAll(async () => {
     session = await openSession(join(BENCHMARK_ROOT, "tsconfig.json"));
-    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile, queryFile]);
+    run = await rewriteAll(session, [
+      systemsFile,
+      iterationFile,
+      inLoopFile,
+      queryFile,
+      storageListFile,
+    ]);
   }, CORPUS_TIMEOUT_MS);
 
   afterAll(() => session.close());
@@ -509,15 +620,26 @@ describe("benchmarks", () => {
     const written = hoistableQueryLines(readFileSync(queryFile, "utf8"));
 
     const { output } = moduleOf(run, queryFile);
-    const planned = run.planned
-      .get(queryFile)
-      ?.rewrites.filter(({ op }) => op === "query")
-      .map(({ pos }) => pos.line)
-      .toSorted((a, b) => a - b);
+    const planned = plannedLines(run, queryFile, ({ op }) => op === "query");
 
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);
     expect(output?.text.split("resolveQueryTarget(")).toHaveLength(written.length + 1);
+  });
+
+  it("compile every each call over a storage list of the storage-list suite into loops", () => {
+    const written = storageListLines(readFileSync(storageListFile, "utf8"));
+
+    const kept = moduleOf(run, storageListFile).bails.filter(({ op }) => op === "each");
+    const planned = plannedLines(
+      run,
+      storageListFile,
+      (inlining) => inlining.op === "each" && inlining.arrayLiteral,
+    );
+
+    expect(written).not.toHaveLength(0);
+    expect(planned).toStrictEqual(written);
+    expect(kept).toStrictEqual([]);
   });
 
   it("rewrite the op call of every in-loop benchmark whose op and form have a rewrite", () => {

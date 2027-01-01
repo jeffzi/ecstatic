@@ -1,7 +1,8 @@
 import { enableOne } from "ecstatic/internal";
 import { describe, expect, it } from "vitest";
 
-import { ERROR_DISABLE_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
+import { ERROR_DISABLE_EMPTY } from "../../../src/ecstatic/entity/optional.js";
+import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/entity/resolve.js";
 import {
   type EntityId,
   archetype,

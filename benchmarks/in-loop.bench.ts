@@ -13,7 +13,8 @@ import type { Storage, World } from "ecstatic";
 import { bench } from "repset";
 
 import { Alive, Position, Shield, tagArch } from "./archetypes.js";
-import { makeBareWorld, manualBench, warmedBench } from "./helpers.js";
+import { manualBench, warmedBench } from "./cases.js";
+import { makeBareWorld } from "./worlds.js";
 
 // Accumulated reads and entity counts, kept in a module-level sink so V8 cannot elide the passes.
 let _sink = 0;

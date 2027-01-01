@@ -5,8 +5,8 @@
  * caller's record here first, and only then resolve the dense rows they write, with no user code in
  * between. A getter on the record may spawn into the storage, growing it and replacing its column
  * arrays, or despawn an entity, moving another one into a different dense row; a row resolved
- * before the getter ran would then receive the write in the wrong place. The writes in
- * `field-write.ts` hold nothing: they resolve the row again after each read.
+ * before the getter ran would then receive the write in the wrong place. `link` and the
+ * single-entity `enable` hold nothing: they resolve the row again after each read.
  *
  * The first three hold each read value next to its field's `FieldColumn`. Growth
  * swaps the new array into the same `FieldColumn`, so a held column still names the

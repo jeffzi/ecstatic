@@ -1,0 +1,109 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+import { archetype, component, createWorld, each, get, query, register, spawn } from "ecstatic";
+
+const Spot = component("FerrySpot", { x: 0 });
+const Boat = component("FerryBoat", { load: 0 });
+const Crew = component("FerryCrew", { size: 0 });
+const Cargo = component("FerryCargo", { size: 0 });
+
+/**
+ * Nests an each over a list of storages in an each over one storage, in a query, and in an each over a list: the inner
+ * call compiles into loops that read and write the outer view, and the outer call keeps its runtime call.
+ *
+ * @returns Each boat's load after every call.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const boats = register(world, archetype([Boat]));
+  const ferries = register(world, archetype([Boat, Cargo]));
+  const crews = register(world, archetype([Spot, Crew]));
+  const goods = register(world, archetype([Spot, Cargo]));
+  const boatIds = [1, 2].map((load) => spawn(boats, { FerryBoat: { load } }));
+  const ferryId = spawn(ferries, { FerryBoat: { load: 3 } });
+  spawn(crews, { FerrySpot: { x: 2 } });
+  spawn(crews, { FerrySpot: { x: 3 } });
+  spawn(goods, { FerrySpot: { x: 5 } });
+  const loads: unknown[] = [];
+  const note = (): void => {
+    loads.push([
+      ...boatIds.map((id) => get(boats, id, Boat.load)),
+      get(ferries, ferryId, Boat.load),
+    ]);
+  };
+
+  each(boats, (boat) => {
+    {
+        const storage = crews, storage_1 = goods;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c9:FerrySpot{1:x=n}c9:FerryCrew{4:size=n}|");
+        const n = storage.n;
+        if (n > 0) {
+            const FerrySpotRecord = storage.FerrySpot;
+            const xColumn = FerrySpotRecord.x;
+            for (let i = n - 1; i >= 0; i--) {
+                boat.FerryBoat.load = boat.FerryBoat.load * 2 + xColumn[i];
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:FerrySpot{1:x=n}c10:FerryCargo{4:size=n}|");
+        const n_1 = storage_1.n;
+        if (n_1 > 0) {
+            const FerrySpotRecord_1 = storage_1.FerrySpot;
+            const xColumn_1 = FerrySpotRecord_1.x;
+            for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+                boat.FerryBoat.load = boat.FerryBoat.load * 2 + xColumn_1[i_1];
+            }
+        }
+    }
+  });
+  note();
+  query(world, [Boat], (boat) => {
+    {
+        const storage_2 = goods, storage_3 = crews;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:FerrySpot{1:x=n}c10:FerryCargo{4:size=n}|");
+        const n_2 = storage_2.n;
+        if (n_2 > 0) {
+            const FerrySpotRecord_2 = storage_2.FerrySpot;
+            const xColumn_2 = FerrySpotRecord_2.x;
+            for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+                boat.FerryBoat.load = boat.FerryBoat.load * 2 - xColumn_2[i_2];
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:FerrySpot{1:x=n}c9:FerryCrew{4:size=n}|");
+        const n_3 = storage_3.n;
+        if (n_3 > 0) {
+            const FerrySpotRecord_3 = storage_3.FerrySpot;
+            const xColumn_3 = FerrySpotRecord_3.x;
+            for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+                boat.FerryBoat.load = boat.FerryBoat.load * 2 - xColumn_3[i_3];
+            }
+        }
+    }
+  });
+  note();
+  each([boats, ferries], (boat) => {
+    {
+        const storage_4 = crews, storage_5 = goods;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c9:FerrySpot{1:x=n}c9:FerryCrew{4:size=n}|");
+        const n_4 = storage_4.n;
+        if (n_4 > 0) {
+            const FerrySpotRecord_4 = storage_4.FerrySpot;
+            const xColumn_4 = FerrySpotRecord_4.x;
+            for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+                boat.FerryBoat.load += xColumn_4[i_4];
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c9:FerrySpot{1:x=n}c10:FerryCargo{4:size=n}|");
+        const n_5 = storage_5.n;
+        if (n_5 > 0) {
+            const FerrySpotRecord_5 = storage_5.FerrySpot;
+            const xColumn_5 = FerrySpotRecord_5.x;
+            for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                boat.FerryBoat.load += xColumn_5[i_5];
+            }
+        }
+    }
+  });
+  note();
+
+  return loads;
+}

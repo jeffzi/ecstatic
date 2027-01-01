@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ERROR_STALE_ENTITY_ID, ERROR_WORLD_DESTROYED } from "../../src/ecstatic/errors.js";
+import { ERROR_STALE_ENTITY_ID } from "../../src/ecstatic/entity/resolve.js";
 import {
   alive,
   archetype,
@@ -15,6 +15,7 @@ import {
   register,
   spawn,
 } from "../../src/ecstatic/index.js";
+import { ERROR_WORLD_DESTROYED } from "../../src/ecstatic/world.js";
 
 const { DestroyWorldTestPosition: Position } = components({
   DestroyWorldTestPosition: { x: 0, y: 0 },

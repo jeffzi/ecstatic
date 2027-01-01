@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { ERROR_RELATION_TARGET_WRITE } from "../../../src/ecstatic/entity/access.js";
 import {
-  ERROR_RELATION_TARGET_WRITE,
   ERROR_STALE_ENTITY_ID,
   ERROR_WRONG_STORAGE,
-} from "../../../src/ecstatic/errors.js";
+} from "../../../src/ecstatic/entity/resolve.js";
 import {
   archetype,
   component,

@@ -140,7 +140,9 @@ function bindElement(context: PatternContext, element: BindingElement): Variable
     return [declaration(bound, lowering.idValue())];
   }
   if (use.kind === "tag") {
-    if (lowering.isOptional(use.comp)) lowering.note("destructure-optional-tag");
+    if (lowering.isOptional(use.comp) && !lowering.isAbsent(use.comp)) {
+      lowering.note("destructure-optional-tag");
+    }
     return [declaration(bound, lowering.tagValue(use, undefined))];
   }
   throw new Error(`emit: the view use of ${use.comp}, kind ${use.kind}, has no pattern lowering`);
@@ -149,8 +151,9 @@ function bindElement(context: PatternContext, element: BindingElement): Variable
 /**
  * The field of a slot pattern's property, applying the property's default as destructuring the
  * record does: never on a typed-array column, which never holds undefined, and on undefined in a
- * plain-array one. A default bound to a name keeps that name when it is an anonymous function or
- * class; one bound to a pattern has none.
+ * plain-array one. A component the storage lacks takes no default, since its slot's guard throws
+ * first. A default bound to a name keeps that name when it is an anonymous function or class; one
+ * bound to a pattern has none.
  *
  * @param context - The lowering, and the visitor of the default.
  * @param element - The property.
@@ -163,7 +166,7 @@ function fieldValue(context: PatternContext, element: BindingElement, use: ViewU
   const { lowering, visit } = context;
   const read = lowering.read(use, lowering.columnArray(use));
   const fallback = element.initializer;
-  if (fallback === undefined) return read;
+  if (fallback === undefined || lowering.isAbsent(use.comp)) return read;
   if (lowering.field(use).kind !== "plain") {
     lowering.note("destructure-default-typed");
     return read;
