@@ -48,8 +48,8 @@
     "@arethetypeswrong/cli",
     "publint"
   ],
-  "duplicates": { "ignore": ["tests/**", "examples/**", "benchmarks/**"] },
-  "rules": { "duplicate-exports": "off" },
+  "duplication": { "ignore": ["tests/**", "examples/**", "benchmarks/**"] },
+  "rules": { "duplicate-export": "off" },
   "health": {
     "thresholdOverrides": [
       {
@@ -60,5 +60,6 @@
       }
     ],
     "coverage": "coverage/coverage-final.json"
-  }
+  },
+  "security": { "candidates": ["security-sinks", "server-leaks"] }
 }
