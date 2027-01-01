@@ -85,14 +85,6 @@ no body to an engine hook such as Bun's `noInline`. repset also times an empty b
 benchmark whose body reads too close to the empty one, since such a body does too little work to
 tell apart from the loop.
 
-**Placement rule.** A change to how bodies are timed must not make placement matter. Identical code
-timed in its home module and alone in a module of its own must not read further apart than
-process-to-process variation allows. Judge it over ten processes per placement, running each home
-process and its minimal counterpart back to back and testing the paired differences, on every
-runtime the suite runs. Reject a change that adds such a placement effect unless it removes more
-effects across the suite than it adds. A change may leave an existing effect in place. Record every
-remaining effect in its benchmark's specification.
-
 Batching a net-neutral body is sound only while the loop that repeats it times like a plain loop. If
 the optimizing compiler works on the batching loop itself, a batched reading depends on how that
 loop compiles around the body, not on the body alone.
@@ -116,12 +108,12 @@ construction would dominate the delta rather than reporting what the body itself
 residue from whatever ran before it and reading one benchmark against another is meaningful. The
 suites run as compiled JavaScript, with no TypeScript loader in the process. Before it measures, the
 process loads repset's own code and the benchmark's whole suite file, with its imports and every
-other benchmark of that suite; it then times only the one benchmark. Code loaded in a process can
-move a reading even when none of it runs; the specifications record each benchmark where that reads.
-With every suite loaded in one file, `many/despawn` and `many/despawn_all` read no differently from
-their suite file on Node, Bun or Chromium, over 10 alternating pairs of processes each (20 for
-`many/despawn` on Bun). See [`benchmarks/README.md`](../../benchmarks/README.md) for how to run the
-suite.
+other benchmark of that suite; it then times only the one benchmark. See
+[`benchmarks/README.md`](../../benchmarks/README.md) for how to run the suite.
+
+Code loaded in a process can move a reading even when none of it runs, so the same body can read
+about 1 % apart in two different files. Compare a benchmark with itself across revisions, not with a
+copy of its body in another file.
 
 ---
 

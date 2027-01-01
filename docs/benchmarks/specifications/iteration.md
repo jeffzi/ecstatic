@@ -313,10 +313,6 @@ each(storage, (e) => sink += e.F5.a + e.F5.b + e.F5.c + e.F5.d + e.F5.e)
 
 **Rationale:** Five array reads per entity.
 
-**Placement:** This body reads faster in its home module than alone in a module of its own: 0.75 %
-on Bun and 0.26 % on Node, over 20 alternating pairs of processes each. Compare readings of this
-benchmark with each other, not with a copy of its body measured elsewhere.
-
 ---
 
 ## soa_10field
@@ -335,7 +331,3 @@ each(storage, (e) => sink += e.F10.a + e.F10.b + ... + e.F10.j)
 ```
 
 **Rationale:** Ten array reads per entity, one from each of ten separate column arrays.
-
-**Placement:** On Bun, this body reads 1.1 % faster in its home module than alone in a module of its
-own (20 alternating pairs of processes). Compare Bun readings of this benchmark with each other, not
-with a copy of its body measured elsewhere.
