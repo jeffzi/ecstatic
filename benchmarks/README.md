@@ -102,8 +102,8 @@ benchmark's numbers depend on what ran before it: heap shape, JIT state, and acc
 collection pressure all carry over. Isolation makes one benchmark's number comparable to another's.
 
 A benchmark's process loads its whole suite file, every other benchmark of the suite included, and
-times only that benchmark. Code loaded in a process can move a reading even when none of it runs.
-The [rationale](../docs/benchmarks/rationale.md#conventions) gives the measured cases.
+times only that benchmark. Code loaded in a process can move a reading even when none of it runs, so
+compare a benchmark with itself across revisions, not with a copy of its body in another file.
 
 ### Choosing a runtime
 
