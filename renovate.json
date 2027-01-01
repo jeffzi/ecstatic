@@ -1,5 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Keep lockFileMaintenance off: it rebuilds package-lock.json without ../repset, which drops the repset command.",
-  "extends": ["github>jeffzi/renovate-config"]
+  "extends": ["github>jeffzi/renovate-config"],
+  "packageRules": [
+    {
+      "description": "lychee tags its releases lychee-v1.2.3, and the mise manager strips only a leading v.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["aqua:lycheeverse/lychee"],
+      "extractVersion": "^lychee-v(?<version>\\d.*)$"
+    }
+  ]
 }
