@@ -67,7 +67,10 @@ tasks:
     cmds:
       - for: [lint, md, fmt, shell]
         task: "_{{.ITEM}}"
-      - "{{.MISE}} npx fallow fix --yes --no-create-config"
+      # Unattended, fallow applies only a plan from its own dry run.
+      - >-
+        {{.MISE}} npx fallow fix --dry-run --no-create-config --format json | {{.MISE}} npx fallow
+        fix --no-create-config --plan -
 
   check-package:
     desc: Build, lint the published surface, then install the packed package in an empty app
@@ -270,7 +273,7 @@ tasks:
     internal: true
     deps: [_coverage]
     cmds:
-      - "{{.MISE}} npx fallow --fail-on-issues --quiet"
+      - "{{.MISE}} npx fallow --fail-on-findings --quiet"
 
   _security:
     internal: true
