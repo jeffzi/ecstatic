@@ -1,15 +1,17 @@
 /**
- * The parts of an inlined loop that a literal filter adds: the temps its elements are evaluated
- * into, the `DEBUG` guard that checks each element against the storage as the fold took it, and,
- * for a Masked fold, the matcher the loop reads its row flags from.
+ * The parts of an inlined call that a literal filter adds: the temps its elements are evaluated
+ * into, once for the call; and in the pass over each storage, the `DEBUG` guard that checks each
+ * element against the storage as the fold took it, and, for a Masked fold, the matcher the loop
+ * reads its row flags from.
  *
- * A Masked loop caches the storage's matcher in a slot of its own call site: an uninitialized
- * file-level `var` the call site fills with `??=`. A loop can run while its module is still
- * loading, when a circular import calls it before the module's body has run; a `var` binding
- * exists as `undefined` by then, a top-level `let` or `const` would throw. The cache is sound
- * because `matcherFor` returns the storage's existing matcher for the same masks, matchers are
- * never removed, and growth replaces `matched` on the same matcher object: the slot keeps the
- * matcher, and the loop reads `matched` from it on every call.
+ * A Masked pass caches the storage's matcher in a slot of its own at the call site: an
+ * uninitialized file-level `var` the call site fills with `??=`. A slot holds one storage, so
+ * passes sharing one would each evict the other's matcher. A loop can run while its module is still
+ * loading, when a circular import calls it before the module's body has run; a `var` binding exists
+ * as `undefined` by then, a top-level `let` or `const` would throw. The cache is sound because
+ * `matcherFor` returns the storage's existing matcher for the same masks, matchers are never
+ * removed, and growth replaces `matched` on the same matcher object: the slot keeps the matcher,
+ * and the loop reads `matched` from it on every call.
  */
 
 import { type Expression, NodeFlags, type Statement, SyntaxKind } from "typescript/ast";
@@ -23,6 +25,7 @@ import {
 } from "typescript/ast/factory";
 import { isExpression } from "typescript/ast/is";
 
+import type { NamedComponent, NodeID } from "../facts.js";
 import type { MaskedFold } from "../fold.js";
 import { type NodeTable, tableNode } from "../nodes.js";
 import type { FoldedPlannedFilter, Mode } from "../plan.js";
@@ -31,6 +34,7 @@ import {
   assignTo,
   binary,
   constStatement,
+  constStatements,
   debugChecks,
   debugGate,
   declaration,
@@ -76,13 +80,12 @@ export interface RowFilter extends RowSelection {
   readonly skips: boolean;
   /** The file-level slot the pass caches its resolution in, once its matcher has been read. */
   readonly site: string | undefined;
-  /** The statements evaluating the filter into the temps the loop reads it from. */
-  temps(): Statement[];
   /** The `DEBUG` check of the filter's elements against the storage; none for a pass without one. */
   guard(storage: string): Statement[];
   /**
    * Resolves the filter against the storage into the pass's matcher, which the pass caches in its
-   * call site's slot. Call it before {@link RowSelection.loops}, which reads the matcher it takes.
+   * slot of the call site. Call it before {@link RowSelection.loops}, which reads the matcher it
+   * takes.
    *
    * @param storage - The name of the loop's storage local.
    * @returns The statements resolving the filter into the matcher.
@@ -103,7 +106,6 @@ export interface RowFilter extends RowSelection {
 export const NO_FILTER: RowFilter = {
   skips: false,
   site: undefined,
-  temps: () => [],
   guard: () => [],
   matcher: () => [],
   loops: (_row, rowLoop) => [rowLoop(undefined)],
@@ -164,10 +166,52 @@ export class MatcherSlot {
   }
 }
 
+/** What a call's filter argument is evaluated from, and where its temps take their names. */
+export interface EvaluationParts {
+  readonly table: NodeTable;
+  readonly names: NameGenerator;
+}
+
+/** The elements of a call's literal filter, evaluated once ahead of the passes that read them. */
+export interface EvaluatedElements {
+  /** The `const` statement evaluating every element into its temp; none without elements. */
+  readonly statements: Statement[];
+  /**
+   * The name of each element's temp by the element's node, in source order, which is the order the
+   * runtime call evaluates the elements in.
+   */
+  readonly locals: ReadonlyMap<NodeID, string>;
+}
+
+/**
+ * Evaluates every element of a literal filter into its temp, in source order, as the runtime call
+ * evaluates its filter argument.
+ *
+ * @param elements - The filter's elements, in any order.
+ * @param parts - The node table the elements are in, and the generator of the temps' names.
+ * @returns The statement and the temps' names.
+ * @throws Error when an element is not in the node table or is no expression.
+ */
+export function evaluateElements(
+  elements: readonly NamedComponent[],
+  { table, names }: EvaluationParts,
+): EvaluatedElements {
+  const located = elements
+    .map(({ node }) => ({ node, value: tableNode(table, node, "filter element", isExpression) }))
+    .toSorted((a, b) => a.value.pos - b.value.pos)
+    .map(({ node, value }) => ({ node, value, temp: names.local("element") }));
+  const declarations = located.map(({ value, temp }) => declaration(temp, value));
+  return {
+    statements: constStatements(declarations),
+    locals: new Map(located.map(({ node, temp }) => [node, temp])),
+  };
+}
+
 /** What a {@link FilterPass} is built from, and where it records its names and rules. */
 export interface FilterParts {
-  readonly table: NodeTable;
   readonly filter: FoldedPlannedFilter;
+  /** The temps of the elements of the call's filter, from {@link evaluateElements}. */
+  readonly locals: EvaluatedElements["locals"];
   readonly mode: Mode;
   readonly names: NameGenerator;
   readonly applied: Set<Rule>;
@@ -177,36 +221,19 @@ export interface FilterParts {
   readonly debug: Expression;
 }
 
-/** One literal element, with the temp it is evaluated into and the presence the fold took. */
-interface ElementTemp {
-  readonly value: Expression;
-  readonly temp: string;
-  readonly present: boolean;
-}
-
-/** The statements and reads a literal filter adds to one inlined loop. */
+/** The statements and reads a literal filter adds to the pass over one storage. */
 export class FilterPass implements RowFilter {
   readonly #parts: FilterParts;
-  /** The elements in source order, which is the order the runtime call evaluates them in. */
-  readonly #elements: readonly ElementTemp[];
   readonly #slot = new MatcherSlot();
 
   /**
-   * @param parts - The loop's filter and what its statements are built from.
-   * @throws Error when an element of the filter is not in the node table or is no expression.
+   * @param parts - The pass's filter and what its statements are built from.
    */
   constructor(parts: FilterParts) {
     this.#parts = parts;
-    const { table, filter, names } = parts;
-    const located = filter.elements.map((element, index) => ({
-      value: tableNode(table, element.node, "filter element", isExpression),
-      present: filter.fold.present[index] === true,
-    }));
-    this.#elements = located
-      .toSorted((a, b) => a.value.pos - b.value.pos)
-      .map(({ value, present }) => ({ value, present, temp: names.local("element") }));
-    parts.applied.add(`filter-${filter.fold.kind}`);
-    if (this.#elements.length > 0) parts.applied.add("filter-element-guard");
+    const { filter, applied } = parts;
+    applied.add(`filter-${filter.fold.kind}`);
+    if (filter.elements.length > 0) applied.add("filter-element-guard");
   }
 
   /** Whether the fold leaves no row the loop could visit, so it runs no row loop at all. */
@@ -223,32 +250,26 @@ export class FilterPass implements RowFilter {
   }
 
   /**
-   * The statement evaluating every element into its temp, in source order, as the runtime call
-   * evaluates its filter argument.
-   *
-   * @returns The `const` statement, or none for a filter without elements.
-   */
-  temps(): Statement[] {
-    if (this.#elements.length === 0) return [];
-    return [constStatement(this.#elements.map(({ temp, value }) => declaration(temp, value)))];
-  }
-
-  /**
    * The `DEBUG` check that each element is in the storage's component set exactly when the fold
    * took it as present. Its gate is a parenthesized copy of the runtime's `DEBUG` initializer, and
    * it reads no binding of the file but the namespace import and the loop's own locals.
    *
    * @param storage - The name of the loop's storage local.
    * @returns `(<DEBUG initializer>) && (<namespace>.assertFilterMember(storage, element, present),
-   *   ...)`, or none for a filter without elements.
+   *   ...)`, in source order, or none for a filter without elements.
    */
   guard(storage: string): Statement[] {
-    const { namespace, debug } = this.#parts;
-    const checks = this.#elements.map(({ temp, present }) =>
+    const { filter, locals, namespace, debug } = this.#parts;
+    const present = new Set(
+      filter.elements
+        .filter((_, index) => filter.fold.present[index] === true)
+        .map(({ node }) => node),
+    );
+    const checks = [...locals].map(([node, temp]) =>
       namespaceCall(namespace, "assertFilterMember", [
         createIdentifier(storage),
         createIdentifier(temp),
-        keyword(present ? SyntaxKind.TrueKeyword : SyntaxKind.FalseKeyword),
+        keyword(present.has(node) ? SyntaxKind.TrueKeyword : SyntaxKind.FalseKeyword),
       ]),
     );
     return debugChecks(debugGate(debug), checks);
@@ -256,7 +277,7 @@ export class FilterPass implements RowFilter {
 
   /**
    * For a Masked fold, the statements that read the storage's matcher for the folded masks from the
-   * call site's slot, calling `matcherFor` only when the slot holds another storage. The matcher is
+   * pass's slot, calling `matcherFor` only when the slot holds another storage. The matcher is
    * registered before the row count is tested, as the runtime resolves the filter before it.
    *
    * @param storage - The name of the loop's storage local.

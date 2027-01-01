@@ -10,7 +10,7 @@ import type { FileBail } from "./diagnostics.js";
 import { debugPath } from "./emit/debug.js";
 import { createEmitFile, type EmitFile } from "./emit/emit.js";
 import type { PrintedFile } from "./emit/print.js";
-import { type NodeID, type Site, UNRESOLVED_MODULE, type ViewUse } from "./facts.js";
+import { type NodeID, type Site, UNRESOLVED_MODULE, type ViewFacts } from "./facts.js";
 import { type Bail, type Inlining, plan, thrownMessage } from "./plan.js";
 import type { ProjectView, Session } from "./session.js";
 
@@ -46,7 +46,7 @@ export interface RewriteSeams {
   /** Analyzes a file; {@link analyze} when absent. */
   readonly analyze?: typeof analyze;
   /** Emits one planned rewrite into the file; `file.inline` when absent. */
-  readonly inline?: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => void;
+  readonly inline?: (file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]) => void;
 }
 
 /** Rewrites the modules of one project, sharing one package root cache across them. */
@@ -115,15 +115,16 @@ interface Emitted {
 }
 
 /**
- * Emits `inlining` into `file`, lowering `uses`.
+ * Emits `inlining` into `file`, lowering the view uses of `views`.
  *
  * @param file - The file being rewritten.
  * @param inlining - The planned rewrite.
- * @param uses - The view uses of the rewrite's callback.
+ * @param views - The view facts of the rewrite's callback: one entry per storage an `each`
+ *   iterates, and one for a `query`.
  * @throws Whatever {@link EmitFile.inline} throws.
  */
-function inlineInto(file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]): void {
-  file.inline(inlining, uses);
+function inlineInto(file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]): void {
+  file.inline(inlining, views);
 }
 
 /**
@@ -222,7 +223,7 @@ async function emitRewrites(
       continue;
     }
     try {
-      context.inline(file, rewrite, site.callback?.viewUses ?? []);
+      context.inline(file, rewrite, site.callback?.views ?? []);
     } catch (error) {
       failed.push(internalBail(rewrite, thrownMessage(error)));
     }

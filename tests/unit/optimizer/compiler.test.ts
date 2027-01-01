@@ -229,7 +229,11 @@ interface FakeInput {
 
 interface FakeClient {
   connect?: () => Promise<void>;
-  connection?: { onClose?: () => void; dispose?: () => void };
+  connection?: {
+    onClose?: () => void;
+    dispose?: () => void;
+    sendRequest?: (method: string, params: unknown) => Promise<unknown>;
+  };
   process?: {
     kill?: (signal: string) => boolean;
     once?: (event: string, listener: () => void) => void;
@@ -271,7 +275,11 @@ async function importWithFakeApi(customize: (members: FakeApiMembers) => void): 
         const members: FakeApiMembers = {
           client: {
             connect: async () => {},
-            connection: { onClose: () => {}, dispose: () => {} },
+            connection: {
+              onClose: () => {},
+              dispose: () => {},
+              sendRequest: async () => undefined,
+            },
             process: { kill: () => true, once: () => {}, stdin: { write: () => true } },
             apiRequest: async () => undefined,
             close: async () => {},
@@ -338,7 +346,7 @@ describe("startCompiler", () => {
       };
       m.client = {
         ...m.client,
-        connection: { onClose: () => {}, dispose },
+        connection: { ...m.client?.connection, dispose },
         process: { kill, once: () => {}, stdin },
       };
     });
@@ -349,6 +357,126 @@ describe("startCompiler", () => {
     expect(written).toHaveBeenCalledExactlyOnceWith();
     expect(kill).toHaveBeenCalled();
     expect(dispose).toHaveBeenCalled();
+    expect(compiler.exited).toBe(true);
+  });
+});
+
+describe("a request the compiler has not answered", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Starts a compiler that answers a request when `answers` says, and receives wake-ups in `wake`. */
+  async function startWithAnswers(
+    answers: Readonly<Record<string, Promise<undefined>>>,
+    wake: () => Promise<unknown>,
+  ) {
+    let client: FakeClient | undefined;
+    const {
+      compiler: { closeCompiler, startCompiler },
+    } = await importWithFakeApi((m) => {
+      let exit = (): void => {};
+      client = {
+        ...m.client,
+        connection: { ...m.client?.connection, sendRequest: wake },
+        process: {
+          kill: () => true,
+          once: (_event, listener) => {
+            exit = listener;
+          },
+          stdin: { write: () => true },
+        },
+        apiRequest: async (method) => {
+          await answers[method];
+          return undefined;
+        },
+        close: async () => {
+          exit();
+        },
+      };
+      m.client = client;
+    });
+    const compiler = await startCompiler(undefined);
+    vi.useFakeTimers();
+    const request = async (method: string): Promise<void> => {
+      await client?.apiRequest?.(method, null);
+    };
+    return { closeCompiler, compiler, request };
+  }
+
+  it("wakes the process again while an earlier wake-up is unanswered", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const wake = vi.fn(() => {
+      if (wake.mock.calls.length === 2) answer.resolve(undefined);
+      return new Promise<unknown>(() => {});
+    });
+    const { request } = await startWithAnswers({ update: answer.promise }, wake);
+    const answered = vi.fn();
+    void request("update").then(answered);
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(answered).toHaveBeenCalledOnce();
+  });
+
+  it("wakes the process for a request that outlasts another", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const { request } = await startWithAnswers(
+      { release: Promise.resolve(undefined), update: answer.promise },
+      async () => {
+        answer.resolve(undefined);
+      },
+    );
+    const answered = vi.fn();
+    void request("update").then(answered);
+    await request("release");
+
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(answered).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the process alone once every request is answered", async () => {
+    const wake = vi.fn(async () => undefined);
+    const { request } = await startWithAnswers({ update: Promise.resolve(undefined) }, wake);
+    await request("update");
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(wake).not.toHaveBeenCalled();
+  });
+
+  it("keeps waking the process after a wake-up fails to send", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const wake = vi.fn((): Promise<unknown> => {
+      if (wake.mock.calls.length === 1) throw new Error("Connection is closed.");
+      answer.resolve(undefined);
+      return Promise.resolve();
+    });
+    const { request } = await startWithAnswers({ update: answer.promise }, wake);
+    const answered = vi.fn();
+    void request("update").then(answered);
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(answered).toHaveBeenCalledOnce();
+  });
+
+  it("does not hold the close for an unanswered wake-up", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const { closeCompiler, compiler, request } = await startWithAnswers(
+      { update: answer.promise },
+      () => {
+        answer.resolve(undefined);
+        return new Promise<unknown>(() => {});
+      },
+    );
+    const answered = request("update");
+    await vi.advanceTimersByTimeAsync(100);
+    await answered;
+
+    await closeCompiler(compiler, 60_000);
+
     expect(compiler.exited).toBe(true);
   });
 });

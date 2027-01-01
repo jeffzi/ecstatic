@@ -55,6 +55,7 @@ import {
   orUndefined,
   parenthesized,
   slotOf,
+  undefinedValue,
   type Visit,
 } from "./expressions.js";
 import type { NameGenerator } from "./names.js";
@@ -107,9 +108,14 @@ export class Lowering {
   readonly #names: NameGenerator;
   readonly #applied: Set<Rule>;
   readonly #uses = new Map<Node, ViewUse>();
+  /** The components the storage lacks and another listed storage holds, by name. */
+  readonly #absent = new Set<string>();
   /** The record local of each component the body touches, in the order its uses first name them. */
   readonly #records = new Map<string, string>();
-  /** The columns the body touches, keyed by component and field, in the order its uses first name them. */
+  /**
+   * The columns the body touches, keyed by component and field, in the order its uses first name
+   * them.
+   */
   readonly #columns = new Map<string, Column>();
   /** The local holding the storage's descriptor of each component a primitive takes, by name. */
   readonly #descriptors = new Map<string, string>();
@@ -133,8 +139,9 @@ export class Lowering {
 
   /**
    * Records the use whose node `table` maps, so {@link Lowering.lower} lowers that node, and the
-   * record and column of its field. Collecting the uses in source order declares the records and
-   * columns in the order the body names them, whatever order the lowerings later reach them in.
+   * record and column of its field when the storage holds the component. Collecting the uses in
+   * source order declares the records and columns in the order the body names them, whatever order
+   * the lowerings later reach them in.
    *
    * @param table - The file's node table.
    * @param use - The view use.
@@ -142,7 +149,8 @@ export class Lowering {
    */
   collect(table: NodeTable, use: ViewUse): void {
     this.#uses.set(tableNode(table, use.node, "view use", anyNode), use);
-    if (use.kind !== "id" && use.field !== "") this.#column(use.comp, use.field);
+    if (use.absent === true) this.#absent.add(use.comp);
+    else if (use.kind !== "id" && use.field !== "") this.#column(use.comp, use.field);
   }
 
   /**
@@ -212,8 +220,12 @@ export class Lowering {
         return this.#fieldRead(slotOf(node, use), use);
       case "optional-read":
         return this.#optionalRead(slotOf(node, use), use);
-      case "field-assign":
-        return lowerAssign(this, narrow(node, isBinaryExpression, use), use, visit);
+      case "field-assign": {
+        const assignment = narrow(node, isBinaryExpression, use);
+        return this.#absent.has(use.comp)
+          ? this.#absentAssign(assignment, use, visit)
+          : lowerAssign(this, assignment, use, visit);
+      }
       case "field-update":
         return lowerUpdate(this, narrow(node, isUpdateExpression, use), use);
       case "presence":
@@ -296,10 +308,12 @@ export class Lowering {
    *
    * @param use - The tag use.
    * @param slot - The slot expression of the use, read when the use goes through an alias.
-   * @returns `true` for a required tag, else `(present ? true : undefined)`.
+   * @returns `true` for a required tag, `(void 0)` for one the storage lacks, and otherwise
+   *   `(present ? true : undefined)`.
    * @throws Error when the use goes through an alias with no slot expression.
    */
   tagValue(use: ViewUse, slot: Expression | undefined): Expression {
+    if (this.#absent.has(use.comp)) return this.#absentValue();
     this.noteSlot(use.comp, "required-tag", "optional-tag");
     const isTrue = keyword(SyntaxKind.TrueKeyword);
     return this.isOptional(use.comp) ? orUndefined(this.present(use, slot), isTrue) : isTrue;
@@ -331,13 +345,15 @@ export class Lowering {
 
   /**
    * Records the rule of an access to a component, by whether its slot can read as `undefined` on a
-   * visited row.
+   * visited row. An access to a component the storage lacks applies neither: its lowering records
+   * its own rule.
    *
    * @param component - The component's name.
    * @param required - The rule when the slot is always present.
    * @param optional - The rule when the slot can read as `undefined`.
    */
   noteSlot(component: string, required: Rule, optional: Rule): void {
+    if (this.#absent.has(component)) return;
     this.note(this.isOptional(component) ? optional : required);
   }
 
@@ -356,14 +372,18 @@ export class Lowering {
    * @param use - The view use.
    * @param slot - The slot expression of the use, read when the use goes through an alias.
    * @returns `true` for a component {@link Lowering.isOptional} does not hold for; the alias, whose
-   *   declaration holds the presence it tested, for a use through one; and otherwise the loop's test
-   *   of the component on the row.
+   *   declaration holds the presence it tested, for a use through one; `false` for a component the
+   *   storage lacks; and otherwise the loop's test of the component on the row.
    * @throws Error when the use goes through an alias with no slot expression.
    */
   present(use: ViewUse, slot: Expression | undefined): Expression {
     if (use.alias) {
       if (slot === undefined) throw new Error(`emit: the alias use of ${use.comp} has no slot`);
       return getSynthesizedDeepClone(skipWrappers(slot));
+    }
+    if (this.#absent.has(use.comp)) {
+      this.note("absent-presence");
+      return keyword(SyntaxKind.FalseKeyword);
     }
     if (!this.isOptional(use.comp)) return keyword(SyntaxKind.TrueKeyword);
     return this.#presence.test(use.comp, this.rowMask());
@@ -383,13 +403,14 @@ export class Lowering {
    *
    * @param use - The view use.
    * @param slot - The slot expression of the use.
-   * @returns The column; for an optional component `(present ? column : undefined)`, which throws
-   *   a TypeError when indexed while the slot is disabled, as reading a field of the getter's
-   *   `undefined` does.
+   * @returns The column; for an optional component `(present ? column : undefined)`, and for one
+   *   the storage lacks `(void 0)`, which throw a TypeError when indexed without the slot, as
+   *   reading a field of the view's `undefined` does.
    * @throws Error when the use goes through an alias with no slot expression.
    */
   guardedColumn(use: ViewUse, slot: Expression | undefined): Expression {
-    if (!this.isOptional(use.comp)) return this.columnArray(use);
+    // A component the storage lacks is none of its optionals, so it takes no presence test.
+    if (!this.#presence.isOptional(use.comp)) return this.columnArray(use);
     return orUndefined(this.present(use, slot), this.columnArray(use));
   }
 
@@ -421,9 +442,14 @@ export class Lowering {
    * rule.
    *
    * @param use - The view use.
-   * @returns The hoisted column, or in realloc-safe mode the record's current one.
+   * @returns The hoisted column, in realloc-safe mode the record's current one, or `(void 0)` for a
+   *   component the storage lacks.
    */
   columnArray(use: ViewUse): Expression {
+    if (this.#absent.has(use.comp)) {
+      this.note("absent-field");
+      return parenthesized(undefinedValue());
+    }
     if (this.#presence.component(use.comp)?.relation === true) this.note("relation-data-field");
     return this.columnOf(use.comp, use.field);
   }
@@ -444,7 +470,7 @@ export class Lowering {
 
   /**
    * The storage's own descriptor of a component, which an archetype never replaces, so both modes
-   * look it up once per call.
+   * look it up once per pass.
    *
    * @param comp - The component's name.
    * @returns The local holding it.
@@ -454,7 +480,7 @@ export class Lowering {
   }
 
   /**
-   * Whether the runtime's `DEBUG` holds, read once per call: a read of the `NDEBUG` global on every
+   * Whether the runtime's `DEBUG` holds, read once per pass: a read of the `NDEBUG` global on every
    * row can cost more than the runtime call a row call replaces.
    *
    * @returns The local holding it.
@@ -468,21 +494,33 @@ export class Lowering {
    * Whether the slot of a component can read as `undefined` on a visited row.
    *
    * @param comp - The component's name.
-   * @returns Whether it is an optional of the loop's one shape, or one of the components a
-   *   query's target names.
+   * @returns Whether it is an optional of the storage's shape, one the storage lacks and another
+   *   listed storage holds, or one of the components a query's target names.
    */
   isOptional(comp: string): boolean {
-    return this.#presence.isOptional(comp);
+    return this.#absent.has(comp) || this.#presence.isOptional(comp);
+  }
+
+  /**
+   * Whether the storage lacks a component that another listed storage holds.
+   *
+   * @param comp - The component's name.
+   * @returns Whether the storage lacks it, in which case {@link Lowering.isOptional} holds too.
+   */
+  isAbsent(comp: string): boolean {
+    return this.#absent.has(comp);
   }
 
   /**
    * The field a use reads or writes.
    *
    * @param use - The view use.
-   * @returns The field of the component the loop reads.
+   * @returns The field of the component the loop reads. A field of a component the storage lacks
+   *   has no column, and is one that needs no decoding.
    * @throws Error when that component is unknown or has no such field.
    */
   field(use: ViewUse): Field {
+    if (this.#absent.has(use.comp)) return { name: use.field, kind: "number" };
     const component = this.#presence.component(use.comp);
     const field = component === undefined ? undefined : componentField(component, use.field);
     if (field === undefined) {
@@ -492,7 +530,7 @@ export class Lowering {
   }
 
   /**
-   * A fresh local a lowering holds a value in, declared once per call.
+   * A fresh local a lowering holds a value in, declared once per pass.
    *
    * @param base - The name the local is named after.
    * @returns Its name.
@@ -510,7 +548,31 @@ export class Lowering {
     return this.read(use, this.guardedColumn(use, slot));
   }
 
+  /** The value of a component the storage lacks, parenthesized so any operator can take it. */
+  #absentValue(): Expression {
+    this.note("absent-presence");
+    return parenthesized(undefinedValue());
+  }
+
+  /**
+   * An assignment to a field of a component the storage lacks, which throws where the runtime's
+   * does: after the right-hand side runs for `=`, and before it for a compound or logical form.
+   *
+   * @param node - The assignment.
+   * @param use - The field-assign use.
+   * @param visit - Visits the right-hand side.
+   * @returns `(void 0)[i] = right`, with the operator of `node`.
+   * @throws Error when the left-hand side is no member access.
+   */
+  #absentAssign(node: BinaryExpression, use: ViewUse, visit: Visit): Expression {
+    const { left, operatorToken, right } = node;
+    this.noteNonNull(slotOf(left, use));
+    const target = this.atRow(this.columnArray(use));
+    return binary(target, operatorToken.kind, visitNode(right, visit, isExpression));
+  }
+
   #optionalRead(slot: Expression, use: ViewUse): Expression {
+    if (this.#absent.has(use.comp)) return this.#absentValue();
     const read = this.read(use, this.columnArray(use));
     if (!this.isOptional(use.comp)) return read;
     this.note("optional-chain-read");

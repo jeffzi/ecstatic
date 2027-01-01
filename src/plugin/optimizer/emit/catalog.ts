@@ -9,17 +9,20 @@
 export const RULES = [
   "mode-hoisted",
   "mode-realloc-safe",
+  // Evaluates the storages an `each` lists in an array literal, then runs the loops of each in list
+  // order, its own copy of the body lowered against its shape.
+  "storage-list",
 
   // Evaluates a literal filter's elements and visits no row: no storage of the shape can match.
   "filter-skip",
   // Evaluates a literal filter's elements and visits every row, as an unfiltered loop does.
   "filter-trivial",
   // Visits the rows the storage's matcher for the folded masks flags, the matcher cached in the
-  // call site's slot.
+  // pass's own slot of the call site.
   "filter-masked",
   // Resolves a non-literal filter on every call, through a snapshot of its storage, object, axes,
-  // and elements cached in the call site's slot, and visits every row or the matcher's, as the
-  // resolution decides.
+  // and elements cached in the pass's own slot of the call site, and visits every row or the
+  // matcher's, as the resolution decides.
   "filter-runtime",
   // Reads a component array filter as its `all` axis.
   "filter-runtime-array",
@@ -62,6 +65,12 @@ export const RULES = [
   "presence-optional",
   // Lowers the same tests of a required slot to a constant.
   "presence-required",
+  // Lowers a presence test, an optional chain, or a tag of a component the storage lacks, which
+  // another listed storage holds, to a constant.
+  "absent-presence",
+  // Lowers a field of such a component to one of `undefined`, which throws a TypeError on the row
+  // that reaches it.
+  "absent-field",
   "compare-null-strict-equal",
   "compare-null-strict-not-equal",
   "coalesce-optional",

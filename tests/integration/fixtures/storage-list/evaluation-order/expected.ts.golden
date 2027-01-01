@@ -1,0 +1,116 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+import { archetype, component, createWorld, each, register, spawn } from "ecstatic";
+
+const Spot = component("QueueSpot", { x: 0 });
+const Tail = component("QueueTail", { y: 0 });
+
+/**
+ * Lists storages through calls that record when they run. In turn: the second element spawns into the storage the first
+ * one named, the callback reassigns the variables the list was read from, and the last element throws.
+ *
+ * @returns What each element and row recorded, in the order they ran.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const heads = register(world, archetype([Spot]));
+  const tails = register(world, archetype([Spot, Tail]));
+  spawn(heads, { QueueSpot: { x: 1 } });
+  spawn(tails, { QueueSpot: { x: 10 } });
+  const trace: unknown[] = [];
+  const pick = <T>(label: string, storage: T): T => {
+    trace.push(label);
+    return storage;
+  };
+  const pickAfterSpawn = (): typeof tails => {
+    trace.push("spawned");
+    spawn(heads, { QueueSpot: { x: 2 } });
+    return tails;
+  };
+  const fail = (): typeof tails => {
+    trace.push("failed");
+    throw new RangeError("no storage");
+  };
+
+  {
+      const storage_1 = pick("first", heads), storage_2 = pickAfterSpawn(), storage_3 = pick("last", heads);
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c9:QueueSpot{1:x=n}|");
+      const n = storage_1.n;
+      if (n > 0) {
+          const QueueSpotRecord = storage_1.QueueSpot;
+          for (let i = n - 1; i >= 0; i--) {
+              trace.push(QueueSpotRecord.x[i]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c9:QueueSpot{1:x=n}c9:QueueTail{1:y=n}|");
+      const n_1 = storage_2.n;
+      if (n_1 > 0) {
+          const QueueSpotRecord_1 = storage_2.QueueSpot;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              trace.push(QueueSpotRecord_1.x[i_1]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c9:QueueSpot{1:x=n}|");
+      const n_2 = storage_3.n;
+      if (n_2 > 0) {
+          const QueueSpotRecord_2 = storage_3.QueueSpot;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              trace.push(QueueSpotRecord_2.x[i_2]);
+          }
+      }
+  }
+
+  let first = heads;
+  let second = heads;
+  const others = register(createWorld(), archetype([Spot]));
+  {
+      const storage_4 = first, storage_5 = second;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c9:QueueSpot{1:x=n}|");
+      const n_3 = storage_4.n;
+      if (n_3 > 0) {
+          const QueueSpotRecord_3 = storage_4.QueueSpot;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              first = others;
+              second = others;
+              trace.push(QueueSpotRecord_3.x[i_3]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c9:QueueSpot{1:x=n}|");
+      const n_4 = storage_5.n;
+      if (n_4 > 0) {
+          const QueueSpotRecord_4 = storage_5.QueueSpot;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              first = others;
+              second = others;
+              trace.push(QueueSpotRecord_4.x[i_4]);
+          }
+      }
+  }
+  trace.push(first === others, second === others);
+
+  try {
+    {
+        const storage_6 = pick("before", heads), storage_7 = fail();
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c9:QueueSpot{1:x=n}|");
+        const n_5 = storage_6.n;
+        if (n_5 > 0) {
+            const QueueSpotRecord_5 = storage_6.QueueSpot;
+            for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+                trace.push(QueueSpotRecord_5.x[i_5]);
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c9:QueueSpot{1:x=n}c9:QueueTail{1:y=n}|");
+        const n_6 = storage_7.n;
+        if (n_6 > 0) {
+            const QueueSpotRecord_6 = storage_7.QueueSpot;
+            for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+                trace.push(QueueSpotRecord_6.x[i_6]);
+            }
+        }
+    }
+  } catch (error) {
+    trace.push(error instanceof RangeError);
+  }
+
+  return trace;
+}

@@ -1,0 +1,419 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2, site_3, site_4, site_5, site_6, site_7, site_8, site_9;
+// rewrite-applies: storage-list
+// rewrite-applies: mode-hoisted
+// rewrite-applies: filter-masked
+// rewrite-applies: filter-skip
+// rewrite-applies: filter-trivial
+// rewrite-applies: filter-element-guard
+import {
+  archetype,
+  component,
+  createWorld,
+  disable,
+  each,
+  enable,
+  type EntityId,
+  register,
+  spawn,
+  type Storage,
+} from "ecstatic";
+
+const Spot = component("KilnSpot", { x: 0 });
+const Glaze = component("KilnGlaze", { coats: 0 });
+const Crack = component("KilnCrack");
+const Raw = archetype([Spot]);
+const Dipped = archetype([Spot], [Glaze, Crack]);
+const Fired = archetype([Spot, Glaze]);
+
+/** Storages that lack a glaze, hold it as optional in one row of three, and require it, with the ids of two dipped rows. */
+interface Kiln {
+  readonly raw: Storage<typeof Raw>;
+  readonly dipped: Storage<typeof Dipped>;
+  readonly fired: Storage<typeof Fired>;
+  readonly glazed: EntityId;
+  readonly plain: EntityId;
+}
+
+function kiln(): Kiln {
+  const world = createWorld();
+  const raw = register(world, Raw);
+  const dipped = register(world, Dipped);
+  const fired = register(world, Fired);
+  spawn(raw, { KilnSpot: { x: 1 } });
+  const glazed = spawn(dipped, { KilnSpot: { x: 2 }, KilnGlaze: { coats: 2 } });
+  const plain = spawn(dipped, { KilnSpot: { x: 3 } });
+  spawn(dipped, { KilnSpot: { x: 4 }, KilnCrack: true });
+  spawn(fired, { KilnSpot: { x: 5 }, KilnGlaze: { coats: 5 } });
+  spawn(fired, { KilnSpot: { x: 6 } });
+  return { raw, dipped, fired, glazed, plain };
+}
+
+/** The masks of every matcher `storage` holds, in the order they were registered. */
+function masks(storage: Pick<Storage, "matchers">): number[][] {
+  return storage.matchers.map((m) => [m.allMask, m.anyMask, m.noneMask]);
+}
+
+/**
+ * Filters by each axis alone, where each call leaves one storage without a row, one that needs a row test, and one
+ * whole; then by two axes beside a storage that has no rows.
+ */
+function folded(): unknown {
+  const { raw, dipped, fired } = kiln();
+  const idle = register(createWorld(), Dipped);
+  let all = "";
+  let any = "";
+  let none = "";
+  let gap = "";
+
+  {
+      const storage_1 = raw, storage_2 = dipped, storage_3 = fired;
+      const element = Glaze;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:KilnSpot{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_1, element, false);
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_2, element, true);
+      site ??= { s: void 0, m: void 0 };
+      let matcher = site.m;
+      if (site.s !== storage_2) {
+          matcher = ecstatic_internal.matcherFor(storage_2, 1, 0, 0);
+          site.s = storage_2;
+          site.m = matcher;
+      }
+      const n = storage_2.n;
+      if (n > 0) {
+          const KilnSpotRecord = storage_2.KilnSpot;
+          const xColumn = KilnSpotRecord.x;
+          const matched = matcher.matched;
+          for (let i = n - 1; i >= 0; i--) {
+              if (matched[i] !== 0) {
+                  all += `${xColumn[i]};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:KilnSpot{1:x=n}c9:KilnGlaze{5:coats=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, true);
+      const n_1 = storage_3.n;
+      if (n_1 > 0) {
+          const KilnSpotRecord_1 = storage_3.KilnSpot;
+          const xColumn_1 = KilnSpotRecord_1.x;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              all += `${xColumn_1[i_1]};`;
+          }
+      }
+  }
+  {
+      const storage_4 = fired, storage_5 = dipped, storage_6 = raw;
+      const element_1 = Glaze, element_2 = Crack;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:KilnSpot{1:x=n}c9:KilnGlaze{5:coats=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_4, element_1, true), ecstatic_internal.assertFilterMember(storage_4, element_2, false));
+      const n_2 = storage_4.n;
+      if (n_2 > 0) {
+          const KilnSpotRecord_2 = storage_4.KilnSpot;
+          const xColumn_2 = KilnSpotRecord_2.x;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              any += `${xColumn_2[i_2]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_5, element_1, true), ecstatic_internal.assertFilterMember(storage_5, element_2, true));
+      site_1 ??= { s: void 0, m: void 0 };
+      let matcher_1 = site_1.m;
+      if (site_1.s !== storage_5) {
+          matcher_1 = ecstatic_internal.matcherFor(storage_5, 0, 3, 0);
+          site_1.s = storage_5;
+          site_1.m = matcher_1;
+      }
+      const n_3 = storage_5.n;
+      if (n_3 > 0) {
+          const KilnSpotRecord_3 = storage_5.KilnSpot;
+          const xColumn_3 = KilnSpotRecord_3.x;
+          const matched_1 = matcher_1.matched;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              if (matched_1[i_3] !== 0) {
+                  any += `${xColumn_3[i_3]};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:KilnSpot{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_6, element_1, false), ecstatic_internal.assertFilterMember(storage_6, element_2, false));
+  }
+  {
+      const storage_7 = raw, storage_8 = dipped, storage_9 = fired;
+      const element_3 = Glaze;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:KilnSpot{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_7, element_3, false);
+      const n_4 = storage_7.n;
+      if (n_4 > 0) {
+          const KilnSpotRecord_4 = storage_7.KilnSpot;
+          const xColumn_4 = KilnSpotRecord_4.x;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              none += `${xColumn_4[i_4]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_8, element_3, true);
+      site_2 ??= { s: void 0, m: void 0 };
+      let matcher_2 = site_2.m;
+      if (site_2.s !== storage_8) {
+          matcher_2 = ecstatic_internal.matcherFor(storage_8, 0, 0, 1);
+          site_2.s = storage_8;
+          site_2.m = matcher_2;
+      }
+      const n_5 = storage_8.n;
+      if (n_5 > 0) {
+          const KilnSpotRecord_5 = storage_8.KilnSpot;
+          const xColumn_5 = KilnSpotRecord_5.x;
+          const matched_2 = matcher_2.matched;
+          for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+              if (matched_2[i_5] !== 0) {
+                  none += `${xColumn_5[i_5]};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c8:KilnSpot{1:x=n}c9:KilnGlaze{5:coats=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_9, element_3, true);
+  }
+  {
+      const storage_10 = idle, storage_11 = dipped;
+      const element_4 = Glaze, element_5 = Crack;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_10, element_4, true), ecstatic_internal.assertFilterMember(storage_10, element_5, true));
+      site_3 ??= { s: void 0, m: void 0 };
+      let matcher_3 = site_3.m;
+      if (site_3.s !== storage_10) {
+          matcher_3 = ecstatic_internal.matcherFor(storage_10, 1, 0, 2);
+          site_3.s = storage_10;
+          site_3.m = matcher_3;
+      }
+      const n_6 = storage_10.n;
+      if (n_6 > 0) {
+          const KilnSpotRecord_6 = storage_10.KilnSpot;
+          const xColumn_6 = KilnSpotRecord_6.x;
+          const matched_3 = matcher_3.matched;
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              if (matched_3[i_6] !== 0) {
+                  gap += `${xColumn_6[i_6]};`;
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_11, element_4, true), ecstatic_internal.assertFilterMember(storage_11, element_5, true));
+      site_4 ??= { s: void 0, m: void 0 };
+      let matcher_4 = site_4.m;
+      if (site_4.s !== storage_11) {
+          matcher_4 = ecstatic_internal.matcherFor(storage_11, 1, 0, 2);
+          site_4.s = storage_11;
+          site_4.m = matcher_4;
+      }
+      const n_7 = storage_11.n;
+      if (n_7 > 0) {
+          const KilnSpotRecord_7 = storage_11.KilnSpot;
+          const xColumn_7 = KilnSpotRecord_7.x;
+          const matched_4 = matcher_4.matched;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              if (matched_4[i_7] !== 0) {
+                  gap += `${xColumn_7[i_7]};`;
+              }
+          }
+      }
+  }
+
+  return [all, any, none, gap, [raw, dipped, fired, idle].map(masks)];
+}
+
+/** Changes, from the first storage's row, which rows of the second one match. */
+function changedByEarlierPass(): unknown {
+  const { dipped, fired, glazed, plain } = kiln();
+  const trace: unknown[] = [];
+
+  {
+      const storage_12 = fired, storage_13 = dipped;
+      const element_6 = Glaze;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c8:KilnSpot{1:x=n}c9:KilnGlaze{5:coats=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_12, element_6, true);
+      const n_8 = storage_12.n;
+      if (n_8 > 0) {
+          const KilnSpotRecord_8 = storage_12.KilnSpot;
+          for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+              trace.push(KilnSpotRecord_8.x[i_8], masks(dipped));
+              if (KilnSpotRecord_8.x[i_8] === 5) {
+                  disable(dipped, glazed, Glaze);
+                  enable(dipped, plain, Glaze);
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_13, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_13, element_6, true);
+      site_5 ??= { s: void 0, m: void 0 };
+      let matcher_5 = site_5.m;
+      if (site_5.s !== storage_13) {
+          matcher_5 = ecstatic_internal.matcherFor(storage_13, 1, 0, 0);
+          site_5.s = storage_13;
+          site_5.m = matcher_5;
+      }
+      const n_9 = storage_13.n;
+      if (n_9 > 0) {
+          const KilnSpotRecord_9 = storage_13.KilnSpot;
+          for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+              if (matcher_5.matched[i_9] !== 0) {
+                  trace.push(KilnSpotRecord_9.x[i_9], masks(dipped));
+                  if (KilnSpotRecord_9.x[i_9] === 5) {
+                      disable(dipped, glazed, Glaze);
+                      enable(dipped, plain, Glaze);
+                  }
+              }
+          }
+      }
+  }
+
+  return trace;
+}
+
+/** Lists one storage twice, whose first pass leaves the second one no row. */
+function listedTwice(): unknown {
+  const { dipped } = kiln();
+  let visited = "";
+
+  {
+      const storage_14 = dipped, storage_15 = dipped;
+      const element_7 = Glaze, element_8 = Crack;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_14, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_14, element_7, true), ecstatic_internal.assertFilterMember(storage_14, element_8, true));
+      site_6 ??= { s: void 0, m: void 0 };
+      let matcher_6 = site_6.m;
+      if (site_6.s !== storage_14) {
+          matcher_6 = ecstatic_internal.matcherFor(storage_14, 0, 3, 0);
+          site_6.s = storage_14;
+          site_6.m = matcher_6;
+      }
+      const n_10 = storage_14.n;
+      if (n_10 > 0) {
+          const KilnSpotRecord_10 = storage_14.KilnSpot;
+          const xColumn_8 = KilnSpotRecord_10.x, entities = storage_14.entities;
+          const KilnGlazeComponent = storage_14.componentByName.get("KilnGlaze"), KilnCrackComponent = storage_14.componentByName.get("KilnCrack");
+          const debug = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_1, component_2;
+          const matched_5 = matcher_6.matched;
+          for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+              if (matched_5[i_10] !== 0) {
+                  visited += `${xColumn_8[i_10]};`;
+                  (component_1 = Glaze, (debug && !ecstatic_internal.isStorageComponent(storage_14, "KilnGlaze", component_1) ? disable(dipped, entities[i_10], component_1) : ecstatic_internal.disableOne(storage_14, i_10, KilnGlazeComponent)));
+                  (component_2 = Crack, (debug && !ecstatic_internal.isStorageComponent(storage_14, "KilnCrack", component_2) ? disable(dipped, entities[i_10], component_2) : ecstatic_internal.disableOne(storage_14, i_10, KilnCrackComponent)));
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_15, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && (ecstatic_internal.assertFilterMember(storage_15, element_7, true), ecstatic_internal.assertFilterMember(storage_15, element_8, true));
+      site_7 ??= { s: void 0, m: void 0 };
+      let matcher_7 = site_7.m;
+      if (site_7.s !== storage_15) {
+          matcher_7 = ecstatic_internal.matcherFor(storage_15, 0, 3, 0);
+          site_7.s = storage_15;
+          site_7.m = matcher_7;
+      }
+      const n_11 = storage_15.n;
+      if (n_11 > 0) {
+          const KilnSpotRecord_11 = storage_15.KilnSpot;
+          const xColumn_9 = KilnSpotRecord_11.x, entities_1 = storage_15.entities;
+          const KilnGlazeComponent_1 = storage_15.componentByName.get("KilnGlaze"), KilnCrackComponent_1 = storage_15.componentByName.get("KilnCrack");
+          const debug_1 = (typeof NDEBUG === "undefined" || !NDEBUG);
+          let component_3, component_4;
+          const matched_6 = matcher_7.matched;
+          for (let i_11 = n_11 - 1; i_11 >= 0; i_11--) {
+              if (matched_6[i_11] !== 0) {
+                  visited += `${xColumn_9[i_11]};`;
+                  (component_3 = Glaze, (debug_1 && !ecstatic_internal.isStorageComponent(storage_15, "KilnGlaze", component_3) ? disable(dipped, entities_1[i_11], component_3) : ecstatic_internal.disableOne(storage_15, i_11, KilnGlazeComponent_1)));
+                  (component_4 = Crack, (debug_1 && !ecstatic_internal.isStorageComponent(storage_15, "KilnCrack", component_4) ? disable(dipped, entities_1[i_11], component_4) : ecstatic_internal.disableOne(storage_15, i_11, KilnCrackComponent_1)));
+              }
+          }
+      }
+  }
+
+  return [visited, masks(dipped)];
+}
+
+/** Runs one call site over the same two storages in both orders. */
+function alternating(): unknown {
+  const first = kiln().dipped;
+  const second = kiln().dipped;
+  {
+      const storage_16 = second;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_16, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+      const n_12 = storage_16.n;
+      if (n_12 > 0) {
+          const KilnSpotRecord_12 = storage_16.KilnSpot;
+          const xColumn_10 = KilnSpotRecord_12.x;
+          for (let i_12 = n_12 - 1; i_12 >= 0; i_12--) {
+              xColumn_10[i_12] += 10;
+          }
+      }
+  }
+  const sweep = (a: typeof first, b: typeof first): string => {
+    let visited = "";
+    {
+        const storage_17 = a, storage_18 = b;
+        const element_9 = Glaze;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_17, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_17, element_9, true);
+        site_8 ??= { s: void 0, m: void 0 };
+        let matcher_8 = site_8.m;
+        if (site_8.s !== storage_17) {
+            matcher_8 = ecstatic_internal.matcherFor(storage_17, 1, 0, 0);
+            site_8.s = storage_17;
+            site_8.m = matcher_8;
+        }
+        const n_13 = storage_17.n;
+        if (n_13 > 0) {
+            const KilnSpotRecord_13 = storage_17.KilnSpot, KilnGlazeRecord = storage_17.KilnGlaze;
+            const xColumn_11 = KilnSpotRecord_13.x, coatsColumn = KilnGlazeRecord.coats, mask = storage_17.mask;
+            const matched_7 = matcher_8.matched;
+            for (let i_13 = n_13 - 1; i_13 >= 0; i_13--) {
+                if (matched_7[i_13] !== 0) {
+                    visited += `${xColumn_11[i_13]},${(((mask[i_13] & 1) !== 0) ? coatsColumn : void 0)[i_13]};`;
+                    (((mask[i_13] & 1) !== 0) ? coatsColumn : void 0)[i_13] += 1;
+                }
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_18, "c8:KilnSpot{1:x=n}|c9:KilnGlaze{5:coats=n}c9:KilnCrack{}");
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_18, element_9, true);
+        site_9 ??= { s: void 0, m: void 0 };
+        let matcher_9 = site_9.m;
+        if (site_9.s !== storage_18) {
+            matcher_9 = ecstatic_internal.matcherFor(storage_18, 1, 0, 0);
+            site_9.s = storage_18;
+            site_9.m = matcher_9;
+        }
+        const n_14 = storage_18.n;
+        if (n_14 > 0) {
+            const KilnSpotRecord_14 = storage_18.KilnSpot, KilnGlazeRecord_1 = storage_18.KilnGlaze;
+            const xColumn_12 = KilnSpotRecord_14.x, coatsColumn_1 = KilnGlazeRecord_1.coats, mask_1 = storage_18.mask;
+            const matched_8 = matcher_9.matched;
+            for (let i_14 = n_14 - 1; i_14 >= 0; i_14--) {
+                if (matched_8[i_14] !== 0) {
+                    visited += `${xColumn_12[i_14]},${(((mask_1[i_14] & 1) !== 0) ? coatsColumn_1 : void 0)[i_14]};`;
+                    (((mask_1[i_14] & 1) !== 0) ? coatsColumn_1 : void 0)[i_14] += 1;
+                }
+            }
+        }
+    }
+    return visited;
+  };
+
+  return [
+    sweep(first, second),
+    sweep(first, second),
+    sweep(second, first),
+    masks(first),
+    masks(second),
+  ];
+}
+
+/**
+ * Filters lists of storages by literals that no row, some rows, or every row of a listed storage satisfies.
+ *
+ * @returns The rows each call visited, in visit order, and the matchers the storages hold.
+ */
+export function scenario(): unknown {
+  return [folded(), changedByEarlierPass(), listedTwice(), alternating()];
+}

@@ -145,6 +145,7 @@ interface Candidate {
  * @param checker - Checker of the program holding `fn`.
  * @param fn - The callback.
  * @returns The uses in source order.
+ * @throws When the compiler process has exited.
  */
 export async function functionLocalUses(checker: Checker, fn: InlineCallback): Promise<Node[]> {
   if (isArrowFunction(fn)) return [];

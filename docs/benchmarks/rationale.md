@@ -39,13 +39,14 @@ multiplier: 4N background entities plus N tracked entities. The motivations:
   entirely in cache — the access benchmarks measure the resolve chain, and a toy-sized world would
   hide most of its cost.
 
-**Iteration, in-loop, and query benchmarks use bare worlds.** Entity and batch benchmarks need the
-populated world because structural operations behave differently under memory pressure. Iteration
-benchmarks strip out the idle background population to isolate per-entity throughput from world-size
-effects. Every entity in an iteration world belongs to a storage its benchmark iterates. The frame
-benchmark iterates the background storage as one of its nine storages. The in-loop benchmarks time
-an operation on the entity an `each()` pass is visiting, so their world holds only the storage that
-pass iterates. The query benchmarks register only storages their query visits.
+**Iteration, in-loop, query, and storage-list benchmarks use bare worlds.** Entity and batch
+benchmarks need the populated world because structural operations behave differently under memory
+pressure. Iteration benchmarks strip out the idle background population to isolate per-entity
+throughput from world-size effects. Every entity in an iteration world belongs to a storage its
+benchmark iterates. The frame benchmark iterates the background storage as one of its nine storages.
+The in-loop benchmarks time an operation on the entity an `each()` pass is visiting, so their world
+holds only the storage that pass iterates. The query benchmarks register only storages their query
+visits, and the storage-list benchmarks only the storages they list.
 
 **Warmup.** repset runs untimed warmup samples before it times any, so the measured body reflects
 the engine's steady state rather than one-time optimization and inline-cache warmup costs. Warmup
@@ -162,6 +163,18 @@ holds the first resolution in place whatever the form, and
 [`helper_call`](specifications/query.md#helper_call) adds a call to the body, the workload that
 keeps compiled code from holding a column in a local.
 
+**A storage list is one call that does the work of several.** `each([a, b], …)` runs one callback
+over the storages its caller names. It resolves no target, so the query group's resolution and
+caching costs do not apply. Two costs are shared with a query: entering each storage, and a callback
+that meets a view of a different hidden class in each. A filtered list also resolves its filter
+against each storage. The [storage-list benchmarks](specifications/storage-list.md) vary the number
+of storages, 2 and 4, and keep N fixed. A change between the two is therefore the cost of a storage,
+not of more rows. The other way to write the pass is one `each()` call per storage, whose callbacks
+each meet one kind of view. Every list benchmark therefore has a `_separate` counterpart written
+that way, over the same world, with the same filter and a copy of the callback in each call. The
+pair shows whether the shorter form costs anything, and a regression that moves only the list
+benchmark lies in how `each()` handles a list.
+
 **No add/remove component benchmarks.** ecstatic archetypes are static — component lists are fixed
 at definition time. There are no archetype transitions and no runtime component mutation. This
 eliminates an entire benchmark category that most ECS suites require.
@@ -201,11 +214,14 @@ ecstatic by itself: read each one against its iteration twin. The
 
 ## Omissions
 
-| Omitted                         | Reason                                                                                                                                                                                                |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Component add/remove            | Static archetypes — no runtime component mutation                                                                                                                                                     |
-| Entity-count sweeps             | Every benchmark runs at `DEFAULT_N`; scaling curves belong to a profiling pass, not to regression detection. The query group varies the number of storages and keeps N fixed                          |
-| Match-ratio variants            | A filtered `each()` tests one flag per row, and a row that matches costs what an unfiltered one does, so the ratio only sets how many rows run the body                                               |
-| Multi-component `each` scaling  | Covered by the `soa_*` family, which varies field count on one component with no dispatch difference                                                                                                  |
-| Filtered queries                | A target that needs a row test runs the matcher loop a filtered `each()` runs; the group prices what `query()` adds around either loop, resolving the target and entering the storages                |
-| Storages a query does not match | A resolution leaves them out, so a cached one pays nothing for them; one that lacks a component of the target's `all` list is dropped at the first it lacks, before the work a matching storage takes |
+| Omitted                                             | Reason                                                                                                                                                                                                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Component add/remove                                | Static archetypes — no runtime component mutation                                                                                                                                                     |
+| Entity-count sweeps                                 | Every benchmark runs at `DEFAULT_N`; scaling curves belong to a profiling pass, not to regression detection. The query and storage-list groups vary the number of storages and keep N fixed           |
+| Match-ratio variants                                | A filtered `each()` tests one flag per row, and a row that matches costs what an unfiltered one does, so the ratio only sets how many rows run the body                                               |
+| Multi-component `each` scaling                      | Covered by the `soa_*` family, which varies field count on one component with no dispatch difference                                                                                                  |
+| Filtered queries                                    | A target that needs a row test runs the matcher loop a filtered `each()` runs; the group prices what `query()` adds around either loop, resolving the target and entering the storages                |
+| Storages a query does not match                     | A resolution leaves them out, so a cached one pays nothing for them; one that lacks a component of the target's `all` list is dropped at the first it lacks, before the work a matching storage takes |
+| Storage lists longer than four                      | A caller writes the list out, so it stays short; a pass over many storages is a `query()`, and the query group covers up to 20                                                                        |
+| A storage list with a filter and a call in the body | The filter decides which rows run and the call what the body may assume; `filtered` and `helper_call` price each on its own                                                                           |
+| A filter that rules a listed storage out            | The call resolves the filter against that storage, finds that no row can match, and runs none, so the storage adds almost nothing to the pass                                                         |

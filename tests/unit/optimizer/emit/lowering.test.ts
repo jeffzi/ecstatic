@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { ViewUse } from "../../../../src/plugin/optimizer/facts.js";
 import { closeProject, SPAWN_TIMEOUT_MS } from "../project.js";
 import {
   CASE_PRELUDE,
+  type EmitOptions,
   EmitProject,
   everyMode,
   RUN_TIMEOUT_MS,
@@ -563,6 +565,18 @@ const GROWTH_CASES: readonly RunCase[] = [
   },
 ];
 
+/** Emit options that inline each call with every view use replaced by `change`'s result. */
+function withUses(change: (use: ViewUse) => ViewUse): EmitOptions {
+  return {
+    inline: (file, inlining, views) => {
+      file.inline(
+        inlining,
+        views.map((view) => ({ ...view, uses: view.uses.map(change) })),
+      );
+    },
+  };
+}
+
 describe("EmitFile", () => {
   describe("inline", () => {
     it.each(VIEW_CASES)(
@@ -585,14 +599,10 @@ describe("EmitFile", () => {
 }
 `);
 
-      const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
-          file.inline(
-            inlining,
-            uses.map(({ slotOperand: _, ...use }) => use),
-          );
-        },
-      });
+      const emitting = project.emit(
+        planned,
+        withUses(({ slotOperand: _, ...use }) => use),
+      );
 
       await expect(emitting).rejects.toThrow("Position");
     });
@@ -606,14 +616,10 @@ describe("EmitFile", () => {
 }
 `);
 
-      const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
-          file.inline(
-            inlining,
-            uses.map((use) => ({ ...use, comp: "Flags", field: "on" })),
-          );
-        },
-      });
+      const emitting = project.emit(
+        planned,
+        withUses((use) => ({ ...use, comp: "Flags", field: "on" })),
+      );
 
       await expect(emitting).rejects.toThrow("Flags.on");
     });
@@ -631,14 +637,10 @@ describe("EmitFile", () => {
 }
 `);
 
-      const emitting = project.emit(planned, {
-        inline: (file, inlining, uses) => {
-          file.inline(
-            inlining,
-            uses.map((use) => ({ ...use, comp, field })),
-          );
-        },
-      });
+      const emitting = project.emit(
+        planned,
+        withUses((use) => ({ ...use, comp, field })),
+      );
 
       await expect(emitting).rejects.toThrow(`${comp}.${field}`);
     });

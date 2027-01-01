@@ -1,0 +1,152 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: mode-hoisted
+import { archetype, component, createWorld, each, get, register, spawn } from "ecstatic";
+
+const Spot = component("HarborSpot", { x: 0 });
+const Mast = component("HarborMast", { height: 0 });
+const Keel = component("HarborKeel", { depth: 0 });
+
+/**
+ * Visits lists of no storage, one, two, and three, a list that names one storage twice, whose second pass sees what
+ * the first one wrote, and a list whose middle storage is empty.
+ *
+ * @returns The x of each row every call visited, in visit order, then the x of the rows visited twice.
+ */
+export function scenario(): unknown {
+  const world = createWorld();
+  const rafts = register(world, archetype([Spot]));
+  const sloops = register(world, archetype([Spot, Mast]));
+  const barges = register(world, archetype([Spot, Keel]));
+  const idle = register(world, archetype([Spot, Mast, Keel]));
+  const ids = [1, 2].map((x) => spawn(rafts, { HarborSpot: { x } }));
+  for (const x of [3, 4, 5]) spawn(sloops, { HarborSpot: { x } });
+  spawn(barges, { HarborSpot: { x: 6 } });
+  let none = 0;
+  let one = "";
+  let two = "";
+  let three = "";
+  let twice = "";
+  let gap = "";
+
+  {
+  }
+  {
+      const storage = sloops;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c10:HarborSpot{1:x=n}c10:HarborMast{6:height=n}|");
+      const n = storage.n;
+      if (n > 0) {
+          const HarborSpotRecord = storage.HarborSpot;
+          const xColumn = HarborSpotRecord.x;
+          for (let i = n - 1; i >= 0; i--) {
+              one += `${xColumn[i]};`;
+          }
+      }
+  }
+  {
+      const storage_1 = rafts, storage_2 = sloops;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c10:HarborSpot{1:x=n}|");
+      const n_1 = storage_1.n;
+      if (n_1 > 0) {
+          const HarborSpotRecord_1 = storage_1.HarborSpot;
+          const xColumn_1 = HarborSpotRecord_1.x;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              two += `${xColumn_1[i_1]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c10:HarborSpot{1:x=n}c10:HarborMast{6:height=n}|");
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const HarborSpotRecord_2 = storage_2.HarborSpot;
+          const xColumn_2 = HarborSpotRecord_2.x;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              two += `${xColumn_2[i_2]};`;
+          }
+      }
+  }
+  {
+      const storage_3 = sloops, storage_4 = barges, storage_5 = rafts;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c10:HarborSpot{1:x=n}c10:HarborMast{6:height=n}|");
+      const n_3 = storage_3.n;
+      if (n_3 > 0) {
+          const HarborSpotRecord_3 = storage_3.HarborSpot;
+          const xColumn_3 = HarborSpotRecord_3.x;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              three += `${xColumn_3[i_3]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c10:HarborSpot{1:x=n}c10:HarborKeel{5:depth=n}|");
+      const n_4 = storage_4.n;
+      if (n_4 > 0) {
+          const HarborSpotRecord_4 = storage_4.HarborSpot;
+          const xColumn_4 = HarborSpotRecord_4.x;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              three += `${xColumn_4[i_4]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c10:HarborSpot{1:x=n}|");
+      const n_5 = storage_5.n;
+      if (n_5 > 0) {
+          const HarborSpotRecord_5 = storage_5.HarborSpot;
+          const xColumn_5 = HarborSpotRecord_5.x;
+          for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+              three += `${xColumn_5[i_5]};`;
+          }
+      }
+  }
+  {
+      const storage_6 = rafts, storage_7 = rafts;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c10:HarborSpot{1:x=n}|");
+      const n_6 = storage_6.n;
+      if (n_6 > 0) {
+          const HarborSpotRecord_6 = storage_6.HarborSpot;
+          const xColumn_6 = HarborSpotRecord_6.x;
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              twice += `${xColumn_6[i_6]};`;
+              xColumn_6[i_6] += 10;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c10:HarborSpot{1:x=n}|");
+      const n_7 = storage_7.n;
+      if (n_7 > 0) {
+          const HarborSpotRecord_7 = storage_7.HarborSpot;
+          const xColumn_7 = HarborSpotRecord_7.x;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              twice += `${xColumn_7[i_7]};`;
+              xColumn_7[i_7] += 10;
+          }
+      }
+  }
+  {
+      const storage_8 = rafts, storage_9 = idle, storage_10 = barges;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c10:HarborSpot{1:x=n}|");
+      const n_8 = storage_8.n;
+      if (n_8 > 0) {
+          const HarborSpotRecord_8 = storage_8.HarborSpot;
+          const xColumn_8 = HarborSpotRecord_8.x;
+          for (let i_8 = n_8 - 1; i_8 >= 0; i_8--) {
+              gap += `${xColumn_8[i_8]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c10:HarborSpot{1:x=n}c10:HarborMast{6:height=n}c10:HarborKeel{5:depth=n}|");
+      const n_9 = storage_9.n;
+      if (n_9 > 0) {
+          const HarborSpotRecord_9 = storage_9.HarborSpot;
+          const xColumn_9 = HarborSpotRecord_9.x;
+          for (let i_9 = n_9 - 1; i_9 >= 0; i_9--) {
+              gap += `${xColumn_9[i_9]};`;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c10:HarborSpot{1:x=n}c10:HarborKeel{5:depth=n}|");
+      const n_10 = storage_10.n;
+      if (n_10 > 0) {
+          const HarborSpotRecord_10 = storage_10.HarborSpot;
+          const xColumn_10 = HarborSpotRecord_10.x;
+          for (let i_10 = n_10 - 1; i_10 >= 0; i_10--) {
+              gap += `${xColumn_10[i_10]};`;
+          }
+      }
+  }
+
+  return { none, one, two, three, twice, gap, xs: ids.map((id) => get(rafts, id, Spot.x)) };
+}

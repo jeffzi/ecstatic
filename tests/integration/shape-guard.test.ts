@@ -27,7 +27,7 @@ describe("an each call compiled against a shape a cast lies about", () => {
 
       expect(() => {
         visit(rows, visited);
-      }).toThrow(`ecstatic: shape guard expected ${CLAIMED_KEY}, got ${ACTUAL_KEY}`);
+      }).toThrow(new Error(`ecstatic: shape guard expected ${CLAIMED_KEY}, got ${ACTUAL_KEY}`));
       expect(visited).toStrictEqual([]);
     });
   });
@@ -101,6 +101,62 @@ describe("an each call compiled hoisted whose body spawns through a cast that li
         rows: 4,
         others: 0,
       } satisfies Outcome);
+    });
+  });
+});
+
+/** The shape each storage of the list fixture has, and the shapes its casts claim, as the guard keys them. */
+const LIST_KEYS = {
+  real: "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|",
+  claimed: "c11:QuarryStone{1:x=n}c13:QuarryClaimed{1:b=n}|",
+  other: "c11:QuarryOther{1:y=n}|",
+};
+
+/** The shape guard's error message for a list storage cast to the shape keyed `claimed`. */
+function listGuardError(claimed: string): string {
+  return `ecstatic: shape guard expected ${claimed}, got ${LIST_KEYS.real}`;
+}
+
+/** Imports the export `name` of the list fixture's golden against a fresh module registry. */
+async function loadCompiledList(name: string): Promise<(...args: unknown[]) => unknown> {
+  return await loadFixtureExport(fixturePath("divergent/lying-list-element", GOLDEN_FILE), name);
+}
+
+describe("an each call compiled over a list of storages, one of which a cast lies about", () => {
+  describe.runIf(DEBUG)("with DEBUG on", () => {
+    it.each([
+      { walk: "visit", want: [2, 1] },
+      { walk: "visitSkipped", want: [2, 1] },
+      { walk: "visitBound", want: [0, 2, 1] },
+    ])(
+      "throws the shape guard's error at the start of the lying storage's pass in $walk",
+      async ({ walk, want }) => {
+        const visit = await loadCompiledList(walk);
+        const visited: number[] = [];
+
+        expect(() => visit(visited)).toThrow(new Error(listGuardError(LIST_KEYS.claimed)));
+        expect(visited).toStrictEqual(want);
+      },
+    );
+
+    it("throws at the start of the second pass, the first whose storage a filter element lies about", async () => {
+      const visit = await loadCompiledList("visitLyingFilter");
+      const visited: number[] = [];
+
+      expect(() => visit(visited)).toThrow(/QuarryReal.*absent/u);
+      expect(visited).toStrictEqual([2, 1]);
+    });
+
+    it("throws the shape guard's error at a spawn the second pass makes through a lying cast", async () => {
+      const walk = await loadCompiledList("spawnThroughLie");
+
+      const outcome = walk();
+
+      expect(outcome).toStrictEqual({
+        error: listGuardError(LIST_KEYS.other),
+        xs: [1101, 1102, 3, 104],
+        rows: 2,
+      });
     });
   });
 });

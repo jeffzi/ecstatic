@@ -1,7 +1,7 @@
 /**
  * How a loop reads whether a row holds a component, and the component's record and columns.
  *
- * The one storage of an `each` has a shape known at build time, so {@link ShapePresence} knows which
+ * Each storage of an `each` has a shape known at build time, so {@link ShapePresence} knows which
  * components are optional and their bits. The storages of a `query` differ: a component can be
  * required in one, optional in another, and absent from a third, so {@link StoragePresence} reads
  * into locals, once per storage, what the storage holds.

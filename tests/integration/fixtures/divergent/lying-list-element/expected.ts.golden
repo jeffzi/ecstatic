@@ -1,0 +1,399 @@
+import * as ecstatic_internal from "ecstatic/internal";
+var site, site_1, site_2;
+import {
+  archetype,
+  component,
+  createWorld,
+  each,
+  type EachFilter,
+  get,
+  register,
+  spawn,
+  type Storage,
+} from "ecstatic";
+
+const Stone = component("QuarryStone", { x: 0 });
+const Real = component("QuarryReal", { a: 0 });
+const Claimed = component("QuarryClaimed", { b: 0 });
+const Other = component("QuarryOther", { y: 0 });
+
+const Plain = archetype([Stone]);
+const RealShape = archetype([Stone, Real]);
+const ClaimedShape = archetype([Stone, Claimed]);
+const OtherShape = archetype([Other]);
+
+/**
+ * Walks a truthfully typed storage, one that a cast claims another shape for, then the first one again.
+ *
+ * @param visited - Receives the x of every row the walk visits, in visit order: 1 and 2 for the truthful storage, 10
+ *   and 11 for the lying one.
+ */
+export function visit(visited: number[]): void {
+  const { plain, lying } = quarry();
+
+  {
+      const storage = plain, storage_1 = lying, storage_2 = plain;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c11:QuarryStone{1:x=n}|");
+      const n_1 = storage.n;
+      if (n_1 > 0) {
+          const QuarryStoneRecord = storage.QuarryStone;
+          for (let i = n_1 - 1; i >= 0; i--) {
+              visited.push(QuarryStoneRecord.x[i]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c11:QuarryStone{1:x=n}c13:QuarryClaimed{1:b=n}|");
+      const n_2 = storage_1.n;
+      if (n_2 > 0) {
+          const QuarryStoneRecord_1 = storage_1.QuarryStone;
+          for (let i_1 = n_2 - 1; i_1 >= 0; i_1--) {
+              visited.push(QuarryStoneRecord_1.x[i_1]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c11:QuarryStone{1:x=n}|");
+      const n_3 = storage_2.n;
+      if (n_3 > 0) {
+          const QuarryStoneRecord_2 = storage_2.QuarryStone;
+          for (let i_2 = n_3 - 1; i_2 >= 0; i_2--) {
+              visited.push(QuarryStoneRecord_2.x[i_2]);
+          }
+      }
+  }
+}
+
+/**
+ * The storages a walk lists, of two rows each: `plain`, whose x is 1 and 2, and `real`, whose x is 10 and 11. `lying`
+ * is `real` through a cast that claims another shape.
+ */
+interface Quarry {
+  readonly plain: Storage<typeof Plain>;
+  readonly real: Storage<typeof RealShape>;
+  readonly lying: Storage<typeof ClaimedShape>;
+}
+
+function quarry(): Quarry {
+  const world = createWorld();
+  const plain = register(world, Plain);
+  const real = register(world, RealShape);
+  for (const x of [1, 2]) spawn(plain, { QuarryStone: { x } });
+  for (const x of [10, 11]) spawn(real, { QuarryStone: { x } });
+  return { plain, real, lying: real as unknown as Storage<typeof ClaimedShape> };
+}
+
+/**
+ * Walks a truthfully typed storage, then one that a cast claims another shape for, under a literal filter that no row
+ * of the claimed shape satisfies.
+ *
+ * @param visited - Receives the x of every row the walk visits, in visit order.
+ */
+export function visitSkipped(visited: number[]): void {
+  const { plain, lying } = quarry();
+
+  {
+      const storage_3 = plain, storage_4 = lying, storage_5 = plain;
+      const element = Claimed;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c11:QuarryStone{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_3, element, false);
+      const n_4 = storage_3.n;
+      if (n_4 > 0) {
+          const QuarryStoneRecord_3 = storage_3.QuarryStone;
+          for (let i_3 = n_4 - 1; i_3 >= 0; i_3--) {
+              visited.push(QuarryStoneRecord_3.x[i_3]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c11:QuarryStone{1:x=n}c13:QuarryClaimed{1:b=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_4, element, true);
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c11:QuarryStone{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_5, element, false);
+      const n_5 = storage_5.n;
+      if (n_5 > 0) {
+          const QuarryStoneRecord_4 = storage_5.QuarryStone;
+          for (let i_4 = n_5 - 1; i_4 >= 0; i_4--) {
+              visited.push(QuarryStoneRecord_4.x[i_4]);
+          }
+      }
+  }
+}
+
+/**
+ * Walks a truthfully typed storage, then one that a cast claims another shape for, under a filter held in a binding.
+ *
+ * @param visited - Receives the x of every row the walk visits, and 0 each time a pass reads the filter.
+ */
+export function visitBound(visited: number[]): void {
+  const { plain, lying } = quarry();
+  const filter: EachFilter = {
+    get all() {
+      visited.push(0);
+      return [Stone];
+    },
+  };
+
+  {
+      const storage_6 = plain, storage_7 = lying, storage_8 = plain;
+      const filter_1 = filter;
+      if (typeof filter_1 !== "object" || filter_1 === null)
+          ecstatic_internal.throwInvalidEachArguments();
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c11:QuarryStone{1:x=n}|");
+      const all_1 = filter_1.all, any = filter_1.any, none_1 = filter_1.none;
+      site ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit = site.s === storage_6 && site.f === filter_1 && site.all === all_1 && site.any === any && site.none === none_1;
+      if (hit && all_1 != null) {
+          const ids = site.allIds;
+          hit = all_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = all_1[k] === ids[k];
+      }
+      if (hit && any != null) {
+          const ids = site.anyIds;
+          hit = any.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = any[k] === ids[k];
+      }
+      if (hit && none_1 != null) {
+          const ids = site.noneIds;
+          hit = none_1.length === ids.length;
+          for (let k = 0; hit && k < ids.length; k++)
+              hit = none_1[k] === ids[k];
+      }
+      let matcher = site.m;
+      if (!hit) {
+          const allIds = all_1 ?? [], anyIds = any ?? [], noneIds = none_1 ?? [];
+          matcher = ecstatic_internal.resolveFilterMasks(storage_6, allIds, anyIds, noneIds);
+          site.s = storage_6;
+          site.f = filter_1;
+          site.all = all_1;
+          site.any = any;
+          site.none = none_1;
+          site.allIds = [...allIds];
+          site.anyIds = [...anyIds];
+          site.noneIds = [...noneIds];
+          site.m = matcher;
+      }
+      if (matcher !== false) {
+          const n_6 = storage_6.n;
+          if (n_6 > 0) {
+              const QuarryStoneRecord_5 = storage_6.QuarryStone;
+              if (matcher.allMask === 0 && matcher.anyMask === 0 && matcher.noneMask === 0) {
+                  for (let i_5 = n_6 - 1; i_5 >= 0; i_5--) {
+                      visited.push(QuarryStoneRecord_5.x[i_5]);
+                  }
+              }
+              else {
+                  for (let i_5 = n_6 - 1; i_5 >= 0; i_5--) {
+                      if (matcher.matched[i_5] !== 0) {
+                          visited.push(QuarryStoneRecord_5.x[i_5]);
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c11:QuarryStone{1:x=n}c13:QuarryClaimed{1:b=n}|");
+      const all_2 = filter_1.all, any_1 = filter_1.any, none_2 = filter_1.none;
+      site_1 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_1 = site_1.s === storage_7 && site_1.f === filter_1 && site_1.all === all_2 && site_1.any === any_1 && site_1.none === none_2;
+      if (hit_1 && all_2 != null) {
+          const ids_1 = site_1.allIds;
+          hit_1 = all_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = all_2[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && any_1 != null) {
+          const ids_1 = site_1.anyIds;
+          hit_1 = any_1.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = any_1[k_1] === ids_1[k_1];
+      }
+      if (hit_1 && none_2 != null) {
+          const ids_1 = site_1.noneIds;
+          hit_1 = none_2.length === ids_1.length;
+          for (let k_1 = 0; hit_1 && k_1 < ids_1.length; k_1++)
+              hit_1 = none_2[k_1] === ids_1[k_1];
+      }
+      let matcher_1 = site_1.m;
+      if (!hit_1) {
+          const allIds_1 = all_2 ?? [], anyIds_1 = any_1 ?? [], noneIds_1 = none_2 ?? [];
+          matcher_1 = ecstatic_internal.resolveFilterMasks(storage_7, allIds_1, anyIds_1, noneIds_1);
+          site_1.s = storage_7;
+          site_1.f = filter_1;
+          site_1.all = all_2;
+          site_1.any = any_1;
+          site_1.none = none_2;
+          site_1.allIds = [...allIds_1];
+          site_1.anyIds = [...anyIds_1];
+          site_1.noneIds = [...noneIds_1];
+          site_1.m = matcher_1;
+      }
+      if (matcher_1 !== false) {
+          const n_7 = storage_7.n;
+          if (n_7 > 0) {
+              const QuarryStoneRecord_6 = storage_7.QuarryStone;
+              if (matcher_1.allMask === 0 && matcher_1.anyMask === 0 && matcher_1.noneMask === 0) {
+                  for (let i_6 = n_7 - 1; i_6 >= 0; i_6--) {
+                      visited.push(QuarryStoneRecord_6.x[i_6]);
+                  }
+              }
+              else {
+                  for (let i_6 = n_7 - 1; i_6 >= 0; i_6--) {
+                      if (matcher_1.matched[i_6] !== 0) {
+                          visited.push(QuarryStoneRecord_6.x[i_6]);
+                      }
+                  }
+              }
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_8, "c11:QuarryStone{1:x=n}|");
+      const all_3 = filter_1.all, any_2 = filter_1.any, none_3 = filter_1.none;
+      site_2 ??= { s: void 0, f: void 0, all: void 0, any: void 0, none: void 0, allIds: void 0, anyIds: void 0, noneIds: void 0, m: void 0 };
+      let hit_2 = site_2.s === storage_8 && site_2.f === filter_1 && site_2.all === all_3 && site_2.any === any_2 && site_2.none === none_3;
+      if (hit_2 && all_3 != null) {
+          const ids_2 = site_2.allIds;
+          hit_2 = all_3.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = all_3[k_2] === ids_2[k_2];
+      }
+      if (hit_2 && any_2 != null) {
+          const ids_2 = site_2.anyIds;
+          hit_2 = any_2.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = any_2[k_2] === ids_2[k_2];
+      }
+      if (hit_2 && none_3 != null) {
+          const ids_2 = site_2.noneIds;
+          hit_2 = none_3.length === ids_2.length;
+          for (let k_2 = 0; hit_2 && k_2 < ids_2.length; k_2++)
+              hit_2 = none_3[k_2] === ids_2[k_2];
+      }
+      let matcher_2 = site_2.m;
+      if (!hit_2) {
+          const allIds_2 = all_3 ?? [], anyIds_2 = any_2 ?? [], noneIds_2 = none_3 ?? [];
+          matcher_2 = ecstatic_internal.resolveFilterMasks(storage_8, allIds_2, anyIds_2, noneIds_2);
+          site_2.s = storage_8;
+          site_2.f = filter_1;
+          site_2.all = all_3;
+          site_2.any = any_2;
+          site_2.none = none_3;
+          site_2.allIds = [...allIds_2];
+          site_2.anyIds = [...anyIds_2];
+          site_2.noneIds = [...noneIds_2];
+          site_2.m = matcher_2;
+      }
+      if (matcher_2 !== false) {
+          const n_8 = storage_8.n;
+          if (n_8 > 0) {
+              const QuarryStoneRecord_7 = storage_8.QuarryStone;
+              if (matcher_2.allMask === 0 && matcher_2.anyMask === 0 && matcher_2.noneMask === 0) {
+                  for (let i_7 = n_8 - 1; i_7 >= 0; i_7--) {
+                      visited.push(QuarryStoneRecord_7.x[i_7]);
+                  }
+              }
+              else {
+                  for (let i_7 = n_8 - 1; i_7 >= 0; i_7--) {
+                      if (matcher_2.matched[i_7] !== 0) {
+                          visited.push(QuarryStoneRecord_7.x[i_7]);
+                      }
+                  }
+              }
+          }
+      }
+  }
+}
+
+/**
+ * Walks two storages under a literal filter whose element claims a component neither holds and is one that `real`
+ * holds.
+ *
+ * @param visited - Receives the x of every row the walk visits, in visit order.
+ */
+export function visitLyingFilter(visited: number[]): void {
+  const { plain, real } = quarry();
+  const lie = Real as unknown as typeof Claimed;
+
+  {
+      const storage_9 = plain, storage_10 = real;
+      const element_1 = lie;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_9, "c11:QuarryStone{1:x=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_9, element_1, false);
+      const n_9 = storage_9.n;
+      if (n_9 > 0) {
+          const QuarryStoneRecord_8 = storage_9.QuarryStone;
+          for (let i_8 = n_9 - 1; i_8 >= 0; i_8--) {
+              visited.push(QuarryStoneRecord_8.x[i_8]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_10, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertFilterMember(storage_10, element_1, false);
+      const n_10 = storage_10.n;
+      if (n_10 > 0) {
+          const QuarryStoneRecord_9 = storage_10.QuarryStone;
+          for (let i_9 = n_10 - 1; i_9 >= 0; i_9--) {
+              visited.push(QuarryStoneRecord_9.x[i_9]);
+          }
+      }
+  }
+}
+
+/** What a walk left: the message of the error it threw, the x of each original row, and the later storage's row count. */
+export interface ListOutcome {
+  readonly error: string | undefined;
+  readonly xs: number[];
+  readonly rows: number;
+}
+
+/**
+ * Walks two storages. The first row visited in the second one spawns into that storage, between two writes, through a
+ * cast that claims a shape neither storage has.
+ *
+ * @returns What the walk left.
+ */
+export function spawnThroughLie(): ListOutcome {
+  const world = createWorld();
+  const plain = register(world, Plain);
+  const real = register(world, RealShape);
+  const plainIds = [1, 2].map((start) => spawn(plain, { QuarryStone: { x: start } }));
+  const realIds = [3, 4].map((start) => spawn(real, { QuarryStone: { x: start } }));
+  const lie = real as unknown as Storage<typeof OtherShape>;
+  let error: string | undefined;
+
+  try {
+    {
+        const storage_11 = plain, storage_12 = real;
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_11, "c11:QuarryStone{1:x=n}|");
+        const n_11 = storage_11.n;
+        if (n_11 > 0) {
+            const QuarryStoneRecord_10 = storage_11.QuarryStone;
+            const xColumn = QuarryStoneRecord_10.x;
+            let target;
+            for (let i_10 = n_11 - 1; i_10 >= 0; i_10--) {
+                xColumn[i_10] += 100;
+                if (xColumn[i_10] === 104)
+                    spawn((target = lie, (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(target, "c11:QuarryOther{1:y=n}|"), target));
+                xColumn[i_10] += 1000;
+            }
+        }
+        (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_12, "c11:QuarryStone{1:x=n}c10:QuarryReal{1:a=n}|");
+        const n_12 = storage_12.n;
+        if (n_12 > 0) {
+            const QuarryStoneRecord_11 = storage_12.QuarryStone;
+            const xColumn_1 = QuarryStoneRecord_11.x;
+            let target_1;
+            for (let i_11 = n_12 - 1; i_11 >= 0; i_11--) {
+                xColumn_1[i_11] += 100;
+                if (xColumn_1[i_11] === 104)
+                    spawn((target_1 = lie, (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(target_1, "c11:QuarryOther{1:y=n}|"), target_1));
+                xColumn_1[i_11] += 1000;
+            }
+        }
+    }
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : "thrown";
+  }
+
+  return {
+    error,
+    xs: [
+      ...plainIds.map((id) => get(plain, id, Stone.x)),
+      ...realIds.map((id) => get(real, id, Stone.x)),
+    ],
+    rows: real.n,
+  };
+}

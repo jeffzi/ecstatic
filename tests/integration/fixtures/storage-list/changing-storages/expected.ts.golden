@@ -1,0 +1,185 @@
+import * as ecstatic_internal from "ecstatic/internal";
+// rewrite-applies: storage-list
+// rewrite-applies: mode-hoisted
+// rewrite-applies: mode-realloc-safe
+import {
+  archetype,
+  component,
+  createWorld,
+  despawn,
+  each,
+  type EntityId,
+  register,
+  spawn,
+  type Storage,
+} from "ecstatic";
+
+const Spot = component("PondSpot", { x: 0 });
+const Reed = component("PondReed", { y: 0 });
+const Shore = archetype([Spot]);
+const Marsh = archetype([Spot, Reed]);
+
+/** Two storages of one world, `shore` with rows whose x is 1, 2, then 3, and `marsh` with 11, 12, then 13. */
+interface Banks {
+  readonly shore: Storage<typeof Shore>;
+  readonly marsh: Storage<typeof Marsh>;
+  readonly marshIds: readonly EntityId[];
+}
+
+function banks(): Banks {
+  const world = createWorld();
+  const shore = register(world, Shore);
+  const marsh = register(world, Marsh);
+  for (const x of [1, 2, 3]) spawn(shore, { PondSpot: { x } });
+  const marshIds = [11, 12, 13].map((x) => spawn(marsh, { PondSpot: { x } }));
+  return { shore, marsh, marshIds };
+}
+
+/** The x of every row of both storages, in visit order. */
+function left({ shore, marsh }: Banks): number[] {
+  const xs: number[] = [];
+  {
+      const storage = shore;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage, "c8:PondSpot{1:x=n}|");
+      const n = storage.n;
+      if (n > 0) {
+          const PondSpotRecord = storage.PondSpot;
+          for (let i = n - 1; i >= 0; i--) {
+              xs.push(PondSpotRecord.x[i]);
+          }
+      }
+  }
+  {
+      const storage_1 = marsh;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_1, "c8:PondSpot{1:x=n}c8:PondReed{1:y=n}|");
+      const n_1 = storage_1.n;
+      if (n_1 > 0) {
+          const PondSpotRecord_1 = storage_1.PondSpot;
+          for (let i_1 = n_1 - 1; i_1 >= 0; i_1--) {
+              xs.push(PondSpotRecord_1.x[i_1]);
+          }
+      }
+  }
+  return xs;
+}
+
+/** Spawns into the later storage past its capacity from the earlier one's rows, then again from its own. */
+function spawning(): unknown {
+  const held = banks();
+  const { shore, marsh } = held;
+  const visited: number[] = [];
+  {
+      const storage_2 = shore, storage_3 = marsh;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_2, "c8:PondSpot{1:x=n}|");
+      const n_2 = storage_2.n;
+      if (n_2 > 0) {
+          const PondSpotRecord_2 = storage_2.PondSpot;
+          let value;
+          for (let i_2 = n_2 - 1; i_2 >= 0; i_2--) {
+              visited.push(PondSpotRecord_2.x[i_2]);
+              if (PondSpotRecord_2.x[i_2] === 2 || PondSpotRecord_2.x[i_2] === 12) {
+                  for (let k = 0; k < 40; k++)
+                      spawn(marsh, { PondSpot: { x: 100 + k } });
+              }
+              (value = PondSpotRecord_2.x[i_2], value = value + (1000), PondSpotRecord_2.x[i_2] = value);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_3, "c8:PondSpot{1:x=n}c8:PondReed{1:y=n}|");
+      const n_3 = storage_3.n;
+      if (n_3 > 0) {
+          const PondSpotRecord_3 = storage_3.PondSpot;
+          let value_1;
+          for (let i_3 = n_3 - 1; i_3 >= 0; i_3--) {
+              visited.push(PondSpotRecord_3.x[i_3]);
+              if (PondSpotRecord_3.x[i_3] === 2 || PondSpotRecord_3.x[i_3] === 12) {
+                  for (let k = 0; k < 40; k++)
+                      spawn(marsh, { PondSpot: { x: 100 + k } });
+              }
+              (value_1 = PondSpotRecord_3.x[i_3], value_1 = value_1 + (1000), PondSpotRecord_3.x[i_3] = value_1);
+          }
+      }
+  }
+  return [visited, left(held)];
+}
+
+/** Despawns a row of the later storage from the earlier one's rows. */
+function despawningLater(): unknown {
+  const held = banks();
+  const { shore, marsh, marshIds } = held;
+  const [victim] = marshIds;
+  let visited = "";
+  {
+      const storage_4 = shore, storage_5 = marsh;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_4, "c8:PondSpot{1:x=n}|");
+      const n_4 = storage_4.n;
+      if (n_4 > 0) {
+          const PondSpotRecord_4 = storage_4.PondSpot;
+          const xColumn = PondSpotRecord_4.x;
+          for (let i_4 = n_4 - 1; i_4 >= 0; i_4--) {
+              visited += `${xColumn[i_4]};`;
+              if (xColumn[i_4] === 2 && victim !== undefined)
+                  despawn(marsh, victim);
+              xColumn[i_4] += 1000;
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_5, "c8:PondSpot{1:x=n}c8:PondReed{1:y=n}|");
+      const n_5 = storage_5.n;
+      if (n_5 > 0) {
+          const PondSpotRecord_5 = storage_5.PondSpot;
+          const xColumn_1 = PondSpotRecord_5.x;
+          for (let i_5 = n_5 - 1; i_5 >= 0; i_5--) {
+              visited += `${xColumn_1[i_5]};`;
+              if (xColumn_1[i_5] === 2 && victim !== undefined)
+                  despawn(marsh, victim);
+              xColumn_1[i_5] += 1000;
+          }
+      }
+  }
+  return [visited, left(held)];
+}
+
+/** Despawns the current entity in every storage. */
+function despawningCurrent(): unknown {
+  const held = banks();
+  const { shore, marsh } = held;
+  let visited = "";
+  {
+      const storage_6 = shore, storage_7 = marsh;
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_6, "c8:PondSpot{1:x=n}|");
+      const n_6 = storage_6.n;
+      if (n_6 > 0) {
+          const PondSpotRecord_6 = storage_6.PondSpot;
+          const xColumn_2 = PondSpotRecord_6.x, entities = storage_6.entities;
+          for (let i_6 = n_6 - 1; i_6 >= 0; i_6--) {
+              visited += `${xColumn_2[i_6]};`;
+              if (xColumn_2[i_6] === 2)
+                  despawn(shore, entities[i_6]);
+              if (xColumn_2[i_6] === 13)
+                  despawn(marsh, entities[i_6]);
+          }
+      }
+      (typeof NDEBUG === "undefined" || !NDEBUG) && ecstatic_internal.assertShape(storage_7, "c8:PondSpot{1:x=n}c8:PondReed{1:y=n}|");
+      const n_7 = storage_7.n;
+      if (n_7 > 0) {
+          const PondSpotRecord_7 = storage_7.PondSpot;
+          const xColumn_3 = PondSpotRecord_7.x, entities_1 = storage_7.entities;
+          for (let i_7 = n_7 - 1; i_7 >= 0; i_7--) {
+              visited += `${xColumn_3[i_7]};`;
+              if (xColumn_3[i_7] === 2)
+                  despawn(shore, entities_1[i_7]);
+              if (xColumn_3[i_7] === 13)
+                  despawn(marsh, entities_1[i_7]);
+          }
+      }
+  }
+  return [visited, left(held)];
+}
+
+/**
+ * Changes the listed storages from the callback.
+ *
+ * @returns The x of each row every call visited, then those of the rows it left.
+ */
+export function scenario(): unknown {
+  return [spawning(), despawningLater(), despawningCurrent()];
+}

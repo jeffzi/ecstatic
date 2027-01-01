@@ -19,7 +19,7 @@ import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
 import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
-  type EachInlining,
+  type EachPass,
   plan,
   type PlannedRowCall,
   type PlanResult,
@@ -252,8 +252,8 @@ async function rewriteAll(session: Session, files: readonly string[]): Promise<C
       planned.set(file, plan(analysis.sites));
       return analysis;
     },
-    inline: (file, inlining, uses) => {
-      file.inline(inlining, uses);
+    inline: (file, inlining, views) => {
+      file.inline(inlining, views);
       emitted.set(inlining.pos.file, file);
     },
   };
@@ -275,6 +275,19 @@ function moduleOf(run: CorpusRun, file: string): RewrittenModule {
   return module;
 }
 
+/** The sorted lines of the rewrites of `file` that `keep` accepts; `undefined` when `run` has no plan for it. */
+function plannedLines(
+  run: CorpusRun,
+  file: string,
+  keep: (inlining: PlanResult["rewrites"][number]) => boolean,
+): number[] | undefined {
+  return run.planned
+    .get(file)
+    ?.rewrites.filter(keep)
+    .map(({ pos }) => pos.line)
+    .toSorted((a, b) => a - b);
+}
+
 /** Every diagnostic of `run`'s bails and file bails, as a build in `strict` mode reports them. */
 function runDiagnostics(run: CorpusRun, strict: boolean): readonly BailDiagnostic[] {
   const bails: (Bail | FileBail)[] = [];
@@ -291,16 +304,18 @@ function argumentForm({ call }: PlannedRowCall): string {
   return "argument" in call ? call.argument : "plain";
 }
 
-/** Whether `call` names a field of a component that the shape of `inlining` holds as optional. */
-function namesOptional({ shape }: EachInlining, { call }: PlannedRowCall): boolean {
+/** Whether `call` names a field of a component that the shape of a pass holds as optional. */
+function namesOptional({ shape }: EachPass, { call }: PlannedRowCall): boolean {
   if (!("field" in call)) return false;
   const { name } = call.field.component;
   return shape.optional.some((component) => component.name === name);
 }
 
-/** The each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
-function plannedEach(planned: PlanResult | undefined): EachInlining[] {
-  return (planned?.rewrites ?? []).filter((inlining) => inlining.op === "each");
+/** The passes of the each calls `planned` turns into loops, the only ones whose in-loop calls are rewritten. */
+function eachPasses(planned: PlanResult | undefined): EachPass[] {
+  return (planned?.rewrites ?? []).flatMap((inlining) =>
+    inlining.op === "each" ? inlining.passes : [],
+  );
 }
 
 /**
@@ -311,9 +326,9 @@ function plannedEach(planned: PlanResult | undefined): EachInlining[] {
  *   reads or writes belongs to an optional component.
  */
 function rowCallKeys(planned: PlanResult | undefined): string[] {
-  return plannedEach(planned).flatMap((inlining) =>
-    (inlining.rowCalls ?? []).map((row) => {
-      const optional = namesOptional(inlining, row) ? " optional" : "";
+  return eachPasses(planned).flatMap((pass) =>
+    (pass.rowCalls ?? []).map((row) => {
+      const optional = namesOptional(pass, row) ? " optional" : "";
       return `${row.call.form} ${row.call.op} ${argumentForm(row)}${optional}`;
     }),
   );
@@ -374,6 +389,16 @@ function hoistableQueryLines(text: string): number[] {
   return [...calls].map(({ index }) => lineOf(text, index));
 }
 
+/**
+ * Finds the each calls written over an array literal, without the analysis under test.
+ *
+ * @param text - The source to scan.
+ * @returns The 1-based line of each such call, in source order.
+ */
+function storageListLines(text: string): number[] {
+  return [...text.matchAll(/(?<![\w.])each\(\[/gu)].map(({ index }) => lineOf(text, index));
+}
+
 describe("fixture corpus", () => {
   let session: Session;
   let run: CorpusRun;
@@ -418,7 +443,7 @@ describe("fixture corpus", () => {
     });
 
     it.runIf(all.length === 0)("plans a rewrite, as it expects no diagnostic", () => {
-      expect(run.planned.get(input)?.rewrites.length ?? 0).toBeGreaterThan(0);
+      expect(run.planned.get(input)?.rewrites ?? []).not.toHaveLength(0);
     });
   });
 
@@ -454,12 +479,19 @@ describe("benchmarks", () => {
   const iterationFile = join(BENCHMARK_ROOT, "iteration.bench.ts");
   const inLoopFile = join(BENCHMARK_ROOT, "in-loop.bench.ts");
   const queryFile = join(BENCHMARK_ROOT, "query.bench.ts");
+  const storageListFile = join(BENCHMARK_ROOT, "storage-list.bench.ts");
   let session: Session;
   let run: CorpusRun;
 
   beforeAll(async () => {
     session = await openSession(join(BENCHMARK_ROOT, "tsconfig.json"));
-    run = await rewriteAll(session, [systemsFile, iterationFile, inLoopFile, queryFile]);
+    run = await rewriteAll(session, [
+      systemsFile,
+      iterationFile,
+      inLoopFile,
+      queryFile,
+      storageListFile,
+    ]);
   }, CORPUS_TIMEOUT_MS);
 
   afterAll(() => session.close());
@@ -509,15 +541,26 @@ describe("benchmarks", () => {
     const written = hoistableQueryLines(readFileSync(queryFile, "utf8"));
 
     const { output } = moduleOf(run, queryFile);
-    const planned = run.planned
-      .get(queryFile)
-      ?.rewrites.filter(({ op }) => op === "query")
-      .map(({ pos }) => pos.line)
-      .toSorted((a, b) => a - b);
+    const planned = plannedLines(run, queryFile, ({ op }) => op === "query");
 
     expect(written).not.toHaveLength(0);
     expect(planned).toStrictEqual(written);
     expect(output?.text.split("resolveQueryTarget(")).toHaveLength(written.length + 1);
+  });
+
+  it("compile every each call over a storage list of the storage-list suite into loops", () => {
+    const written = storageListLines(readFileSync(storageListFile, "utf8"));
+
+    const kept = moduleOf(run, storageListFile).bails.filter(({ op }) => op === "each");
+    const planned = plannedLines(
+      run,
+      storageListFile,
+      (inlining) => inlining.op === "each" && inlining.arrayLiteral,
+    );
+
+    expect(written).not.toHaveLength(0);
+    expect(planned).toStrictEqual(written);
+    expect(kept).toStrictEqual([]);
   });
 
   it("rewrite the op call of every in-loop benchmark whose op and form have a rewrite", () => {

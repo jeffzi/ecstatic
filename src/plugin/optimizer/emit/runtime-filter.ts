@@ -1,17 +1,17 @@
 /**
- * The parts of an inlined loop that a non-literal filter adds: the temp the filter is evaluated
- * into, the runtime's argument check, and the resolution of the filter against the storage, which
- * picks the unfiltered loop, the filtered one, or neither, as `eachStorage` and
- * `eachStorageMatched` (`src/ecstatic/entity/each.ts`) do.
+ * The parts of an inlined call that a non-literal filter adds: the temp the filter is evaluated
+ * into and the runtime's argument check, once for the call; and in the pass over each storage, the
+ * resolution of the filter against the storage, which picks the unfiltered loop, the filtered one,
+ * or neither, as `eachStorage` and `eachStorageMatched` (`src/ecstatic/entity/each.ts`) do.
  *
- * The resolution is cached in a slot of the call site, an uninitialized file-level `var` the call
- * site fills with `??=`, so a loop that runs before its module's body still finds it. The slot
- * holds a snapshot of the last resolution's inputs: the storage, the filter object, each axis, and
- * a copy of each axis's elements. A call whose inputs are all `===` to the snapshot's reuses its
- * matcher. That is sound because `resolveFilterMasks` depends only on the storage's fixed component
- * maps and on the listed components. The hit check is written out at the call site, never behind a
- * helper call, and each axis is read once per call, so a getter on an axis runs once, as it does
- * when the runtime's `normalizeFilter` reads it.
+ * Each pass caches its resolution in a slot of its own at the call site, an uninitialized
+ * file-level `var` the call site fills with `??=`, so a loop that runs before its module's body
+ * still finds it. The slot holds a snapshot of the last resolution's inputs: the storage, the
+ * filter object, each axis, and a copy of each axis's elements. A call whose inputs are all `===`
+ * to the snapshot's reuses its matcher. That is sound because `resolveFilterMasks` depends only on
+ * the storage's fixed component maps and on the listed components. The hit check is written out at
+ * the call site, never behind a helper call, and each axis is read once per pass, so a getter on an
+ * axis runs once per storage, as it does when the runtime's `normalizeFilter` reads it.
  */
 
 import { type Expression, NodeFlags, type Statement, SyntaxKind } from "typescript/ast";
@@ -29,7 +29,7 @@ import {
 import { isExpression } from "typescript/ast/is";
 
 import { FILTER_AXES, type FilterAxis } from "../facts.js";
-import { type NodeTable, tableNode } from "../nodes.js";
+import { tableNode } from "../nodes.js";
 import type { Mode, RuntimePlannedFilter } from "../plan.js";
 import type { Rule } from "./catalog.js";
 import {
@@ -38,6 +38,7 @@ import {
   binary,
   conditional,
   constStatement,
+  constStatements,
   declaration,
   elementAt,
   keyword,
@@ -49,7 +50,14 @@ import {
   string,
   undefinedValue,
 } from "./expressions.js";
-import { flaggedRows, MatcherSlot, type RowFilter, SLOT, slotInit } from "./filter.js";
+import {
+  type EvaluationParts,
+  flaggedRows,
+  MatcherSlot,
+  type RowFilter,
+  SLOT,
+  slotInit,
+} from "./filter.js";
 import type { NameGenerator } from "./names.js";
 
 /** The snapshot key, and the base name of the local, of each axis's elements as resolved. */
@@ -72,8 +80,9 @@ const RUNTIME_FILTER_LOCALS = {
 
 /** What a {@link RuntimeFilterPass} is built from, and where it records its names and rules. */
 export interface RuntimeFilterParts {
-  readonly table: NodeTable;
   readonly filter: RuntimePlannedFilter;
+  /** The name of the temp holding the filter's value, as {@link evaluateFilter} names it. */
+  readonly filterLocal: string;
   readonly mode: Mode;
   readonly names: NameGenerator;
   readonly applied: Set<Rule>;
@@ -155,24 +164,65 @@ function emptyArray(): Expression {
   return arrayLiteral([]);
 }
 
-/** The statements and reads a non-literal filter adds to one inlined loop. */
+/** The value of a call's non-literal filter, evaluated once ahead of the passes that read it. */
+export interface EvaluatedFilter {
+  /** The statements evaluating the filter into its temp and checking it. */
+  readonly statements: Statement[];
+  readonly filterLocal: string;
+}
+
+/** What a non-literal filter is evaluated from, and what its argument check calls through. */
+interface FilterEvaluationParts extends EvaluationParts {
+  /** The name of the preamble's namespace import of the internal entry. */
+  readonly namespace: string;
+}
+
+/**
+ * Evaluates a non-literal filter into its temp, then throws as the runtime's `each` does when the
+ * value is not an object or is `null`.
+ *
+ * @param filter - The planned filter.
+ * @param parts - The node table the filter is in, the generator of the temp's name, and the name of
+ *   the preamble's namespace import of the internal entry.
+ * @returns `const filter = <filter>;` and the argument check, and the temp's name.
+ * @throws Error when the filter expression is not in the node table or is no expression.
+ */
+export function evaluateFilter(
+  filter: RuntimePlannedFilter,
+  { table, names, namespace }: FilterEvaluationParts,
+): EvaluatedFilter {
+  const value = tableNode(table, filter.node, "filter", isExpression);
+  const filterLocal = names.local(RUNTIME_FILTER_LOCALS.filter);
+  const notObject = binary(
+    binary(
+      createTypeOfExpression(id(filterLocal)),
+      SyntaxKind.ExclamationEqualsEqualsToken,
+      string("object"),
+    ),
+    SyntaxKind.BarBarToken,
+    same(id(filterLocal), keyword(SyntaxKind.NullKeyword)),
+  );
+  const thrown = namespaceCall(namespace, "throwInvalidEachArguments", []);
+  const statements = [
+    constStatement([declaration(filterLocal, value)]),
+    createIfStatement(notObject, createExpressionStatement(thrown)),
+  ];
+  return { statements, filterLocal };
+}
+
+/** The statements and reads a non-literal filter adds to the pass over one storage. */
 export class RuntimeFilterPass implements RowFilter {
   /** A filter resolved at runtime may match, so the loop is always built. */
   readonly skips = false;
   readonly #parts: RuntimeFilterParts;
-  readonly #value: Expression;
-  readonly #filter: string;
   readonly #slot = new MatcherSlot();
 
   /**
-   * @param parts - The loop's filter and what its statements are built from.
-   * @throws Error when the filter expression is not in the node table or is no expression.
+   * @param parts - The pass's filter and what its statements are built from.
    */
   constructor(parts: RuntimeFilterParts) {
     this.#parts = parts;
-    const { table, filter, names, applied } = parts;
-    this.#value = tableNode(table, filter.node, "filter", isExpression);
-    this.#filter = names.local(RUNTIME_FILTER_LOCALS.filter);
+    const { filter, applied } = parts;
     applied.add("filter-runtime");
     applied.add(`filter-runtime-${filter.form}`);
   }
@@ -183,29 +233,6 @@ export class RuntimeFilterPass implements RowFilter {
    */
   get site(): string | undefined {
     return this.#slot.site;
-  }
-
-  /**
-   * The statements evaluating the filter into its temp, then throwing as the runtime's `each` does
-   * when the value is not an object or is `null`.
-   *
-   * @returns `const filter = <filter>;` and the argument check.
-   */
-  temps(): Statement[] {
-    const notObject = binary(
-      binary(
-        createTypeOfExpression(id(this.#filter)),
-        SyntaxKind.ExclamationEqualsEqualsToken,
-        string("object"),
-      ),
-      SyntaxKind.BarBarToken,
-      same(id(this.#filter), keyword(SyntaxKind.NullKeyword)),
-    );
-    const thrown = namespaceCall(this.#parts.namespace, "throwInvalidEachArguments", []);
-    return [
-      constStatement([declaration(this.#filter, this.#value)]),
-      createIfStatement(notObject, createExpressionStatement(thrown)),
-    ];
   }
 
   /**
@@ -220,7 +247,7 @@ export class RuntimeFilterPass implements RowFilter {
 
   /**
    * The statements that read each axis once, compare the storage, the filter, its axes, and their
-   * elements with the call site's snapshot, and on a miss resolve the axes with
+   * elements with the pass's snapshot, and on a miss resolve the axes with
    * `resolveFilterMasks` and refresh the snapshot. They run before the row count is read, as the
    * runtime resolves the filter before testing it, so a matcher is registered even on an empty
    * storage.
@@ -250,7 +277,7 @@ export class RuntimeFilterPass implements RowFilter {
     ];
     const identities = every(
       same(slot(SLOT.storage), id(storage)),
-      same(slot(SLOT.filter), id(this.#filter)),
+      same(slot(SLOT.filter), id(this.#parts.filterLocal)),
       ...own.map(({ key, local }) => same(slot(key), id(local))),
     );
     return [
@@ -266,7 +293,7 @@ export class RuntimeFilterPass implements RowFilter {
   /**
    * The branch between the unfiltered and the filtered row loop, which hoists the filtered loop's
    * statements into the branch. In hoisted mode the filtered loop alone reads the matcher's row
-   * flags into a local once per call; in realloc-safe mode it reads them through the matcher.
+   * flags into a local once per pass; in realloc-safe mode it reads them through the matcher.
    *
    * @param row - The name of the row index.
    * @param rowLoop - Builds a row loop from the test a row must pass, or from `undefined` to visit
@@ -309,9 +336,12 @@ export class RuntimeFilterPass implements RowFilter {
   #axes(): { reads: Statement[]; axes: Axis[] } {
     const { form } = this.#parts.filter;
     const { names } = this.#parts;
-    const filter = id(this.#filter);
+    const filter = id(this.#parts.filterLocal);
     if (form === "array") {
-      return { reads: [], axes: [{ key: "all", local: this.#filter, resolved: undefined }] };
+      return {
+        reads: [],
+        axes: [{ key: "all", local: this.#parts.filterLocal, resolved: undefined }],
+      };
     }
     const axes = FILTER_AXES.map((key) => ({
       key,
@@ -409,13 +439,13 @@ export class RuntimeFilterPass implements RowFilter {
         namespaceCall(this.#parts.namespace, "resolveFilterMasks", [id(storage), ...args]),
       ),
       assignTo(slot(SLOT.storage), id(storage)),
-      assignTo(slot(SLOT.filter), id(this.#filter)),
+      assignTo(slot(SLOT.filter), id(this.#parts.filterLocal)),
       ...own.map(({ key, local }) => assignTo(slot(key), id(local))),
       ...axes.map((axis) => assignTo(slot(IDS[axis.key]), copied(resolvedOf(axis)))),
       assignTo(slot(SLOT.matcher), id(matcher)),
     ];
     return [
-      ...(defaults.length === 0 ? [] : [constStatement(defaults)]),
+      ...constStatements(defaults),
       ...assignments.map((assignment) => createExpressionStatement(assignment)),
     ];
   }

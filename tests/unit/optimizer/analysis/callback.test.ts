@@ -5,14 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
 import { inlineCallback } from "../../../../src/plugin/optimizer/analysis/callback.js";
 import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
-import type {
-  Callback,
-  NodeID,
-  ParamForm,
-  UseKind,
-  ViewUse,
-} from "../../../../src/plugin/optimizer/facts.js";
-import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
+import type { Callback, NodeID, ParamForm } from "../../../../src/plugin/optimizer/facts.js";
 import {
   openProject,
   projectPath,
@@ -22,7 +15,6 @@ import {
 } from "../project.js";
 import {
   CallbackProject,
-  type Located,
   MARK_DECL,
   markOffset,
   nodeOffset,
@@ -30,7 +22,11 @@ import {
   OWN_VAR_MARKS,
   REGISTER_DECL,
   RETURNS_SOURCE,
+  soleView,
+  useAt,
   VARS_SOURCE,
+  wantedUse,
+  type WantUse,
 } from "./callback-project.js";
 
 /** The syntactic form of an inline callback: every Callback field but the body summary. */
@@ -129,16 +125,6 @@ const NOT_INLINE_CASES: readonly { name: string; source: string }[] = [
     source: "// @ts-expect-error -- a call without arguments still parses\neach();",
   },
 ];
-
-/** An expected view use: its node starts at the first occurrence of `mark` in the case source. */
-interface WantUse {
-  readonly kind: UseKind;
-  readonly mark: string;
-  readonly comp?: string;
-  readonly field?: string;
-  readonly alias?: boolean;
-  readonly slotOperand?: "left" | "right";
-}
 
 /** A source whose callback references the view only in positions that lower, with its uses. */
 interface UseCase {
@@ -642,29 +628,6 @@ beforeAll(() => project.open(), SPAWN_TIMEOUT_MS);
 
 afterAll(() => project.close());
 
-/** A view use with the start offset of its node in place of its node ID. */
-function useAt(
-  table: NodeTable,
-  { node, ...use }: ViewUse,
-): Omit<ViewUse, "node"> & { offset: number } {
-  return { ...use, offset: nodeOffset(table, node) };
-}
-
-/** The view use `want` describes, located in `located`. */
-function wantedUse(
-  located: Located,
-  { mark, ...want }: WantUse,
-): Omit<ViewUse, "node"> & { offset: number } {
-  return {
-    kind: want.kind,
-    comp: want.comp ?? "",
-    field: want.field ?? "",
-    alias: want.alias ?? false,
-    ...(want.slotOperand === undefined ? {} : { slotOperand: want.slotOperand }),
-    offset: markOffset(located, mark),
-  };
-}
-
 describe("inlineCallback", () => {
   it.each(NOT_INLINE_CASES)("finds no inline callback in $name", async ({ source }) => {
     const { call } = await project.looseCall(source);
@@ -716,7 +679,7 @@ describe("callback summary", () => {
 
         const { callback, table } = await project.summarize(located);
 
-        expect(callback.viewUses.map((use) => useAt(table, use))).toStrictEqual(
+        expect(soleView(callback).uses.map((use) => useAt(table, use))).toStrictEqual(
           want.map((use) => wantedUse(located, use)),
         );
       },
@@ -728,8 +691,8 @@ describe("callback summary", () => {
       const { callback, table } = await project.summarize(located);
 
       expect({
-        uses: callback.viewUses.map((use) => useAt(table, use)),
-        escapes: callback.escapes,
+        uses: soleView(callback).uses.map((use) => useAt(table, use)),
+        escapes: soleView(callback).escapes,
       }).toStrictEqual({ uses: want.map((use) => wantedUse(located, use)), escapes: [] });
     });
 
@@ -738,7 +701,7 @@ describe("callback summary", () => {
 
       const { callback } = await project.summarize(located);
 
-      expect(callback.escapes).toStrictEqual([]);
+      expect(soleView(callback).escapes).toStrictEqual([]);
     });
   });
 

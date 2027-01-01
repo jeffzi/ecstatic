@@ -8,15 +8,17 @@ import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
 import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
 import type { Rule } from "../../../../src/plugin/optimizer/emit/catalog.js";
 import { createEmitFile, type EmitFile } from "../../../../src/plugin/optimizer/emit/emit.js";
-import type { NodeID, Site, ViewUse } from "../../../../src/plugin/optimizer/facts.js";
+import type { NodeID, Site, ViewFacts } from "../../../../src/plugin/optimizer/facts.js";
 import type { FoldedFilter } from "../../../../src/plugin/optimizer/fold.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
 import {
   type EachInlining,
+  type EachPass,
   type Inlining,
   type Mode,
   plan,
 } from "../../../../src/plugin/optimizer/plan.js";
+import { createRewriter, type RewrittenModule } from "../../../../src/plugin/optimizer/rewrite.js";
 import type { Session } from "../../../../src/plugin/optimizer/session.js";
 import { packageBin } from "../../../package-bin.js";
 import {
@@ -92,6 +94,13 @@ export function marked() {
 /** Opens every case file but the preamble's: the runtime API and the schema. */
 export const CASE_PRELUDE = `import { createWorld, disable, each, enable, get, has, register, spawn, spawnMany, type Storage } from "../src/ecstatic/index.js";
 import { Flags, Label, Leash, Mark, Mover, Pair, Paired, Pinned, Position, Scale, Shield, Sized, Statue, Tether, Tethered, Velocity, guarded, marked } from "./schema.js";
+`;
+
+/** Declares `nameOf` in a case file whose scenario reports the errors it catches. */
+export const NAME_OF_SOURCE = `/** The constructor name of \`error\`, or its type when it is no \`Error\`. */
+function nameOf(error: unknown): string {
+    return error instanceof Error ? error.constructor.name : typeof error;
+}
 `;
 
 /** Opens a scenario with a Mover storage of three rows whose Position.x is 1, 2, then 3. */
@@ -193,17 +202,32 @@ export function rewriteAt(planned: PlannedCase, index: number): EachInlining {
 }
 
 /**
+ * The one pass of an each call over a single storage.
+ *
+ * @param inlining - The inlined call.
+ * @returns Its pass.
+ * @throws Error when the call has no pass, or more than one.
+ */
+export function solePass({ passes }: EachInlining): EachPass {
+  const [pass] = passes;
+  if (pass === undefined || passes.length > 1) {
+    throw new Error(`the each inlining has ${passes.length} passes, not one`);
+  }
+  return pass;
+}
+
+/**
  * Classifies how an inlining's filter is applied.
  *
  * @param inlining - The inlining whose planned filter is classified.
  * @returns The fold's kind, `"runtime"`, or `undefined` when unfiltered.
+ * @throws Error when the inlining has no pass, or more than one.
  */
 export function filterOutcome(
   inlining: EachInlining,
 ): FoldedFilter["kind"] | "runtime" | undefined {
-  const { filter } = inlining;
-  if (filter === undefined) return undefined;
-  return filter.kind === "folded" ? filter.fold.kind : "runtime";
+  const pass = solePass(inlining);
+  return inlining.filter?.kind === "runtime" ? "runtime" : pass.filter?.fold.kind;
 }
 
 /** The module the entry imports, which calls the entry's `total` as it loads. */
@@ -235,8 +259,8 @@ export interface PlannedCase {
   readonly table: NodeTable;
   /** The plan's inlined calls, in plan order. */
   readonly rewrites: readonly Inlining[];
-  /** The view uses of each inlined call's callback. */
-  readonly uses: ReadonlyMap<NodeID, readonly ViewUse[]>;
+  /** What each call's callback does with its view: an entry per storage of an `each`, one for a `query`. */
+  readonly views: ReadonlyMap<NodeID, readonly ViewFacts[]>;
 }
 
 /** What one emit of a planned case gives. */
@@ -252,18 +276,21 @@ export interface EmitOptions {
   /** The runtime root whose `DEBUG` the preamble copies; the project's own by default. */
   readonly root?: string;
   /** Emits each inlining into the file in place of a plain `inline` call. */
-  readonly inline?: (file: EmitFile, inlining: Inlining, uses: readonly ViewUse[]) => void;
+  readonly inline?: (file: EmitFile, inlining: Inlining, views: readonly ViewFacts[]) => void;
   /** Passed to {@link createEmitFile}. */
   readonly beforeCommit?: (inlining: Inlining) => void;
 }
 
-/** Maps the call of every site in `sites`, at any depth, to the view uses of its callback. */
-function viewUses(sites: readonly Site[], uses = new Map<NodeID, readonly ViewUse[]>()) {
+/** Maps the call of every site in `sites`, at any depth, to the view facts of its callback. */
+function viewFacts(
+  sites: readonly Site[],
+  views = new Map<NodeID, readonly ViewFacts[]>(),
+): ReadonlyMap<NodeID, readonly ViewFacts[]> {
   for (const site of sites) {
-    if (site.callback !== undefined) uses.set(site.call, site.callback.viewUses);
-    viewUses(site.nested, uses);
+    if (site.callback !== undefined) views.set(site.call, site.callback.views);
+    viewFacts(site.nested, views);
   }
-  return uses;
+  return views;
 }
 
 /** A project holding the runtime, the schema, and the case files, with one session over it. */
@@ -313,7 +340,7 @@ export class EmitProject {
     if (rewrites.length === 0) {
       throw new Error(`${rel}: the plan rewrites no call; bails ${JSON.stringify(bails)}`);
     }
-    return { rel, source, table, rewrites, uses: viewUses(sites) };
+    return { rel, source, table, rewrites, views: viewFacts(sites) };
   }
 
   /** Emits every inlining of `planned`, in plan order, and prints the file. */
@@ -326,9 +353,9 @@ export class EmitProject {
     });
     for (const rewrite of planned.rewrites) {
       const inlining = options.mode === undefined ? rewrite : { ...rewrite, mode: options.mode };
-      const uses = planned.uses.get(rewrite.call) ?? [];
-      if (options.inline === undefined) file.inline(inlining, uses);
-      else options.inline(file, inlining, uses);
+      const views = planned.views.get(rewrite.call) ?? [];
+      if (options.inline === undefined) file.inline(inlining, views);
+      else options.inline(file, inlining, views);
     }
     const { text } = await file.print();
     return { text, applied: file.applied() };
@@ -337,6 +364,19 @@ export class EmitProject {
   /** Plans `text` as a case file and emits it. */
   async rewrite(text: string, options: EmitOptions = {}): Promise<Rewritten> {
     return this.emit(await this.planned(text), options);
+  }
+
+  /**
+   * Rewrites `source`, opened by {@link CASE_PRELUDE}, as the plugin does.
+   *
+   * @param source - The case file's text after the prelude.
+   * @returns The rewritten module.
+   * @throws Error when the plan rewrites no site.
+   */
+  async rewriteModule(source: string): Promise<RewrittenModule> {
+    const { rel } = await this.planned(CASE_PRELUDE + source);
+    const view = await this.session.update();
+    return createRewriter(this.session).rewrite(view, projectPath(this.root, rel));
   }
 
   /**

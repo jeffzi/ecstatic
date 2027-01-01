@@ -9,10 +9,13 @@ import {
   componentField,
   type EscapeKind,
   type Field,
+  type Filter,
   type FilterForm,
   iterates,
+  type LiteralFilter,
   type NamedComponent,
   type NodeID,
+  type NonLiteralFilter,
   type Op,
   optionalComponent,
   type Position,
@@ -23,7 +26,6 @@ import {
   shapeComponent,
   type Site,
   type SpawnTarget,
-  type ViewEscape,
 } from "./facts.js";
 import { type FoldedFilter, foldFilter, literalElements } from "./fold.js";
 
@@ -59,7 +61,7 @@ export function thrownMessage(error: unknown): string {
  */
 export type Mode = "hoisted" | "realloc-safe";
 
-/** A literal filter of an inlined `each` call, folded against the call's one shape. */
+/** A literal filter of an inlined `each` call, folded against the shape of one pass. */
 export interface FoldedPlannedFilter {
   readonly kind: "folded";
   /**
@@ -85,8 +87,18 @@ export interface RuntimePlannedFilter {
   readonly form: RuntimeFilterForm;
 }
 
-/** The filter of an inlined `each` call: folded at build time, or resolved at runtime. */
-export type PlannedFilter = FoldedPlannedFilter | RuntimePlannedFilter;
+/** The literal filter argument of an inlined `each` call, whatever storages the call iterates. */
+export interface LiteralCallFilter {
+  readonly kind: "literal";
+  /** The filter's elements, in the order of {@link FoldedPlannedFilter.elements}. */
+  readonly elements: readonly NamedComponent[];
+}
+
+/**
+ * The filter argument of an inlined `each` call. The call evaluates it once, ahead of its passes,
+ * even when it lists no storage and so has none.
+ */
+export type CallFilter = LiteralCallFilter | RuntimePlannedFilter;
 
 /** A call on the loop's current entity that an inlined loop makes on its row index instead. */
 export interface PlannedRowCall {
@@ -113,22 +125,38 @@ interface LoopInlining {
   readonly mode: Mode;
 }
 
-/** An `each` call site whose runtime call becomes an inlined loop over its one storage's columns. */
-export interface EachInlining extends LoopInlining {
-  readonly op: "each";
-  /** The storage's archetype shape, which the loop is compiled against. */
+/** The rows of one storage an inlined `each` call iterates. */
+export interface EachPass {
+  /** The storage's archetype shape, which the pass is compiled against. */
   readonly shape: ArchShape;
   /**
-   * The spawn targets in the body that claim a shape other than the iterated one, each guarded
-   * against its claimed shape where the spawn runs: a target that is the iterated storage under a
+   * The call's literal filter, folded against the storage's shape; absent on a call without a filter
+   * argument and on a call whose filter is resolved at runtime.
+   */
+  readonly filter?: FoldedPlannedFilter;
+  /** The in-loop calls to rewrite in this pass, in source order; absent when there is none. */
+  readonly rowCalls?: readonly PlannedRowCall[];
+}
+
+/** An `each` call site whose runtime call becomes an inlined loop over the columns of each storage. */
+export interface EachInlining extends LoopInlining {
+  readonly op: "each";
+  /** Whether the call lists its storages in an array literal, whatever the list's length. */
+  readonly arrayLiteral: boolean;
+  /** The filter argument every pass shares; undefined on a call without one. */
+  readonly filter?: CallFilter | undefined;
+  /**
+   * One pass per listed storage, in list order, so a storage listed twice has two and an empty list
+   * none; exactly one for a call over a single storage.
+   */
+  readonly passes: readonly EachPass[];
+  /**
+   * The spawn targets in the body that claim a shape other than every iterated one, each guarded
+   * against its claimed shape where the spawn runs: a target that is an iterated storage under a
    * lying cast would grow it, replacing the columns a `hoisted` loop holds. Empty in
    * `realloc-safe` mode, whose loop reads every array afresh after a spawn.
    */
   readonly spawnTargets: readonly SpawnTarget[];
-  /** The call's filter; absent on a call without a filter argument. */
-  readonly filter?: PlannedFilter;
-  /** The in-loop calls to rewrite, in source order; absent when there is none. */
-  readonly rowCalls?: readonly PlannedRowCall[];
 }
 
 /**
@@ -218,12 +246,12 @@ function targetKeepsCall({ target }: Site): boolean {
  * The first reason that applies to a site, in this order: argument count, a call form analysis
  * recorded as having no rewrite, which leaves nothing to report on the call, statement context, the
  * callback of an iteration op, the first reason analysis recorded on the site, and the call form
- * having no rewrite: every op that does not iterate, `each` over an array literal, and a `query`
- * whose target is no hoistable literal.
+ * having no rewrite: every op that does not iterate, and a `query` whose target is no hoistable
+ * literal.
  *
  * @param site - Site to decide.
- * @returns The reason, or the callback of a `query`, or of an `each` over one storage, filtered or
- *   not, whose view escapes and nesting are still to be checked.
+ * @returns The reason, or the callback of an `each` or `query` whose view escapes, filter form, and
+ *   nesting are still to be checked.
  */
 function siteReason(site: Site): Reason | Callback {
   if (site.reasons.includes("ARG_COUNT")) return "ARG_COUNT";
@@ -234,7 +262,7 @@ function siteReason(site: Site): Reason | Callback {
   const callback = callbackVerdict(site.callback);
   if (typeof callback === "string") return callback;
   if (recorded !== undefined) return recorded;
-  if (site.arrayLiteral || targetKeepsCall(site)) return "OP_NOT_REWRITTEN";
+  if (targetKeepsCall(site)) return "OP_NOT_REWRITTEN";
   return callback;
 }
 
@@ -266,35 +294,63 @@ function queryInlining(site: Site, callback: Callback): QueryInlining {
 }
 
 /**
+ * @param filter - The non-literal filter of an eligible `each` site.
+ * @returns The filter, carried for the loop to resolve at runtime.
+ * @throws {Error} When the filter's form is unsupported, which keeps an eligible site's runtime
+ *   call.
+ */
+function runtimeFilter({ node, form }: NonLiteralFilter): RuntimePlannedFilter {
+  if (form === "unsupported") {
+    throw new Error("eligible each site has an unsupported filter");
+  }
+  return { kind: "runtime", node, form };
+}
+
+/**
+ * @param filter - The filter of an eligible `each` site.
+ * @returns What the call evaluates for it.
+ * @throws {Error} When the filter's form is unsupported, as {@link runtimeFilter} does.
+ */
+function callFilter(filter: Filter): CallFilter {
+  return filter.kind === "literal"
+    ? { kind: "literal", elements: literalElements(filter) }
+    : runtimeFilter(filter);
+}
+
+/**
+ * @param filter - The literal filter of an eligible `each` site.
+ * @param shape - Shape of the storage one pass iterates.
+ * @returns The filter's elements and their fold against `shape`.
+ */
+function passFilter(filter: LiteralFilter, shape: ArchShape): FoldedPlannedFilter {
+  return { kind: "folded", elements: literalElements(filter), fold: foldFilter(filter, shape) };
+}
+
+/**
  * @param site - Eligible `each` site.
  * @param callback - The site's callback.
- * @returns The inlining over the site's one shape, its literal filter folded against that shape
- *   and any other filter carried for the loop to resolve at runtime.
- * @throws {Error} When the site does not hold exactly one shape: analysis records a reason on every
- *   `each` site whose storage does not resolve, so an eligible site without one is an analysis bug;
- *   or when its filter's form is unsupported, which keeps an eligible site's runtime call.
+ * @returns The inlining with one pass per shape of the site, none with an in-loop call to rewrite.
+ * @throws {Error} When a site over a single storage does not hold exactly one shape: analysis records
+ *   a reason on every `each` site whose storage does not resolve, so an eligible site without one is
+ *   an analysis bug; or when its filter's form is unsupported, which keeps an eligible site's
+ *   runtime call.
  */
 function eachInlining(site: Site, callback: Callback): EachInlining {
-  const shape = site.shapes.length === 1 ? site.shapes[0] : undefined;
-  if (shape === undefined) {
-    throw new Error(`eligible each site has ${site.shapes.length} shapes, want 1`);
+  const { arrayLiteral, filter, shapes } = site;
+  if (!arrayLiteral && shapes.length !== 1) {
+    throw new Error(`eligible each site has ${shapes.length} shapes, want 1`);
   }
   const loop = loopInlining(site, callback);
-  const inlining: EachInlining = {
+  return {
     op: "each",
     ...loop,
-    shape,
+    arrayLiteral,
+    filter: filter === undefined ? undefined : callFilter(filter),
+    passes: shapes.map((shape) =>
+      filter?.kind === "literal" ? { shape, filter: passFilter(filter, shape) } : { shape },
+    ),
     spawnTargets: loop.mode === "hoisted" ? callback.spawnTargets : [],
   };
-  const filter = site.filter;
-  if (filter === undefined) return inlining;
-  if (filter.kind === "literal") {
-    const elements = literalElements(filter);
-    return { ...inlining, filter: { kind: "folded", elements, fold: foldFilter(filter, shape) } };
-  }
-  if (filter.form === "unsupported")
-    throw new Error("eligible each site has an unsupported filter");
-  return { ...inlining, filter: { kind: "runtime", node: filter.node, form: filter.form } };
 }
 
 /**
@@ -311,15 +367,18 @@ function filterKeepsCall(site: Site): boolean {
 }
 
 /**
- * Whether the emitter writes a site's callback body twice, once in a loop that tests rows and once
- * in a loop that does not.
+ * Whether the emitter writes a site's callback body more than once. A pass whose filter is resolved
+ * at runtime, like a `query`, writes it in a loop that tests rows and in one that does not; any
+ * other pass writes it once, or not at all when its literal filter folds to a skip.
  *
  * @param site - Site that would be inlined.
- * @returns `true` for every `query` and for an `each` whose filter is resolved at runtime; `false`
- *   for an `each` without a filter or with a literal one, whose body is written once.
+ * @returns `true` for every `query`, for an `each` whose filter is resolved at runtime, and for one
+ *   with more than one pass that has a loop.
  */
-function duplicatesBody({ op, filter }: Site): boolean {
-  return op === "query" || filter?.kind === "non-literal";
+function duplicatesBody({ op, filter, shapes }: Site): boolean {
+  if (op === "query" || filter?.kind === "non-literal") return true;
+  if (filter === undefined) return shapes.length > 1;
+  return shapes.filter((shape) => foldFilter(filter, shape).kind !== "skip").length > 1;
 }
 
 /**
@@ -350,18 +409,25 @@ function accessFields(
 }
 
 /**
- * The columns of a row call whose rewrite the plan allows, safety aside. The runtime throws for a
- * presence op on a component that is not optional, and for an `enable` or `disable` of a relation, so
- * those have no rewrite.
+ * The columns of a row call whose rewrite the plan allows in one pass, safety aside. The runtime
+ * throws for a presence op on a component that is not optional, and for an `enable` or `disable` of a
+ * relation, so those have no rewrite.
  *
  * @param call - Call to rewrite.
- * @param shape - Shape of the iterated storage.
+ * @param shape - Shape of the storage the pass iterates.
+ * @param passIndex - Index of the pass, which is that of its storage in the call's list.
  * @returns The columns the call reads or writes, or `undefined` when the call keeps its runtime
- *   call whatever the callback does: the shape or operands have no rewrite, the rewrite is slower
- *   than the call, or `NDEBUG` at the call names a declaration of the file.
+ *   call whatever the callback does: its storage argument names another storage than the pass's, the
+ *   shape or operands have no rewrite, the rewrite is slower than the call, or `NDEBUG` at the call
+ *   names a declaration of the file.
  */
-function rowCallFields(call: RowCall, shape: ArchShape): readonly Field[] | undefined {
+function rowCallFields(
+  call: RowCall,
+  shape: ArchShape,
+  passIndex: number,
+): readonly Field[] | undefined {
   if (call.ndebugBound) return undefined;
+  if (call.form === "storage" && !call.elements.includes(passIndex)) return undefined;
   switch (call.op) {
     case "has":
     case "hasAny": {
@@ -398,7 +464,7 @@ function entityInRow(call: RowCall, callback: Callback): boolean {
 class Planner {
   readonly bails: Bail[] = [];
   readonly rewrites: Inlining[] = [];
-  /** The call of every `each` and `query` decided so far that is rewritten. */
+  /** The call of every inlined `each` and `query` decided so far. */
   readonly #inlined = new Set<NodeID>();
 
   /**
@@ -435,8 +501,7 @@ class Planner {
       if ("reason" in verdict) return { ...placement, ...verdict };
       if (site.op === "query") return queryInlining(site, verdict);
       const inlining = eachInlining(site, verdict);
-      const rowCalls = this.#settleRowCalls(verdict, inlining.shape);
-      return rowCalls.length > 0 ? { ...inlining, rowCalls } : inlining;
+      return { ...inlining, passes: this.#settleRowCalls(verdict, inlining.passes) };
     } catch (error) {
       return { ...placement, reason: "INTERNAL", detail: thrownMessage(error) };
     }
@@ -444,29 +509,55 @@ class Planner {
 
   /**
    * Settles the bails of the in-loop calls an inlined callback reports, which were planned with the
-   * sites nested in it: a call to rewrite loses its bail, and one that is unsafe there has its
-   * reason replaced by `ELISION_UNSAFE`. Every other bail stays, a call's `INTERNAL` one included.
+   * sites nested in it.
    *
    * @param callback - Callback of the inlined `each`.
-   * @param shape - Shape its loop is compiled against.
-   * @returns The calls to rewrite, in source order.
+   * @param passes - The passes of its loop.
+   * @returns The passes, each with the calls to rewrite in it, in source order.
    */
-  #settleRowCalls(callback: Callback, shape: ArchShape): PlannedRowCall[] {
-    const planned: PlannedRowCall[] = [];
-    for (const call of callback.rowCalls) {
-      const index = this.bails.findLastIndex((bail) => bail.call === call.node);
-      const bail = this.bails[index];
-      if (bail?.reason !== "NOT_STATEMENT" && bail?.reason !== "OP_NOT_REWRITTEN") continue;
-      const fields = rowCallFields(call, shape);
-      if (fields === undefined) continue;
-      if (entityInRow(call, callback)) {
-        this.bails.splice(index, 1);
-        planned.push({ call, fields });
-      } else {
-        this.bails[index] = { ...bail, reason: "ELISION_UNSAFE" };
-      }
+  #settleRowCalls(callback: Callback, passes: readonly EachPass[]): readonly EachPass[] {
+    const settled = callback.rowCalls.map((call) => ({
+      call,
+      fieldsByPass: this.#settleRowCall(call, callback, passes),
+    }));
+    return passes.map((pass, passIndex) => {
+      const rowCalls = settled.flatMap(({ call, fieldsByPass }): PlannedRowCall[] => {
+        const fields = fieldsByPass[passIndex];
+        return fields === undefined ? [] : [{ call, fields }];
+      });
+      return rowCalls.length > 0 ? { ...pass, rowCalls } : pass;
+    });
+  }
+
+  /**
+   * Settles the bail of one in-loop call: a call to rewrite in at least one pass loses its bail, and
+   * one that is unsafe there has its reason replaced by `ELISION_UNSAFE`. Every other bail stays, an
+   * `INTERNAL` one included.
+   *
+   * @param call - The in-loop call.
+   * @param callback - The callback that reports it.
+   * @param passes - The passes of the callback's loop.
+   * @returns By pass, the columns the rewritten call reads or writes, or `undefined` where it keeps
+   *   its runtime call; empty when it keeps it in every pass.
+   */
+  #settleRowCall(
+    call: RowCall,
+    callback: Callback,
+    passes: readonly EachPass[],
+  ): readonly (readonly Field[] | undefined)[] {
+    const index = this.bails.findLastIndex((bail) => bail.call === call.node);
+    const bail = this.bails[index];
+    if (bail?.reason !== "NOT_STATEMENT" && bail?.reason !== "OP_NOT_REWRITTEN") return [];
+    const fieldsByPass = passes.map(({ shape }, passIndex) =>
+      rowCallFields(call, shape, passIndex),
+    );
+    if (fieldsByPass.every((fields) => fields === undefined)) return [];
+    if (!entityInRow(call, callback)) {
+      this.bails[index] = { ...bail, reason: "ELISION_UNSAFE" };
+      return [];
     }
-    return planned;
+    this.bails.splice(index, 1);
+    return fieldsByPass;
   }
 
   /**
@@ -495,8 +586,9 @@ class Planner {
   }
 
   /**
-   * The verdict of the first escaping reference of a callback, in source order. A reference from
-   * the callback of an inlined nested loop is a use of the view, not an escape.
+   * The verdict of the first escaping reference of a callback, in source order, in any storage the
+   * site iterates. A reference from the callback of an inlined nested loop is a use of the view,
+   * not an escape.
    *
    * @param site - Site whose callback is checked.
    * @param callback - The site's callback.
@@ -505,11 +597,10 @@ class Planner {
    *   when no reference escapes.
    */
   #escapeVerdict(site: Site, callback: Callback): Verdict | undefined {
-    let first: ViewEscape | undefined;
-    for (const escape of callback.escapes) {
-      if (escape.kind === "nested-loop" && this.#inlinedChild(site, escape.loop)) continue;
-      if (first === undefined || escape.pos.offset < first.pos.offset) first = escape;
-    }
+    const [first] = callback.views
+      .flatMap(({ escapes }) => escapes)
+      .filter((escape) => escape.kind !== "nested-loop" || !this.#inlinedChild(site, escape.loop))
+      .toSorted((a, b) => a.pos.offset - b.pos.offset);
     if (first === undefined) return undefined;
     if (first.kind === "target") return { reason: "UNSUPPORTED_ASSIGNMENT" };
     const { line, column } = first.pos;
