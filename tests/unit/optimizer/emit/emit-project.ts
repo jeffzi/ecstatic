@@ -7,7 +7,6 @@ import type { SourceFile } from "typescript/ast";
 import { analyze } from "../../../../src/plugin/optimizer/analysis/analyze.js";
 import { PackageRoots } from "../../../../src/plugin/optimizer/analysis/roots.js";
 import type { Rule } from "../../../../src/plugin/optimizer/emit/catalog.js";
-import { createEmitFile, type EmitFile } from "../../../../src/plugin/optimizer/emit/emit.js";
 import type { NodeID, Site, ViewFacts } from "../../../../src/plugin/optimizer/facts.js";
 import type { FoldedFilter } from "../../../../src/plugin/optimizer/fold.js";
 import type { NodeTable } from "../../../../src/plugin/optimizer/nodes.js";
@@ -18,7 +17,12 @@ import {
   type Mode,
   plan,
 } from "../../../../src/plugin/optimizer/plan.js";
-import { createRewriter, type RewrittenModule } from "../../../../src/plugin/optimizer/rewrite.js";
+import {
+  createRewriter,
+  type RewrittenModule,
+  createEmitFile,
+  type EmitFile,
+} from "../../../../src/plugin/optimizer/rewrite.js";
 import type { Session } from "../../../../src/plugin/optimizer/session.js";
 import { packageBin } from "../../../package-bin.js";
 import {

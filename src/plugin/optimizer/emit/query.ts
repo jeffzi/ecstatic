@@ -1,5 +1,5 @@
 /**
- * The storage loop of an inlined `query`, mirroring `query` (`src/ecstatic/query.ts`): the runtime
+ * The storage loop of an inlined `query`, mirroring `query` (`src/ecstatic/query-sources.ts`): the runtime
  * resolves which storages the target matches and with which matcher, and each storage runs the row
  * loops of `eachStorageMatched` (`src/ecstatic/entity/each.ts`).
  *

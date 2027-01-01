@@ -11,7 +11,8 @@ import type { World } from "ecstatic";
 import { bench } from "repset";
 
 import { Position } from "./archetypes.js";
-import { makeQueryWorld, manualBench, warmedBench } from "./helpers.js";
+import { manualBench, warmedBench } from "./cases.js";
+import { makeQueryWorld } from "./worlds.js";
 
 // Accumulated field reads, kept in a module-level sink so V8 cannot elide the passes.
 let _sink = 0;

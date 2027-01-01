@@ -6,9 +6,7 @@ import type { ComponentDescriptor } from "../component.js";
 import { isComponentDescriptor } from "../component.js";
 import type { EntityId } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
-import { ERROR_OPTIONAL_CHECK_EMPTY, errorNotOptional } from "../errors.js";
 import type { Storage, World } from "../world.js";
-import { resolveEntityArch } from "./common.js";
 import type {
   AllNames,
   ArchetypeOfStorage,
@@ -18,6 +16,12 @@ import type {
   PromotedComponents,
   PromoteOptionals,
 } from "./optional-types.js";
+import { errorNotOptional } from "./optional.js";
+import { resolveEntityArch } from "./resolve.js";
+
+/** Thrown by has/hasAny when given an empty component list. */
+export const ERROR_OPTIONAL_CHECK_EMPTY =
+  "optional component check requires at least one component";
 
 /**
  * Build the combined presence bitmask for a list of optional components.

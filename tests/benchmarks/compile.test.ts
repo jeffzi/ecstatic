@@ -3,7 +3,12 @@ import { dirname, join, relative } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CompileError, compileBenchmarks } from "../../benchmarks/compile.js";
+import {
+  CompileError,
+  compileBenchmarks,
+  GenerationError,
+  parseGeneration,
+} from "../../benchmarks/compile.js";
 import { openSession, type Session } from "../../src/plugin/optimizer/session.js";
 import { createProject, REPO_ROOT, removeTempDirs } from "../unit/plugin/tsconfig-fixtures.js";
 import {
@@ -197,4 +202,41 @@ describe("compileBenchmarks", () => {
       );
     },
   );
+});
+
+describe("parseGeneration", () => {
+  it("returns generation 1 when the variable is unset", () => {
+    const generation = parseGeneration(undefined);
+
+    expect(generation).toBe(1);
+  });
+
+  const validCases: { raw: string; expected: number }[] = [
+    { raw: "1", expected: 1 },
+    { raw: "1023", expected: 1023 },
+  ];
+
+  it.each(validCases)("reads $raw as generation $expected", ({ raw, expected }) => {
+    const generation = parseGeneration(raw);
+
+    expect(generation).toBe(expected);
+  });
+
+  describe("when the value is not an integer from 1 to 1023", () => {
+    const invalidCases: { label: string; raw: string }[] = [
+      { label: "an empty string", raw: "" },
+      { label: "zero", raw: "0" },
+      { label: "a negative integer", raw: "-3" },
+      { label: "an integer above 1023", raw: "1024" },
+      { label: "digits with trailing junk", raw: "131x" },
+    ];
+
+    it.each(invalidCases)("throws GenerationError for $label", ({ raw }) => {
+      expect(() => parseGeneration(raw)).toThrow(GenerationError);
+    });
+
+    it("names the value it rejects", () => {
+      expect(() => parseGeneration("banana")).toThrow('"banana"');
+    });
+  });
 });

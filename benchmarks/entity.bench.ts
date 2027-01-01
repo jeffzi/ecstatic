@@ -11,8 +11,9 @@ import type { EntityId } from "ecstatic";
 import { bench } from "repset";
 
 import { emptyArch, spawnArch } from "./archetypes.js";
-import { benchCreateWorld, benchRandom, manualBench, warmedBench } from "./helpers.js";
+import { manualBench, warmedBench } from "./cases.js";
 import { shuffle } from "./random.js";
+import { benchCreateWorld, benchRandom } from "./worlds.js";
 
 // Accumulated spawn IDs and alive hits, kept in a module-level sink so V8 cannot elide the calls.
 let _sink = 0;

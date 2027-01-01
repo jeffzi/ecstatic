@@ -19,6 +19,22 @@
       "entryPointRole": "support"
     }
   ],
+  "boundaries": {
+    "zones": [
+      { "name": "analysis", "patterns": ["src/plugin/optimizer/analysis/**"] },
+      { "name": "emit", "patterns": ["src/plugin/optimizer/emit/**"] },
+      { "name": "rewrite", "patterns": ["src/plugin/optimizer/rewrite.ts"] },
+      { "name": "src", "patterns": ["src/**"] },
+      { "name": "tooling", "patterns": ["benchmarks/**", "examples/**", "scripts/**"] }
+    ],
+    "rules": [
+      { "from": "rewrite", "allow": ["analysis", "emit", "src"] },
+      { "from": "analysis", "allow": ["src"] },
+      { "from": "emit", "allow": ["src"] },
+      { "from": "src", "allow": ["rewrite"] },
+      { "from": "tooling", "allow": ["rewrite", "src"] }
+    ]
+  },
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["mise"],
   "ignoreDependencies": [

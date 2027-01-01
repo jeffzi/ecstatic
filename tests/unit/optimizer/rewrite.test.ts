@@ -4,13 +4,13 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vites
 
 import { analyze } from "../../../src/plugin/optimizer/analysis/analyze.js";
 import { sourceFileName } from "../../../src/plugin/optimizer/compiler.js";
-import type { EmitFile } from "../../../src/plugin/optimizer/emit/emit.js";
 import type { Position, ViewFacts } from "../../../src/plugin/optimizer/facts.js";
 import type { Bail, Inlining } from "../../../src/plugin/optimizer/plan.js";
 import {
   createRewriter,
   type RewriteSeams,
   type RewrittenModule,
+  type EmitFile,
 } from "../../../src/plugin/optimizer/rewrite.js";
 import {
   type ProjectView,

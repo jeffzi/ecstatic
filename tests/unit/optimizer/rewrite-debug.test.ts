@@ -3,8 +3,8 @@ import { writeFileSync } from "node:fs";
 import { API } from "typescript/async";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { loadDebug } from "../../../../src/plugin/optimizer/emit/debug.js";
-import type { Session } from "../../../../src/plugin/optimizer/session.js";
+import { loadDebug } from "../../../src/plugin/optimizer/rewrite.js";
+import type { Session } from "../../../src/plugin/optimizer/session.js";
 import {
   appTsconfig,
   closeProject,
@@ -12,7 +12,7 @@ import {
   projectPath,
   SPAWN_TIMEOUT_MS,
   writeProject,
-} from "../project.js";
+} from "./project.js";
 
 const DEBUG_FILE = "src/ecstatic/debug.ts";
 

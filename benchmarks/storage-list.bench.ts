@@ -24,7 +24,8 @@ import {
   Shield,
   tagArch,
 } from "./archetypes.js";
-import { makeStorageListWorld, warmedBench } from "./helpers.js";
+import { warmedBench } from "./cases.js";
+import { makeStorageListWorld } from "./worlds.js";
 
 // Accumulated field reads, kept in a module-level sink so V8 cannot elide the passes.
 let _sink = 0;

@@ -64,7 +64,7 @@ reproducible across runs.
 
 **Timing lifecycle.** The `repset` package times the benchmark body and keeps its own code out of
 the timed loop. Each benchmark is a `bench()` call in a suite file, built through the suite's
-helpers in `benchmarks/helpers.ts`. Which helper depends on what the body does:
+helpers in `benchmarks/cases.ts`. Which helper depends on what the body does:
 
 - **Net-neutral bodies** leave the population as they found it: reads, overwrites, or a
   despawn-then-respawn pair. `warmedBench` gives the world builder to repset as shared state. repset

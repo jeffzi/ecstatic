@@ -18,16 +18,9 @@ import {
   soa10Arch,
   type trackedArch,
 } from "./archetypes.js";
-import {
-  benchCreateWorld,
-  DT,
-  makeBareWorld,
-  makeFrameWorld,
-  makeThroughputWorld,
-  manualBench,
-  warmedBench,
-} from "./helpers.js";
-import { frameEach, throughputEach } from "./systems.js";
+import { manualBench, warmedBench } from "./cases.js";
+import { DT, frameEach, throughputEach } from "./systems.js";
+import { benchCreateWorld, makeBareWorld, makeFrameWorld, makeThroughputWorld } from "./worlds.js";
 
 // Accumulated field reads and entity counts, kept in a module-level sink so V8 cannot elide the
 // passes.

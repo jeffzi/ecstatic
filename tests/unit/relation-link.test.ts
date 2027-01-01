@@ -1,9 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
-import {
-  ERROR_RELATION_NOT_ON_ARCHETYPE,
-  ERROR_STALE_ENTITY_ID,
-} from "../../src/ecstatic/errors.js";
+import { ERROR_RELATION_NOT_ON_ARCHETYPE } from "../../src/ecstatic/entity/relation-columns.js";
+import { ERROR_STALE_ENTITY_ID } from "../../src/ecstatic/entity/resolve.js";
 import {
   archetype,
   components,

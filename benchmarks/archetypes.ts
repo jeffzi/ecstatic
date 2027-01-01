@@ -21,7 +21,7 @@ export const { Position } = components({ Position: { x: 0, y: 0 } });
 export const { Velocity } = components({ Velocity: { dx: 0, dy: 0 } });
 
 // ---------------------------------------------------------------------------
-// Shared world-setup archetypes (used by the helpers.ts bench infrastructure)
+// Shared world-setup archetypes (used by the world builders in worlds.ts)
 // ---------------------------------------------------------------------------
 
 export const trackedArch = archetype([Position, Velocity], [Alive]);

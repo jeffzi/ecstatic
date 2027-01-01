@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { entityIndex } from "../../src/ecstatic/entity-id.js";
+import { ERROR_RELATION_NOT_ON_ARCHETYPE } from "../../src/ecstatic/entity/relation-columns.js";
 import { reverseRemove, soleStorage, sourceBucket } from "../../src/ecstatic/entity/reverse-map.js";
-import { ERROR_RELATION_NOT_ON_ARCHETYPE } from "../../src/ecstatic/errors.js";
 import {
   archetype,
   type Component,

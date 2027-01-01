@@ -171,7 +171,7 @@ function compiledPath(run: CompileRun, mode: Mode, name: string): string {
   return file;
 }
 
-/** Narrows a compiled helpers module to one exporting `makeThroughputWorld`. */
+/** Narrows a compiled worlds module to one exporting `makeThroughputWorld`. */
 function hasThroughputWorld(
   module: unknown,
 ): module is { makeThroughputWorld: () => { tracked: number[] } } {
@@ -223,14 +223,14 @@ describe("scripts/compile-bench.ts", () => {
   it.each(MODES)(
     "builds the %s compile's worlds with every tracked id at BENCH_GENERATION",
     async (mode) => {
-      const helpers: unknown = await import(
-        pathToFileURL(compiledPath(runOf(mode), mode, "helpers.js")).href
+      const worlds: unknown = await import(
+        pathToFileURL(compiledPath(runOf(mode), mode, "worlds.js")).href
       );
-      if (!hasThroughputWorld(helpers)) {
-        throw new Error("the compiled helpers export no makeThroughputWorld");
+      if (!hasThroughputWorld(worlds)) {
+        throw new Error("the compiled worlds module exports no makeThroughputWorld");
       }
 
-      const { tracked } = helpers.makeThroughputWorld();
+      const { tracked } = worlds.makeThroughputWorld();
 
       expect(new Set(tracked.map((id) => entityGen(id)))).toStrictEqual(new Set([GENERATION]));
     },

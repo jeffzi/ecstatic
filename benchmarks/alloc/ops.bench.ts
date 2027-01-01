@@ -67,7 +67,7 @@ import {
   tagArch,
   Velocity,
 } from "../archetypes.js";
-import { benchCreateWorld, DEFAULT_N } from "../helpers.js";
+import { benchCreateWorld, DEFAULT_N } from "../worlds.js";
 
 /**
  * A gated op: the world it runs against and the steady-state body measured over `DEFAULT_N`; a

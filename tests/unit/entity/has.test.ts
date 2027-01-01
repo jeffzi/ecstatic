@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { ERROR_OPTIONAL_CHECK_EMPTY, ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
+import { ERROR_OPTIONAL_CHECK_EMPTY } from "../../../src/ecstatic/entity/has.js";
+import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/entity/resolve.js";
 import {
   archetype,
   components,
