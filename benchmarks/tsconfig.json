@@ -6,5 +6,6 @@
       "ecstatic": ["../src/ecstatic/index.ts"]
     }
   },
-  "include": ["."]
+  "include": ["."],
+  "exclude": ["tmp"]
 }

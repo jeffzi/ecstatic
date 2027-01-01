@@ -147,10 +147,12 @@ Use only these tools — repset, the suite's driver, already does calibration, G
 **Both engines:**
 
 - repset for A/B comparison of candidate implementations: give the candidates to one `bench()` call
-  as contenders (`bench("name", { fn: { a, b } })`) in a scratch `benchmarks/tmp/*.bench.ts` file.
-  `task bench` compiles it to `.bench/plain/benchmarks/tmp/` without running it, since the suite's
-  config lists only the suite files; run repset on that compiled file. Each contender then runs in
-  processes of its own, and repset ranks them.
+  as contenders (`bench("name", { fn: { a, b } })`) in a scratch `benchmarks/tmp/<name>.bench.mjs`
+  file, and run `npx repset benchmarks/tmp/<name>.bench.mjs --runtime node,bun,chromium`. Each
+  contender then runs in processes of its own, and repset ranks them. Write the file in plain
+  JavaScript: the benchmark compile and `task check` skip `benchmarks/tmp/`. To use the suite's
+  world builders, run `npx tsx scripts/compile-bench.ts plain`, then import them from
+  `../../.bench/plain/benchmarks/worlds.js`.
 - Optional, not dependencies: `0x` or `clinic flame` for flame graphs (node only). Neither goes into
   `package.json`.
 
