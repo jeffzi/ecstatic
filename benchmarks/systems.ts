@@ -46,7 +46,10 @@ import {
   type tagArch,
   type trackedArch,
 } from "./archetypes.js";
-import { DT, type FrameCtx } from "./helpers.js";
+import type { FrameCtx } from "./worlds.js";
+
+/** Fixed timestep, so movement integration matches a 60 Hz frame. */
+export const DT = 1 / 60;
 
 /** A component descriptor, as `storage.columns` keys it. */
 type ColumnOwner = Parameters<Storage["columns"]["get"]>[0];

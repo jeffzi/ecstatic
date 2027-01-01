@@ -9,16 +9,44 @@
 import type { ComponentDescriptor } from "../component.js";
 import { DEBUG } from "../debug.js";
 import { entityIndex } from "../entity-id.js";
-import {
-  errorOptionalRelationTarget,
-  errorRequiredDisabled,
-  errorRequiredRelationTarget,
-  errorStaleTarget,
-} from "../errors.js";
 import type { Storage, WorldState } from "../world.js";
 import { holdBirthValues, holdFieldValues } from "./held.js";
+import { errorStaleTarget } from "./resolve.js";
 import { reverseInsert } from "./reverse-map.js";
 import type { SpawnOverrides } from "./spawn.js";
+
+/**
+ * Message for a required relation spawned without a target (DEBUG-gated).
+ *
+ * @param name - Declared name of the required relation whose spawn override carried no target, or
+ *   carried target `0`.
+ * @returns Message text naming the relation; the caller wraps it in `new Error`.
+ */
+function errorRequiredRelationTarget(name: string): string {
+  return `required relation ${name} must receive a target at spawn`;
+}
+
+/**
+ * Message for an optional relation birth-link given target 0 (DEBUG-gated).
+ *
+ * @param name - Declared name of the optional relation; `0` is not an entity, so an override that
+ *   wants no link passes `false` instead.
+ * @returns Message text naming the relation; the caller wraps it in `new Error`.
+ */
+function errorOptionalRelationTarget(name: string): string {
+  return `optional relation ${name} requires a target value`;
+}
+
+/**
+ * Message for a spawn override that sets a required component to `false`.
+ *
+ * @param name - Declared name of the required component (or required relation) the override
+ *   tried to disable.
+ * @returns Message text naming the component; the caller wraps it in `new Error`.
+ */
+export function errorRequiredDisabled(name: string): string {
+  return `required component ${name} cannot be disabled at spawn`;
+}
 
 /**
  * Relation birth-link targets held between {@link readBirthTargets} and

@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { ERROR_WRONG_STORAGE } from "../../../src/ecstatic/errors.js";
+import { ERROR_WRONG_STORAGE } from "../../../src/ecstatic/entity/resolve.js";
 import {
   alive,
   archetype,

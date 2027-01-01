@@ -9,14 +9,24 @@ import type { ComponentDescriptor } from "../component.js";
 import { DEBUG } from "../debug.js";
 import type { EntityId, With } from "../entity-id.js";
 import { entityIndex } from "../entity-id.js";
-import { errorStaleTarget, errorUnlinkRequired } from "../errors.js";
 import { applyMaskOr } from "../matcher.js";
 import type { Relation, RelationConstraints, RelationFields } from "../relation.js";
 import type { World } from "../world.js";
-import { resolveEntityArch, resolveRelationColumns, targetColumnOf } from "./common.js";
-import { writeFieldOverrides } from "./field-write.js";
-import { disableOne } from "./optional.js";
+import { disableOne, writeFieldOverrides } from "./optional.js";
+import { resolveRelationColumns, targetColumnOf } from "./relation-columns.js";
+import { errorStaleTarget, resolveEntityArch } from "./resolve.js";
 import { reverseInsert, reverseRemove } from "./reverse-map.js";
+
+/**
+ * Message for unlinking a relation the archetype declares required.
+ *
+ * @param name - Declared name of the relation the archetype lists as required, so it can only be
+ *   re-linked, never cleared.
+ * @returns Message text naming the relation; the caller wraps it in `new Error`.
+ */
+function errorUnlinkRequired(name: string): string {
+  return `cannot unlink required relation ${name}`;
+}
 
 /**
  * Remove a source's entry from its previous target's reverse bucket, when that

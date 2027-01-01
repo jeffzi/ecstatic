@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { entityIndex, MAX_GEN } from "../../../src/ecstatic/entity-id.js";
-import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/errors.js";
+import { ERROR_STALE_ENTITY_ID } from "../../../src/ecstatic/entity/resolve.js";
 import {
   alive,
   archetype,

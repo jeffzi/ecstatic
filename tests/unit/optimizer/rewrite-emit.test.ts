@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { shapeKey } from "../../../../src/plugin/optimizer/facts.js";
-import { declarationCounts, ROW_LOOP } from "../printed.js";
-import { closeProject, SPAWN_TIMEOUT_MS, writeProject } from "../project.js";
+import { shapeKey } from "../../../src/plugin/optimizer/facts.js";
 import {
   CASE_PRELUDE,
   eachRewrites,
@@ -13,7 +11,9 @@ import {
   RUN_TIMEOUT_MS,
   rewriteAt,
   solePass,
-} from "./emit-project.js";
+} from "./emit/emit-project.js";
+import { declarationCounts, ROW_LOOP } from "./printed.js";
+import { closeProject, SPAWN_TIMEOUT_MS, writeProject } from "./project.js";
 
 /** The shape guard of a loop, capturing the shape key it checks the storage against. */
 const SHAPE_GUARD = /assertShape\(\w+, "([^"]*)"\)/gu;

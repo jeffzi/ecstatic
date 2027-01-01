@@ -20,13 +20,12 @@ export {
   u32,
 } from "./component.js";
 export { get, getTarget, set } from "./entity/access.js";
-export { alive } from "./entity/common.js";
+export { alive } from "./entity/resolve.js";
 export { link, unlink } from "./entity/relation.js";
 export { despawn, despawnMany } from "./entity/despawn.js";
 export { each } from "./entity/each.js";
 export type { EachFilter, QueryFilter } from "./filter.js";
-export { query } from "./query.js";
-export { countSources, getSources, hasSources, querySources } from "./query-sources.js";
+export { countSources, getSources, hasSources, query, querySources } from "./query-sources.js";
 export { type Relation, relation } from "./relation.js";
 export { type Resource, getResource, resetResource, resource, setResource } from "./resource.js";
 export { has, hasAny } from "./entity/has.js";

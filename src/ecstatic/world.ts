@@ -12,10 +12,12 @@ import type { ComponentDescriptor } from "./component.js";
 import { NEVER_SPAWNED, NO_FREE_SLOT } from "./entity-id.js";
 import { despawnMany } from "./entity/despawn.js";
 import type { RelationReverseMap } from "./entity/reverse-map.js";
-import { ERROR_WORLD_DESTROYED } from "./errors.js";
 import type { Matcher } from "./matcher.js";
 import type { RelationDescriptor } from "./relation.js";
 import { getRelationMeta } from "./relation.js";
+
+/** Thrown by register/getStorage after destroyWorld has been called. */
+export const ERROR_WORLD_DESTROYED = "world is destroyed";
 
 /**
  * Initial world capacity: number of entity slots pre-allocated.

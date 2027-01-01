@@ -14,8 +14,7 @@ import {
   type ReasonInfo,
   reasonInfo,
 } from "../../src/plugin/optimizer/diagnostics.js";
-import type { Rule } from "../../src/plugin/optimizer/emit/catalog.js";
-import type { EmitFile } from "../../src/plugin/optimizer/emit/emit.js";
+import { RULES, type Rule } from "../../src/plugin/optimizer/emit/catalog.js";
 import { REASONS, type Site } from "../../src/plugin/optimizer/facts.js";
 import {
   type Bail,
@@ -28,6 +27,7 @@ import {
   createRewriter,
   type RewriteSeams,
   type RewrittenModule,
+  type EmitFile,
 } from "../../src/plugin/optimizer/rewrite.js";
 import { openSession, type Session } from "../../src/plugin/optimizer/session.js";
 import { advanceCall } from "../benchmarks/fixtures.js";
@@ -41,7 +41,6 @@ import {
   INPUT_FILE,
   readFixtureFiles,
 } from "./fixture-corpus.js";
-import { catalogGaps, readClaims } from "./rewrite-claims.js";
 
 const BENCHMARK_ROOT = realpathSync(fileURLToPath(new URL("../../benchmarks", import.meta.url)));
 
@@ -52,6 +51,86 @@ const UPDATE_COMMAND = "npx vitest run --project integration -u";
 
 /** Opening the session and rewriting every file of a corpus, on a slow CI runner. */
 const CORPUS_TIMEOUT_MS = 180_000;
+
+/** Starts a rewrite claim: a comment saying the fixture's rewrite applies the rule it names. */
+const CLAIM_PREFIX = "// rewrite-applies:";
+
+/**
+ * A line that mentions a rewrite claim anywhere, near misses included, so a misspelled one, or one
+ * that does not stand alone as a line comment, fails.
+ */
+const CLAIM_MARKER = /rewrite[-_ ]?(?:apply|applies)\b/iu;
+
+/** The grammar of a rewrite claim: the name of one rule of the rewrite catalog. */
+const CLAIM_COMMENT = /^\/\/ rewrite-applies: ([a-z-]+)$/u;
+
+/** One rule a fixture's rewrite claim says its rewrite applies, with the file and line of the claim. */
+interface Claim {
+  readonly file: string;
+  readonly line: number;
+  readonly rule: Rule;
+}
+
+/** A claim of a fixture whose rewrite does not apply the rule the claim names. */
+interface ClaimGap {
+  readonly fixture: string;
+  readonly claim: Claim;
+}
+
+const RULE_NAMES: ReadonlySet<string> = new Set(RULES);
+
+/** Whether `name` names a rule of the rewrite catalog. */
+function isRule(name: string): name is Rule {
+  return RULE_NAMES.has(name);
+}
+
+/** Every rule the rewrite claims in `content`, the text of `file` in `fixture`, name, in line order. */
+function claimsIn(fixture: string, file: string, content: string): Claim[] {
+  return content.split("\n").flatMap((text, i) => {
+    const comment = text.trim();
+    if (!CLAIM_MARKER.test(comment)) return [];
+    const at = `fixture ${fixture}: ${file}:${i + 1}`;
+    const name = CLAIM_COMMENT.exec(comment)?.[1];
+    if (name === undefined) {
+      throw new Error(`${at}: ${JSON.stringify(comment)} does not read "${CLAIM_PREFIX} <rule>"`);
+    }
+    if (!isRule(name)) {
+      throw new Error(`${at}: ${name} names no rule of the rewrite catalog`);
+    }
+    return [{ file, line: i + 1, rule: name }];
+  });
+}
+
+/** Every rule the rewrite claims in the `.ts` files of `fixture` name, in file then line order. */
+function readClaims(fixture: string): Claim[] {
+  return readFixtureFiles(fixture, claimsIn);
+}
+
+/**
+ * Compares each fixture's rewrite claims with the rules its rewrite applied.
+ *
+ * @param claimed - The claims each fixture makes, keyed by fixture.
+ * @param applied - The rules each fixture's rewrite applied, keyed by fixture.
+ * @returns `gaps`, every claim whose fixture's rewrite does not apply its rule, in fixture then
+ *   claim order; and `uncovered`, every catalog rule that no claim the rewrite bears out names.
+ */
+function catalogGaps(
+  claimed: ReadonlyMap<string, readonly Claim[]>,
+  applied: ReadonlyMap<string, ReadonlySet<Rule>>,
+): { gaps: ClaimGap[]; uncovered: Rule[] } {
+  const covered = new Set<Rule>();
+  const gaps: ClaimGap[] = [];
+  for (const fixture of [...claimed.keys()].toSorted()) {
+    for (const claim of claimed.get(fixture) ?? []) {
+      if (applied.get(fixture)?.has(claim.rule) === true) {
+        covered.add(claim.rule);
+      } else {
+        gaps.push({ fixture, claim });
+      }
+    }
+  }
+  return { gaps, uncovered: RULES.filter((rule) => !covered.has(rule)) };
+}
 
 /** Starts an expected-diagnostic comment, which marks the line below it. */
 const EXPECT_PREFIX = "// expect-diagnostic:";

@@ -1,7 +1,8 @@
+/** The worlds the benchmarks run over, built identically on every run. */
+
 import {
   createWorld,
   despawnMany,
-  destroyWorld,
   type EntityId,
   register,
   type Storage,
@@ -9,7 +10,6 @@ import {
   spawnMany,
   type World,
 } from "ecstatic";
-import type { Benchmark } from "repset";
 
 import {
   bgArch,
@@ -26,67 +26,13 @@ import {
 import { GENERATION } from "./generation.js";
 import { mulberry32, shuffle } from "./random.js";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 /** Total population is this multiple of N: 1 tracked entity per 4 background ones. */
 const WORLD_MULTIPLIER = 5;
-
-/** Fixed timestep, so movement integration matches a 60 Hz frame. */
-export const DT = 1 / 60;
 
 export const DEFAULT_N = 1000;
 
 /** Seed for every world build — benchmarks must lay entities out identically on every run. */
 const SEED = 42;
-
-const GENERATION_PATTERN = /^[1-9]\d*$/;
-
-// An entity id carries 10 generation bits, so a slot has generations 1 to 1023 and then wraps
-// back to 1. Keep this in step with the id layout: the compiled package does not export its own
-// bound.
-const MAX_GENERATION = 1023;
-
-// ---------------------------------------------------------------------------
-// Generation switch
-// ---------------------------------------------------------------------------
-
-/** A `BENCH_GENERATION` value the suite cannot build worlds at. */
-export class GenerationError extends Error {
-  override name = "GenerationError";
-}
-
-/**
- * Parse the `BENCH_GENERATION` environment switch.
- *
- * The switch selects the generation every tracked entity id of a benchmark
- * world sits at, so the suite can time ids whose generation bits are set
- * rather than only freshly allocated ones.
- *
- * @param raw - Value of `BENCH_GENERATION` as the environment holds it; `undefined` when unset.
- * @returns The requested generation, or `1` — a world of never-recycled slots — when `raw` is
- * `undefined`.
- * @throws GenerationError when `raw` is anything but a base-10 integer from 1 to 1023, the highest
- * generation a slot reaches before it wraps; the empty string, a sign, a fraction, and trailing
- * characters are all rejected.
- */
-export function parseGeneration(raw: string | undefined): number {
-  if (raw === undefined) {
-    return 1;
-  }
-  const generation = Number(raw);
-  if (!GENERATION_PATTERN.test(raw) || generation > MAX_GENERATION) {
-    throw new GenerationError(
-      `BENCH_GENERATION must be an integer from 1 to ${MAX_GENERATION}, got "${raw}"`,
-    );
-  }
-  return generation;
-}
-
-// ---------------------------------------------------------------------------
-// World creation
-// ---------------------------------------------------------------------------
 
 /**
  * Create a generator on the suite's fixed seed, so every world lays out identically.
@@ -329,59 +275,4 @@ function registerDefaults<A extends AnyArchetype>(world: World, arch: A): Storag
   const untyped: Storage = storage;
   spawnMany(untyped, DEFAULT_N);
   return storage;
-}
-
-// ---------------------------------------------------------------------------
-// Benchmark descriptions
-// ---------------------------------------------------------------------------
-
-/**
- * Release a benchmark context by destroying its world.
- *
- * @param ctx - The context to release; its world is unusable afterwards.
- */
-function destroyCtxWorld(ctx: { world: World }): void {
-  destroyWorld(ctx.world);
-}
-
-/**
- * Describe a benchmark whose body leaves its world as it found it: one build, then every warmup
- * and timed call over the same context.
- *
- * Benchmarks that must match, such as an `each()` benchmark and its inlined twin, pass the same
- * `build`, so they can differ only in the body they time.
- *
- * @param build - Builds the context the body runs over; repset calls it once per process, outside
- * the clock.
- * @param body - The pass to time; every call repset times receives the same context, so it must
- * leave that context as it found it.
- * @returns A repset benchmark with `build` as its shared setup and `body` as its function, whose
- * teardown destroys the context's world after the last timed call; nothing runs until it is
- * measured.
- */
-export function warmedBench<C extends { world: World }>(
-  build: () => C,
-  body: (ctx: C) => void,
-): Benchmark<C> {
-  return { setup: build, fn: body, teardown: destroyCtxWorld };
-}
-
-/**
- * Describe a benchmark whose body uses up the world it runs against, so every timed call gets a
- * freshly built one. Most such bodies change the population, by spawning or despawning. A body can
- * also use up a world whose population it leaves alone, when it times work a world does only once
- * for the same input: `query/cache_cold` times a target's first resolution in a world, and a second
- * call that passed the same target object would find the cached one.
- *
- * @param build - Produces a fresh context; repset calls it before every timed call, outside the
- * clock.
- * @param body - Work to time, run exactly once on each context; it may consume the world freely.
- * @returns A repset benchmark that runs `build` before every call of `body`, whose teardown
- * destroys each context's world after its call; nothing runs until it is measured.
- */
-export function manualBench<C extends { world: World }>(
-  build: () => C,
-  body: (ctx: C) => void,
-): Benchmark<C> {
-  return { setup: build, fn: body, teardown: destroyCtxWorld, setupPerCall: true };
 }

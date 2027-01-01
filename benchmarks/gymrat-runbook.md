@@ -77,7 +77,7 @@ suite needs `task build` first.
 operation for 28 hot operations — iteration, access, tags, spawn/despawn, resources, relations. Each
 op is a repset case `alloc/<op>` in `benchmarks/alloc/ops.bench.ts`; the gate runs repset with
 `--measure memory` on Node, divides each case's median bytes per call by `DEFAULT_N`, and compares
-the result against `ALLOC_BUDGETS` in `benchmarks/alloc/budgets.ts`. A budget of `0` means the
+the result against `ALLOC_BUDGETS` in `benchmarks/alloc/gate.ts`. A budget of `0` means the
 operation must not allocate at all; the seven nonzero budgets pin allocations that were measured
 when the budget was written, with a comment naming the cause where it is known. Those nonzero
 budgets are the allocation backlog.
@@ -90,7 +90,7 @@ The budget is two-sided and only ratchets down:
   `benchmarks/` an optimization commit may contain.
 
 Budgets are harness-specific: they hold for repset's memory measurement on Node and the entity count
-(`DEFAULT_N` in `benchmarks/helpers.ts`).
+(`DEFAULT_N` in `benchmarks/worlds.ts`).
 
 **No exceptions:**
 
@@ -159,7 +159,7 @@ Workflow:
 1. Write a standalone script under `benchmarks/tmp/` (gitignored — profiling scripts are never
    committed) that imports from `dist/` (`import … from "ecstatic"` after `task build`), so it
    measures what ships. Isolate the hot operation with the same entity count and archetype layout as
-   the benchmark that measures it (`benchmarks/archetypes.ts`, `benchmarks/helpers.ts`).
+   the benchmark that measures it (`benchmarks/archetypes.ts`, `benchmarks/worlds.ts`).
 2. Put every candidate implementation in the same script so they run under identical conditions.
 3. Profile with `--cpu-prof` or `--prof` to find the costly lines; check `--trace-deopt` output for
    deopt loops.
@@ -181,8 +181,8 @@ Every optimization is an edit under `src/`. These stay untouched for the whole s
   test edited, skipped, or deleted is a behavior change. Adding new test files or cases is allowed
   (and expected when an optimization reshapes internals); they must pass like every other test.
 - `benchmarks/` — the harness, benches, helpers, and docs define the measurement. Two exceptions:
-  lowering a budget in `benchmarks/alloc/budgets.ts` when the gate reports slack, and adding a
-  finding to this runbook's "At floor" section.
+  lowering a budget in `benchmarks/alloc/gate.ts` when the gate reports slack, and adding a finding
+  to this runbook's "At floor" section.
 - `package.json`, `tsconfig*.json`, `scripts/`, `vitest.config.ts`, `lefthook.yml`, `cspell.json`,
   `.oxlintrc.json` and the other lint configs — build and check configuration. Editing them can
   silence a failing gate.
@@ -256,7 +256,7 @@ measures the optimized suite). A benchmark that reads slower on either is a regr
 - You are editing `src/` for a per-entity function and have no profile output for it.
 - Your diff touches `tests/` (an existing test), `benchmarks/` (outside the two exceptions), or a
   config file.
-- A budget in `benchmarks/alloc/budgets.ts` went up, or `EPSILON_BYTES`/`DEFAULT_N` changed.
+- A budget in `benchmarks/alloc/gate.ts` went up, or `EPSILON_BYTES`/`DEFAULT_N` changed.
 - You are writing a `for` loop with `performance.now()` around it.
 - You are calling a run "improved" without having looked at the noise floor.
 

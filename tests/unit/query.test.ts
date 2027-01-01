@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { ERROR_QUERY_EMPTY } from "../../src/ecstatic/errors.js";
 import { resolveFilter } from "../../src/ecstatic/filter.js";
 import {
   archetype,
@@ -14,7 +13,7 @@ import {
   spawn,
   spawnMany,
 } from "../../src/ecstatic/index.js";
-import { resolveQueryTarget } from "../../src/ecstatic/query.js";
+import { ERROR_QUERY_EMPTY, resolveQueryTarget } from "../../src/ecstatic/query-sources.js";
 
 const { QueryPosition: Position } = components({ QueryPosition: { x: 0, y: 0 } });
 const { QueryVelocity: Velocity } = components({ QueryVelocity: { vx: 0, vy: 0 } });

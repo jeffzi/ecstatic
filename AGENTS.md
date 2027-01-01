@@ -72,7 +72,7 @@ Package manager is **npm** (`package-lock.json`).
 - `task examples` — build, then run each `examples/*.ts`
 - `task check` also type-checks the tests, examples and benchmarks, writes the version in
   `package.json` to `src/ecstatic/version.ts`, and runs the allocation gate
-  (`benchmarks/alloc/gate.ts` against `benchmarks/alloc/budgets.ts`)
+  (`benchmarks/alloc/gate.ts`, which holds its budgets)
 - `task bench` — compile the benchmark suites into `.bench/plain/`, then time them with repset on
   Node, Bun and Chromium; flags after `--` pass through (`--runtime node`, `--filter <regex>`)
 - `task bench-optimized` — the same over the optimizer's compile in `.bench/optimized/`

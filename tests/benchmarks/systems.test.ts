@@ -2,8 +2,8 @@ import { spawnMany, type Storage, type World } from "ecstatic";
 import { describe, expect, it } from "vitest";
 
 import { Position, type trackedArch, Velocity } from "../../benchmarks/archetypes.js";
-import { DT, makeFrameWorld, makeThroughputWorld } from "../../benchmarks/helpers.js";
-import { frameEach, frameInlined, throughputEach } from "../../benchmarks/systems.js";
+import { DT, frameEach, frameInlined, throughputEach } from "../../benchmarks/systems.js";
+import { makeFrameWorld, makeThroughputWorld } from "../../benchmarks/worlds.js";
 import { liveValues } from "./fixtures.js";
 
 /** A column holding one value per row: a typed array, or a plain array for ref and string fields. */

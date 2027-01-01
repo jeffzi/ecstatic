@@ -10,7 +10,8 @@ import { get, set } from "ecstatic";
 import { bench } from "repset";
 
 import { Position, Velocity } from "./archetypes.js";
-import { benchCreateWorld, warmedBench } from "./helpers.js";
+import { warmedBench } from "./cases.js";
+import { benchCreateWorld } from "./worlds.js";
 
 // Accumulated result of every read, kept in a module-level sink so V8 cannot elide the loads.
 let _sink = 0;
